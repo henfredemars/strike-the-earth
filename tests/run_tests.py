@@ -2,6 +2,10 @@
 """Integration tests for dfctl against the disposable test profile.
 
 Run after `bin/df-up --test` and with a test fortress loaded and paused.
+Name groups to run only those, e.g. `python3 tests/run_tests.py supply brew`
+(any part of a group name). Some groups rely on earlier ones, and only a run of
+everything checks op coverage, so finish with the full suite.
+
 The test world is disposable; these tests freely use player actions and may
 leave harmless fixtures behind. They never target the main profile.
 """
@@ -1364,6 +1368,76 @@ def test_explain():
         call("build.remove", {"id": w["id"]})
 
 
+def test_supply_counts():
+    def make(item, material):
+        r = call("test.create_item", {"item": item, "material": material})["data"]
+        assert r["created"] == 1, r
+
+    def supplies():
+        return call("fort.vitals")["data"]["supplies"]
+
+    before = supplies()
+    make("TOOL:ITEM_TOOL_LARGE_POT", "INORGANIC:GRANITE")
+    after = supplies()
+    assert after["empty_food_containers"] == before["empty_food_containers"] + 1, (before, after)
+    listed = call("items.list", {"category": "containers", "type": "TOOL", "empty": True})["data"]
+    assert listed["items"] and listed["items"][0]["container"], listed
+
+    before = supplies()
+    make("PLANT_GROWTH", "PLANT:APPLE:LEAF")
+    assert supplies()["food_units_total"] == before["food_units_total"], "an inedible leaf counted as food"
+
+    for item, material, brew in (("PLANT_GROWTH", "PLANT:BERRIES_STRAW:FRUIT", 1),
+                                 ("CHEESE", "CREATURE:COW:CHEESE", 0),
+                                 ("EGG", "CREATURE:BIRD_CHICKEN:EGG_WHITE", 0)):
+        before = supplies()
+        make(item, material)
+        after = supplies()
+        assert after["food_units_total"] == before["food_units_total"] + 1, (item, before, after)
+        assert after["brewable_units"] == before["brewable_units"] + brew, (item, before, after)
+
+    for item in ("GOBLET", "SCEPTER"):
+        before = supplies()
+        listed = call("items.list", {"category": "finished_goods", "limit": 5000})["data"]["count"]
+        make(item, "INORGANIC:GRANITE")
+        assert supplies()["finished_goods"] == before["finished_goods"] + 1, item
+        assert call("items.list", {"category": "finished_goods", "limit": 5000})["data"]["count"] == listed + 1, item
+
+
+def test_brew_with_pot_only():
+    """A large pot is enough to brew in, with every barrel out of use."""
+    call("test.create_item", {"item": "TOOL:ITEM_TOOL_LARGE_POT", "material": "INORGANIC:GRANITE"})
+    call("test.create_item", {"item": "PLANT_GROWTH", "material": "PLANT:BERRIES_STRAW:FRUIT"})
+    pts, blocked, info = floor_grid()
+    x, y = find_spot(3, 3, pts, blocked, info)
+    still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": ov_z()})["data"]
+    rows = call("items.list", {"type": "BARREL", "limit": 5000})["data"]["items"]
+    barrels = [b["id"] for b in rows
+               if "forbid" not in call("items.detail", {"id": b["id"]})["data"]["flags"]]
+    try:
+        for i in barrels:
+            call("items.set_flag", {"id": i, "flag": "forbid", "enabled": True})
+        pf = call("workshop.preflight", {"building_id": still["id"], "job": "brew drink from fruit"})["data"]
+        assert barrels and pf["ready"] is True, pf
+    finally:
+        for i in barrels:
+            call("items.set_flag", {"id": i, "flag": "forbid", "enabled": False})
+        call("build.remove", {"id": still["id"]})
+
+
+def test_designate_progress():
+    x, y, z = find_diggable_wall(call("core.status")["data"]["map_size"])
+    bounds = {"x1": x, "y1": y, "z1": z, "x2": x, "y2": y, "z2": z}
+    call("designate.rect", {**bounds, "mode": "clear"})
+    before = call("designate.progress", bounds)["data"]
+    assert before["remaining"] == 0 and before["tiles"][0].startswith("-:"), before
+    call("designate.rect", {**bounds, "mode": "mine"})
+    marked = call("designate.progress", bounds)["data"]
+    assert marked["remaining"] == 1 and marked["tiles"][0] == "p:" + before["tiles"][0][2:], marked
+    call("designate.rect", {**bounds, "mode": "clear"})
+    assert not call("designate.progress", {"x1": 1}, expect_ok=False)["ok"]
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
@@ -1398,9 +1472,20 @@ def main() -> int:
         ("stockpile contents", test_stockpile_contents),
         ("link lever/depot access", test_link_lever_and_depot_access),
         ("explain", test_explain),
+        ("supply counts", test_supply_counts),
+        ("brew with pot only", test_brew_with_pot_only),
+        ("designate.progress", test_designate_progress),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]
+    wanted = sys.argv[1:]
+    if wanted:
+        unknown = [w for w in wanted if not any(w in name for name, _ in tests)]
+        if unknown:
+            print(f"no group matches {unknown}; groups: {', '.join(name for name, _ in tests)}")
+            return 2
+        tests = [(name, fn) for name, fn in tests
+                 if name != "op coverage" and any(w in name for w in wanted)]
     for name, fn in tests:
         check(name, fn)
     call("core.pause")

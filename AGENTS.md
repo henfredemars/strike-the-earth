@@ -52,6 +52,9 @@ be raised before use. If approved, record the exception here with its scope.
 **Approved exception, every fort:** draining aquifers with `world.aquifer`.
 Managing them by hand is likely too hard for an agent. This covers aquifers only.
 
+**Approved, every fort:** DFHack's `buildingplan`, to place furniture and buildings
+before their materials exist. Dwarves must still make, haul and build with real items.
+
 **Test/development/debug exception.** Disposable worlds under `test-saves/`
 may use any DFHack cheats freely for fixtures and tests (spawning items,
 teleporting, revealing, state edits). Never copy test saves or fixtures into

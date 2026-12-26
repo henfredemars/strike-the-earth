@@ -144,8 +144,8 @@ local function building_brief(b)
         width = b.x2 - b.x1 + 1,
         height = b.y2 - b.y1 + 1,
         jobs = jobs,
-        build_stage = (function() local ok, v = pcall(function() return b.build_stage end); return ok and v or nil end)(),
-        max_build_stage = (function() local ok, v = pcall(function() return b.max_build_stage end); return ok and v or nil end)(),
+        build_stage = (function() local ok, v = pcall(function() return b:getBuildStage() end); return ok and v or nil end)(),
+        max_build_stage = (function() local ok, v = pcall(function() return b:getMaxBuildStage() end); return ok and v or nil end)(),
     }
     if btype == 'Workshop' then
         out.kind = tostring(df.workshop_type[out.subtype])

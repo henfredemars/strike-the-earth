@@ -406,4 +406,11 @@ function M.workshop_builder_labors(workshop_type)
     return out
 end
 
+-- Barrels, and tools made for food storage (large pots are TOOL items).
+function M.is_food_container(item)
+    local t = item:getType()
+    if t == df.item_type.BARREL then return true end
+    return t == df.item_type.TOOL and item:hasToolUse(df.tool_uses.FOOD_STORAGE)
+end
+
 return M

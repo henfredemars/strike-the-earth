@@ -29,12 +29,20 @@ M["test.create_item"] = function(args, ctx)
     if not count then return nil, ce end
     local before = #df.global.world.items.all
     local out = ''
-    local itype = df.item_type[item:upper()]
+    local kind, token = item:upper():match('^([^:]+):?(.*)$')
+    local itype = df.item_type[kind]
     local mi = dfhack.matinfo.find(material:upper())
+    local subtype = args.subtype or -1
+    if token ~= '' then subtype = dfhack.items.findSubtype(item:upper()) end
+    if kind == 'PLANT_GROWTH' and mi and mi.plant then
+        for i, g in ipairs(mi.plant.growths) do
+            if g.mat_type == mi.type then subtype = i; break end
+        end
+    end
     local unit = dfhack.units.getCitizens()[1]
     if itype and mi and unit then
         for _ = 1, count do
-            pcall(dfhack.items.createItem, unit, itype, args.subtype or -1, mi.type, mi.index)
+            pcall(dfhack.items.createItem, unit, itype, subtype, mi.type, mi.index)
         end
     else
         out = dfhack.run_command_silent('createitem', item, material, tostring(count))

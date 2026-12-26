@@ -64,6 +64,7 @@ bin/dfctl designate.rect mode=mine x=X y=Y z=Z width=5 height=5 priority=3
 bin/dfctl designate.rect mode=clear x1=X y1=Y z1=Z x2=X2 y2=Y2 z2=Z
 bin/dfctl designate.trees count=5
 bin/dfctl designate.gather count=20
+bin/dfctl designate.progress x1=X y1=Y z1=Z x2=X2 y2=Y2 z2=Z   # still marked or being worked
 ```
 
 Other modes: `channel upstair downstair updownstair ramp smooth engrave`.
@@ -163,8 +164,8 @@ send as one call. Combine freely.
 Dig a room, then furnish it:
 
 ```
-designate.rect mode=mine x=X y=Y z=Z width=6 height=5 priority=3
-wait days=4 for="Dig"
+room = designate.rect mode=mine x=X y=Y z=Z width=6 height=5 priority=3
+wait days=4 for=$room
 zone.create type=Dormitory x=X y=Y z=Z width=6 height=5
 build.furniture type=Bed x=X y=Y z=Z
 build.furniture type=Bed x=X+2 y=Y z=Z
@@ -175,7 +176,7 @@ Start brewing from nothing:
 ```
 a = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
 still = build.workshop type=Still at=$a
-wait days=2 for="Construct Building"
+wait days=2 for=$still
 workshop.preflight building_id=$still job="brew drink from plant"
 workshop.add_job building_id=$still job="brew drink from plant" count=5
 ```

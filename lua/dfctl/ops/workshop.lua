@@ -335,7 +335,7 @@ local function filter_flag(f, name)
 end
 
 local function is_container_type(t)
-    return t == 'BARREL' or t == 'POT' or t == 'BIN' or t == 'BAG'
+    return t == 'BARREL' or t == 'BIN' or t == 'BAG'
         or t == 'BUCKET' or t == 'CAGE' or t == 'BACKPACK' or t == 'QUIVER' or t == 'FLASK'
 end
 
@@ -380,10 +380,10 @@ local function item_matches_filter(item, f, ji)
         return container_cache
     end
     if filter_flag(f, 'empty') then
-        if not is_container_type(tname) or contained_count() > 0 then return false end
+        if not (is_container_type(tname) or util.is_food_container(item)) or contained_count() > 0 then return false end
     end
     if filter_flag(f, 'food_storage') then
-        if tname ~= 'BARREL' and tname ~= 'POT' then return false end
+        if not util.is_food_container(item) then return false end
     end
     if f.has_tool_use and f.has_tool_use ~= -1 then
         local ok, res = pcall(function() return item:hasToolUse(f.has_tool_use) end)

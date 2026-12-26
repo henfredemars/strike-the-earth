@@ -5,7 +5,7 @@
   designate.trees count=5
   spot = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
   shop = build.workshop type=Still at=$spot
-  wait days=2 for="Construct Building"
+  wait days=2 for=$shop
   workshop.add_job building_id=$shop job="brew drink from plant" count=3
   EOF_STEPS
 
@@ -76,9 +76,11 @@ class Turn:
         self.names = {}
         self.t0 = time.monotonic()
         self.ticks = 0
+        self.old_jobs = set()   # Dig jobs that existed when the turn began
 
     def op(self, name, args=None, wait=False):
-        quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog") else []
+        quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
+                                         "designate.progress") else []
         cmd = self.cmd + quiet + (["--wait", "--wait-timeout", "60"] if wait else [])
         p = subprocess.run(cmd + [name, json.dumps(args or {})],
                            capture_output=True, text=True, cwd=self.root)
@@ -95,6 +97,8 @@ class Turn:
 
     def look(self):
         v = self.need("fort.vitals")["data"]
+        ops = v["operations"]
+        ops["jobs_by_type"] = ops["jobs_by_type"] or {}   # an empty Lua table arrives as []
         a = self.need("core.announcements", {"limit": 200, "reports_limit": 0})["data"]
         notices = {(n["id"], n.get("repeat_count") or 0): n["text"] for n in a["announcements"]}
         return v, notices
@@ -183,13 +187,25 @@ class Turn:
                 if hold and not ok_warnings:
                     return (f"no time has passed: {hold}. Fix it, or resend with --ok-warnings",
                             not_done + [x for x in todo[i:] if x in lines])
+                job, made = raw.get("for"), None
+                if job and job.startswith("$"):
+                    job, made = None, self.names.get(job[1:])
+                    if made is None:
+                        print(f"  SKIP {line}   (the step that sets {raw['for']} did not succeed)")
+                        unfinished = True
+                        not_done.append(line)
+                        continue
+                elif job and job.isdigit():
+                    job, made = None, {"id": int(job)}
                 try:
-                    self.run(float(raw.get("days", 2)), raw.get("for"))
+                    target = self.target(made) if made else None
+                    self.run(float(raw.get("days", 2)), job, target)
                     print(f"  ok   {line}")
                 except Unfinished as e:
                     unfinished = True
                     print(f"  WAIT {e}")
-                    self.explain(raw["for"])
+                    self.explain("Construct Building" if made and "bounds" not in made
+                                 else "Dig" if made else job)
                 except (Stop, ValueError) as e:
                     return e, not_done + [x for x in todo[i:] if x in lines]
                 continue
@@ -208,15 +224,58 @@ class Turn:
                     hold = f"'{op}' failed"
         return None, not_done
 
+    # ---- waits ----
+    def target(self, made):
+        """A check that says whether what one step created is finished."""
+        if "bounds" in made:
+            return self.dug(made)
+        if "id" not in made:
+            raise Stop("for=$name needs a step that designates a rectangle or places a building")
+        return self.built(made)
+
+    def dug(self, made):
+        def tiles():
+            return self.need("designate.progress", made["bounds"])["data"]
+        first = tiles()
+        if not first["remaining"]:
+            raise Unfinished("nothing is marked there to wait for")
+        # gathering and engraving leave the tile type as it was, so can't be checked
+        checked = made.get("mode") not in ("gather", "engrave")
+
+        def done():
+            now = tiles()
+            lost = sum(1 for a, b in zip(first["tiles"], now["tiles"])
+                       if checked and a.startswith("p:") and b == "-:" + a[2:])
+            if lost:
+                raise Unfinished(f"{lost} tiles lost their designation without being worked (cancelled)")
+            return not now["remaining"]
+        return done
+
+    def built(self, made):
+        def done():
+            rows = self.need("build.list", {"limit": 1000})["data"]["buildings"]
+            b = next((b for b in rows if b["id"] == made["id"]), None)
+            if b is None:
+                # a finished construction stops being a building and becomes the tile
+                if made.get("type") == "Construction":
+                    if self.need("world.tile", made["pos"])["data"]["type"].startswith("Constructed"):
+                        return True
+                raise Unfinished(f"building {made['id']} was cancelled or removed")
+            return b["build_stage"] >= b["max_build_stage"]
+        done()   # fail at once if the id is wrong
+        return done
+
     # ---- time ----
-    def run(self, days, job=None):
+    def run(self, days, job=None, target=None):
         """Let time pass. Returns why it ended; raises Stop when a decision is needed."""
         left = int(days * DAY)
         v0, _ = self.look()
+        if target and target():
+            return
         while left > 0:
             if time.monotonic() - self.t0 > BUDGET - 15:
                 raise Stop("out of time for one call; run again to continue")
-            n = min(left, 300 if job else CHUNK)
+            n = min(left, 300 if job or target else CHUNK)
             res = self.need("core.pulse", {"ticks": n, "seconds": max(5, n // 40),
                                            "bail_on_notice": True,
                                            "default_ignore_notices": False,
@@ -232,10 +291,20 @@ class Turn:
                 raise Stop("NOTICE: " + " | ".join(texts))
             v, _ = self.look()
             self.check(v0, v)
-            if job and not v["operations"]["jobs_by_type"].get(job):
+            if target and target():
                 return
+            if job and not self.jobs_left(job, v):
+                return
+        if target:
+            raise Unfinished(f"it is still unfinished after {days:g} days")
         if job:
             raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
+
+    def jobs_left(self, job, vitals):
+        if job != "Dig" or not self.old_jobs:
+            return vitals["operations"]["jobs_by_type"].get(job)
+        rows = self.need("jobs.list", {"type": job, "limit": 2000})["data"]["jobs"] or []
+        return [j for j in rows if j["id"] not in self.old_jobs]
 
     def explain(self, job):
         """Say why jobs of one type may not be getting done."""
@@ -319,7 +388,7 @@ def report(a, seen, b, notices, ticks):
     print(f"  dwarves {pop} (peak {b['population']['peak']}), idle {o['idle_citizens']}, "
           f"mood {b['happiness']['median_category']}, worst {b['happiness']['p10_worst_category']}")
     keys = (("drink", "drinks_units"), ("food", "food_units_total"), ("seeds", "seeds_units"),
-            ("empty barrels", "empty_food_containers"), ("wood", "wood"), ("stone", "boulders"),
+            ("brewable", "brewable_units"), ("empty barrels", "empty_food_containers"), ("wood", "wood"), ("stone", "boulders"),
             ("goods", "finished_goods"))
     print("  " + ", ".join(f"{n} {s1[k]}" + (f" ({s1[k] - s0[k]:+d})" if s1[k] != s0[k] else "")
                            for n, k in keys))
@@ -374,10 +443,15 @@ def main():
                 raise Stop(f"{op} is not a step. Use 'wait days=N' or --days for time")
             if op == "wait":
                 if set(raw) - {"days", "for"} or not 0 < float(raw.get("days", 2)) <= MAX_DAYS:
-                    raise Stop(f"use: wait days=N [for=\"Job type\"], N up to {MAX_DAYS:g}")
+                    raise Stop(f"use: wait days=N [for=$name or for=\"Job type\"], N up to {MAX_DAYS:g}")
             elif op not in known:
                 raise Stop(f"unknown operation: {op}")
         before, seen = turn.look()
+        if any(turn.parse(x)[2].get("for") == "Dig" for x in lines if turn.parse(x)[1] == "wait"):
+            rows = turn.need("jobs.list", {"type": "Dig", "limit": 2000})["data"]["jobs"] or []
+            turn.old_jobs = {j["id"] for j in rows}
+            if rows:
+                print(f"note: {len(rows)} Dig jobs already under way will not be waited for")
     except (Stop, ValueError) as e:
         print(f"STOPPED before doing anything: {e}")
         return 1

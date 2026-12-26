@@ -663,10 +663,48 @@ M["designate.list"] = function(args, ctx)
     return { counts = counts, samples = samples, scanned = total }
 end
 
+local DESIGNATION_JOBS = {}
+for _, name in ipairs({ 'Dig', 'CarveUpwardStaircase', 'CarveDownwardStaircase', 'CarveUpDownStaircase',
+    'CarveRamp', 'DigChannel', 'RemoveStairs', 'FellTree', 'GatherPlants', 'SmoothWall', 'SmoothFloor',
+    'DetailWall', 'DetailFloor', 'CarveFortification' }) do
+    DESIGNATION_JOBS[df.job_type[name]] = true
+end
+
+-- One "p:Type" (still marked or being worked) or "-:Type" per tile, in a fixed
+-- order. Undiscovered tiles show "?" for the type.
+M["designate.progress"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local p1, p2 = parse_bounds(args)
+    if not p1 then return nil, p2 end
+    local total = (p2.x - p1.x + 1) * (p2.y - p1.y + 1) * (p2.z - p1.z + 1)
+    if total > 5000 then return nil, ('rectangle too large (%d tiles; limit 5000)'):format(total) end
+    local working = {}
+    for _, j in utils.listpairs(df.global.world.jobs.list) do
+        if DESIGNATION_JOBS[j.job_type] then working[('%d,%d,%d'):format(j.pos.x, j.pos.y, j.pos.z)] = true end
+    end
+    local tiles, remaining = {}, 0
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                local flags = dfhack.maps.getTileFlags(x, y, z)
+                if not flags then return nil, ('no map tile at %d,%d,%d'):format(x, y, z) end
+                local pending = flags.dig ~= df.tile_dig_designation.No or flags.smooth ~= 0
+                    or working[('%d,%d,%d'):format(x, y, z)] == true
+                if pending then remaining = remaining + 1 end
+                local kind = flags.hidden and '?' or tostring(df.tiletype[dfhack.maps.getTileType(x, y, z)])
+                tiles[#tiles + 1] = (pending and 'p:' or '-:') .. kind
+            end
+        end
+    end
+    return { remaining = remaining, tiles = tiles }
+end
+
 M._meta = {
     ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "check_reachability", "priority=3", "auto_reveal" } },
     ["designate.trees"] = { read = false, description = "Cut down N reachable unmarked trees nearest to x/y/z (or fort center); reports remaining reachable trees and warns when below warn_remaining (rationing); clear warning when area/embark has no trees", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true", "warn_remaining=5" } },
     ["designate.gather"] = { read = false, description = "Designate gathering N nearest reachable unmarked shrubs (fruits/plants) to x/y/z or fort center; reports remaining and handles no shrubs clearly", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true" } },
+    ["designate.progress"] = { read = true, description = "How much of a rectangle is still marked or being worked (used by turn.py's wait for=$room)", params = { "x1", "y1", "z1", "x2", "y2", "z2" } },
     ["designate.list"] = { read = true, description = "List/count current designations in bounds", params = { "x1,y1,z1,x2,y2,z2", "sample_limit" } },
 }
 

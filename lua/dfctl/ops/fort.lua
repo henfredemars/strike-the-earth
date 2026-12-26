@@ -17,6 +17,24 @@ local function stack_qty(item)
     return 1
 end
 
+local function is_revealed(item)
+    local x, y, z = dfhack.items.getPosition(item)
+    if not x then return false end
+    local flags = dfhack.maps.getTileFlags(x, y, z)
+    return flags ~= nil and not flags.hidden
+end
+
+-- Whether a plant or growth can be eaten, and whether it can be brewed.
+local function plant_uses(item)
+    local mi = dfhack.matinfo.decode(item)
+    if not mi then return false, false end
+    local flags, brew = mi.material.flags, false
+    for _, id in ipairs(mi.material.reaction_product.id) do
+        if id.value == 'DRINK_MAT' then brew = true end
+    end
+    return flags.EDIBLE_RAW or flags.EDIBLE_COOKED, brew
+end
+
 local function is_trader_item(item)
     local ok, v = pcall(function() return item.flags.trader end)
     return ok and v == true
@@ -294,9 +312,10 @@ M["fort.vitals"] = function(args, ctx)
     -- previously inflated food/plant counts and fooled workshop preflight.
     local items_by_type, empty_food_containers, empty_any = {}, 0, 0
     local free_logs = 0
+    local growth_units, brewable_units = 0, 0
     local qty = {}
     local trader_items_excluded = 0
-    local want_qty = { DRINK = true, PLANT = true, SEEDS = true, MEAT = true, FISH_RAW = true, FISH = true, FOOD = true }
+    local want_qty = { DRINK = true, PLANT = true, SEEDS = true, MEAT = true, FISH_RAW = true, FISH = true, FOOD = true, CHEESE = true, EGG = true }
     local ok_items, vec = pcall(function() return df.global.world.items.other.IN_PLAY end)
     if ok_items and vec then
         for i = 0, #vec - 1 do
@@ -308,6 +327,16 @@ M["fort.vitals"] = function(args, ctx)
                     local t = type_name(it)
                     items_by_type[t] = (items_by_type[t] or 0) + 1
                     if want_qty[t] then qty[t] = (qty[t] or 0) + stack_qty(it) end
+                    if t == 'PLANT' or t == 'PLANT_GROWTH' then
+                        local edible, brew = plant_uses(it)
+                        -- growths lie around in undiscovered caverns: count seen ones only
+                        if t == 'PLANT' then
+                            if brew then brewable_units = brewable_units + stack_qty(it) end
+                        elseif is_revealed(it) then
+                            if edible then growth_units = growth_units + stack_qty(it) end
+                            if brew then brewable_units = brewable_units + stack_qty(it) end
+                        end
+                    end
                     if t == 'WOOD' then
                         -- Count logs/wood actually available for new work, not
                         -- permanent workshop materials (flag in_building) or
@@ -319,7 +348,7 @@ M["fort.vitals"] = function(args, ctx)
                         end)
                         if usable then free_logs = free_logs + 1 end
                     end
-                    if t == 'BARREL' or t == 'POT' then
+                    if util.is_food_container(it) then
                         local empty = false
                         pcall(function()
                             local ci = dfhack.items.getContainedItems(it)
@@ -327,7 +356,7 @@ M["fort.vitals"] = function(args, ctx)
                         end)
                         if empty then
                             empty_any = empty_any + 1
-                            if t == 'BARREL' or t == 'POT' then empty_food_containers = empty_food_containers + 1 end
+                            empty_food_containers = empty_food_containers + 1
                         end
                     end
                 end
@@ -345,7 +374,8 @@ M["fort.vitals"] = function(args, ctx)
         meat_units = (qty.MEAT or 0) + (qty.FISH_RAW or 0) + (qty.FISH or 0),
         meals_units = qty.FOOD or 0,
         food_units_total = (qty.PLANT or 0) + (qty.MEAT or 0) + (qty.FISH_RAW or 0)
-            + (qty.FISH or 0) + (qty.FOOD or 0),
+            + (qty.FISH or 0) + (qty.FOOD or 0) + (qty.CHEESE or 0) + (qty.EGG or 0) + growth_units,
+        brewable_units = brewable_units,
         empty_food_containers = empty_food_containers,
         empty_containers_any = empty_any,
         barrels = items_by_type.BARREL or 0,
@@ -357,7 +387,8 @@ M["fort.vitals"] = function(args, ctx)
         finished_goods = (items_by_type.RING or 0) + (items_by_type.AMULET or 0)
             + (items_by_type.CROWN or 0) + (items_by_type.BRACELET or 0)
             + (items_by_type.EARRING or 0) + (items_by_type.FIGURINE or 0)
-            + (items_by_type.TOY or 0) + (items_by_type.INSTRUMENT or 0),
+            + (items_by_type.TOY or 0) + (items_by_type.INSTRUMENT or 0)
+            + (items_by_type.GOBLET or 0) + (items_by_type.SCEPTER or 0),
     }
     supplies.drinks_per_citizen = (pop > 0) and util.round(supplies.drinks_items / pop, 2) or nil
 

@@ -24,7 +24,7 @@ class Fake(turn.Turn):
         self.ran.append(name)
         return {"ok": True, "data": {"id": 7}, "warnings": ["careful"] if name in self.warn else []}
 
-    def run(self, days, job=None):
+    def run(self, days, job=None, target=None):
         self.waits += 1
         if self.notice:
             raise turn.Stop("NOTICE: goblin")
@@ -95,7 +95,88 @@ def unfinished_rooms_and_extra_hospitals_are_listed():
                    "2 hospitals (zones 3, 4); one is usually enough"], out
 
 
-TESTS = [unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
+class Site(turn.Turn):
+    """The real run() and play(), over a fake fort. Each pulse is one day."""
+    def __init__(self, dug_on=1, cancelled=False, building_gone=False, built_on=1, old_digs=()):
+        super().__init__(ROOT, None)
+        self.dug_on, self.cancelled, self.building_gone, self.built_on = dug_on, cancelled, building_gone, built_on
+        self.old_digs, self.day, self.ran = old_digs, 0, []
+
+    def op(self, name, args=None, wait=False):
+        self.ran.append(name)
+        data = {}
+        if name == "fort.vitals":
+            data = {"population": {"alive": 7}, "warnings": [], "operations": {"jobs_by_type": []},
+                    "supplies": {"drinks_units": 99, "food_units_total": 99}}
+        elif name == "core.announcements":
+            data = {"announcements": []}
+        elif name == "core.pulse":
+            self.day += 1
+            return {"ok": True, "wait_result": {"paused": True, "raw_paused": True, "ticks_elapsed": turn.DAY}}
+        elif name == "designate.rect":
+            data = {"mode": "mine", "changed": 2, "bounds": {"x1": 1, "y1": 1, "z1": 1, "x2": 2, "y2": 1, "z2": 1}}
+        elif name == "designate.progress":
+            done = self.day >= self.dug_on
+            after = "p:Wall" if not done else "-:Wall" if self.cancelled else "-:Floor"
+            data = {"remaining": 0 if done else 2, "tiles": [after, after]}
+        elif name == "build.workshop":
+            data = {"id": 7}
+        elif name == "build.list":
+            stage = 3 if self.day >= self.built_on else 0
+            data = {"buildings": [] if self.building_gone else
+                    [{"id": 7, "type": "Workshop", "build_stage": stage, "max_build_stage": 3}]}
+        elif name == "jobs.list":
+            data = {"jobs": [{"id": i} for i in self.old_digs]}
+        return {"ok": True, "data": data}
+
+
+ROOM = "room = designate.rect x=1 y=1 z=1 width=2 height=1"
+
+
+def room_wait_ends_when_the_room_is_dug():
+    lines = [ROOM, "wait days=4 for=$room", "build.pull_lever id=3"]
+    t, problem, left = play_site(lines, old_digs=(1,))   # an endless bulk dig elsewhere
+    assert problem is None and not left and t.day == 1 and "build.pull_lever" in t.ran, (problem, left, t.day)
+
+
+def removed_designation_is_not_success():
+    t, problem, left = play_site([ROOM, "wait days=4 for=$room", "build.pull_lever id=3"], cancelled=True)
+    assert left == ["build.pull_lever id=3"] and "build.pull_lever" not in t.ran, (problem, left)
+
+
+def building_wait():
+    lines = ["shop = build.workshop type=Still", "wait days=4 for=$shop", "build.pull_lever id=3"]
+    t, problem, left = play_site(lines, built_on=2)
+    assert problem is None and not left and t.day == 2, (problem, left, t.day)
+    t, problem, left = play_site(lines, building_gone=True)
+    assert left == [lines[2]], (problem, left)
+    assert t.fill(lines[1]) == "wait days=4 for=7", t.fill(lines[1])
+
+
+def failed_step_skips_its_wait():
+    t = Site()
+    with contextlib.redirect_stdout(io.StringIO()):
+        problem, left = t.play(["wait days=1 for=$room", "designate.trees count=5"])
+    assert problem is None and left == ["wait days=1 for=$room"] and "designate.trees" in t.ran, (problem, left)
+
+
+def older_dig_jobs_are_not_waited_for():
+    t = Site(old_digs=(1, 2))
+    t.old_jobs = {1, 2}
+    with contextlib.redirect_stdout(io.StringIO()):
+        problem, left = t.play(['wait days=4 for="Dig"'])
+    assert problem is None and not left and t.day == 1, (problem, left, t.day)
+
+
+def play_site(lines, **kw):
+    t = Site(**kw)
+    with contextlib.redirect_stdout(io.StringIO()):
+        problem, left = t.play(lines)
+    return t, problem, left
+
+
+TESTS = [room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
+         failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
          notice_stops_everything]
 

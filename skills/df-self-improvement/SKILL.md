@@ -57,14 +57,16 @@ python3 $T --days 2 <<'EOF'
 designate.trees count=5
 spot = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
 shop = build.workshop type=Craftsdwarfs at=$spot
-wait days=2 for="Construct Building"
+wait days=2 for=$shop
 workshop.add_job building_id=$shop job="make rock crafts" count=5
 EOF
 ```
 
 - A step is any line from `commands.md` without `bin/dfctl`.
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
-- `wait days=2 for="Dig"` waits until no jobs of that type are left.
+- `wait days=2 for=$shop` waits for what that step in the same call made: a building, or
+  a `room = designate.rect ...`. It says so if it was cancelled instead.
+- `for="Dig"` waits for the whole fort's new Dig jobs, so it won't end beside a bulk dig.
 
 **1. PICK** from the last report (first turn: run it with `--days 0` and no steps).
 Take the first line that is true, then add work for the lines below it too:

@@ -14,8 +14,8 @@ local CATEGORY_TYPES = {
     weapons = { WEAPON = true, AMMO = true, TRAPCOMP = true },
     armor = { ARMOR = true, HELM = true, GLOVES = true, SHOES = true, PANTS = true, SHIELD = true },
     furniture = { BED = true, TABLE = true, CHAIR = true, CABINET = true, BOX = true, COFFIN = true, STATUE = true, WEAPONRACK = true, ARMORSTAND = true, DOOR = true, HATCH = true, FLOODGATE = true, CAGE = true, QUIVER = true, BACKPACK = true },
-    containers = { BARREL = true, BIN = true, BAG = true, BUCKET = true, CAGE = true, BACKPACK = true, QUIVER = true, POT = true, FLASK = true },
-    finished_goods = { RING = true, AMULET = true, CROWN = true, BRACELET = true, EARRING = true, FIGURINE = true, TOY = true, INSTRUMENT = true, BOOK = true },
+    containers = { BARREL = true, BIN = true, BAG = true, BUCKET = true, CAGE = true, BACKPACK = true, QUIVER = true, FLASK = true },
+    finished_goods = { RING = true, AMULET = true, CROWN = true, BRACELET = true, EARRING = true, FIGURINE = true, TOY = true, INSTRUMENT = true, BOOK = true, GOBLET = true, SCEPTER = true },
 }
 
 local function type_name(item)
@@ -24,7 +24,8 @@ local function type_name(item)
     return tostring(item:getType())
 end
 
-local function category_of(t)
+local function category_of(t, item)
+    if t == 'TOOL' and item and util.is_food_container(item) then return 'containers' end
     for cat, set in pairs(CATEGORY_TYPES) do
         if set[t] then return cat end
     end
@@ -88,7 +89,7 @@ local function item_brief(item, include_flags)
     local out = {
         id = item.id,
         type = t,
-        category = category_of(t),
+        category = category_of(t, item),
         subtype = (function() local ok, v = pcall(function() return item:getSubtype() end); return ok and v or nil end)(),
         mat_type = sfield(item, 'mat_type'),
         mat_index = sfield(item, 'mat_index'),
@@ -98,7 +99,7 @@ local function item_brief(item, include_flags)
         description = clean_desc(item),
         trader = is_trader_item(item),
     }
-    if container_type(t) then
+    if container_type(t) or util.is_food_container(item) then
         local n = #contained_items(item)
         out.container = true
         out.contained_count = n
@@ -139,7 +140,7 @@ M["items.stocks"] = function(args, ctx)
     for _, item in ipairs(iterate_items('all')) do
         if is_revealed(item) then
             local t = type_name(item)
-            local c = category_of(t)
+            local c = category_of(t, item)
             cats[c] = (cats[c] or 0) + 1
             types[t] = (types[t] or 0) + 1
             total = total + 1
@@ -190,11 +191,11 @@ M["items.list"] = function(args, ctx)
         local keep = true
         if owned_only and is_trader_item(item) then keep = false; trader_excluded = trader_excluded + 1 end
         if keep and type_filter and t ~= type_filter then keep = false end
-        if keep and cat_filter and category_of(t) ~= cat_filter then keep = false end
+        if keep and cat_filter and category_of(t, item) ~= cat_filter then keep = false end
         if keep and only_forbid ~= nil and (item.flags.forbid and true or false) ~= only_forbid then keep = false end
         if keep and only_in_job ~= nil and (item.flags.in_job and true or false) ~= only_in_job then keep = false end
         if keep and only_empty ~= nil then
-            if not container_type(t) then
+            if not (container_type(t) or util.is_food_container(item)) then
                 keep = false
             else
                 local empty = (#contained_items(item) == 0)
