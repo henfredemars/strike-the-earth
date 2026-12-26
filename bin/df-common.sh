@@ -20,7 +20,7 @@ case "$DF_PROFILE" in
         ;;
     test)
         CONTAINER=df-test
-        SAVE_DIR="$ROOT/test-saves"
+        SAVE_DIR=${DF_SAVE_DIR:-$ROOT/test-saves}   # override: tests/bench/score.py
         TEST_MODE=1
         ;;
     *)
