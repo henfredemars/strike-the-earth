@@ -31,6 +31,25 @@ For a real fort: `bin/df-up`, create the world and embark in the browser view
 (`bin/df-url`), save, and from then on load it with `bin/df-up && bin/df-open`.
 Copy the note templates once: `mkdir -p notes && cp -n docs/templates/* notes/`.
 
+## Browser view
+
+The game screen is served to your browser while a container is running. Start one
+(`bin/df-up`, or `bin/df-up --test`), then on the same machine open:
+
+<http://localhost:6080/vnc.html?autoconnect=1&resize=scale>
+
+`bin/df-url` prints this address. There is nothing to install and no password,
+and you can click and type in the game as usual. It only listens on
+`127.0.0.1`. To watch from another computer, open an SSH tunnel from that
+computer, keep it running, and use the same address there:
+
+```bash
+ssh -N -L 6080:127.0.0.1:6080 user@game-machine
+```
+
+If an agent is playing, your clicks act on the same game, so tell it before you
+step in.
+
 ## Layout
 
 | Path | Contents |
