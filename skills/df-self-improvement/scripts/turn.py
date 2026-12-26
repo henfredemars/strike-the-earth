@@ -242,23 +242,8 @@ class Turn:
         r = self.op("jobs.list", {"type": job, "limit": 2000})
         jobs = (r.get("data") or {}).get("jobs") or []
         for j in jobs[:3]:
-            where = j.get("building") or {}
-            bits = [j.get("worker_name") or "no worker",
-                    "working" if j.get("working") else "not working yet"]
-            if j.get("suspended"):
-                bits.append("SUSPENDED (jobs.suspend id=%s suspended=false)" % j["id"])
-            d = self.op("jobs.detail", {"id": j["id"]}).get("data") or {}
-            need = d.get("required_items") or []
-            if need:
-                bits.append("needs " + " + ".join(
-                    f"{n.get('quantity', 1)} {n.get('item_type', 'item')}" for n in need)
-                    + f", {len(d.get('claimed_items') or [])} claimed")
-            if where.get("id") is not None:
-                q = (self.op("jobs.list", {"building_id": where["id"]}).get("data") or {}).get("jobs") or []
-                older = sum(1 for x in q if x["id"] < j["id"])
-                if older:
-                    bits.append(f"{older} older job(s) ahead in building {where['id']}")
-            print(f"       job {j['id']}: " + ", ".join(bits))
+            why = (self.op("jobs.explain", {"id": j["id"]}).get("data") or {}).get("why") or []
+            print(f"       job {j['id']}: " + ("; ".join(why) or "has a worker and materials: give it time"))
         if len(jobs) > 3:
             print(f"       ... and {len(jobs) - 3} more: bin/dfctl jobs.list type=\"{job}\"")
 
@@ -283,6 +268,34 @@ class Turn:
                 spare.append(f"{n} {label}")
         if spare:
             out.append("furniture made but not placed: " + ", ".join(spare))
+        return out
+
+    def unfinished_work(self):
+        """Things started and never completed, which are easy to forget after a long session."""
+        zones = (self.op("zone.list").get("data") or {}).get("zones") or []
+        boxes = (self.op("build.list", {"type": "Box", "limit": 1000}).get("data") or {}).get("buildings") or []
+
+        def inside(b, z):
+            return b["pos"]["z"] == z["pos"]["z"] and all(
+                z["pos"][a] <= b["pos"][a] < z["pos"][a] + z[size] for a, size in (("x", "width"), ("y", "height")))
+
+        def ids(rows):
+            return ", ".join(str(r["id"]) for r in rows[:10]) + (" ..." if len(rows) > 10 else "")
+
+        rooms = [z for z in zones if z.get("type") == "Bedroom"]
+        unowned = [z for z in rooms if z.get("assigned_unit_id") is None]
+        bare = [z for z in rooms if not any(inside(b, z) for b in boxes)]
+        hospitals = {}
+        for z in zones:
+            if z.get("location_type") == "HOSPITAL":
+                hospitals.setdefault(z.get("location_id"), z)
+        out = []
+        if unowned:
+            out.append(f"{len(unowned)} bedrooms have no owner (zones {ids(unowned)})")
+        if bare:
+            out.append(f"{len(bare)} bedrooms have no chest (zones {ids(bare)})")
+        if len(hospitals) > 1:
+            out.append(f"{len(hospitals)} hospitals (zones {ids(list(hospitals.values()))}); one is usually enough")
         return out
 
     @staticmethod
@@ -381,6 +394,11 @@ def main():
     try:
         after, notices = turn.look()
         report(before, seen, after, notices, turn.ticks)
+        undone = turn.unfinished_work()
+        if undone:
+            print("UNFINISHED")
+            for x in undone:
+                print(f"  - {x}")
         ideas = turn.suggestions(after)
         if ideas:
             print("COULD DO NEXT")

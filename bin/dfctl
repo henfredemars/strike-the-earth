@@ -7,6 +7,11 @@ Usage:
   bin/dfctl --file args.json <operation>
   bin/dfctl catalog
   bin/dfctl --profile test <operation> ...
+
+List operations also take, applied on this side of the reply:
+  where='type=Dig,worker_name=null'   conditions, all must hold: = != ~ (contains) < >
+  fields=id,name,pos.z                show only these
+  count_by=type                       count rows per value instead of listing them
 """
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import secrets
 import subprocess
 import sys
@@ -53,6 +59,142 @@ def render(value) -> str:
     if isinstance(value, list) and any(isinstance(v, dict) for v in value):
         return "[\n" + ",\n".join(json.dumps(v, ensure_ascii=False) for v in value) + "\n]"
     return json.dumps(value, ensure_ascii=False)
+
+
+# Operations that accept where/fields/count_by, with the largest limit each takes.
+# All are read-only, so a bad query can never hide that something was changed.
+QUERYABLE = {
+    "items.list": 5000, "jobs.list": 2000, "units.list": 2000, "build.list": 1000,
+    "core.announcements": 1000, "zone.list": None, "stockpile.list": None,
+    "stockpile.contents": None, "workorder.list": None, "workshop.list_jobs": None,
+    "designate.list": None, "military.squads": None, "units.work_details": None,
+}
+LOG_DATA_MAX = 2000  # characters of reply data kept in the action log
+
+
+class QueryError(ValueError):
+    pass
+
+
+def take_query(op: str, args: dict) -> dict:
+    """Remove where/fields/count_by from args and check them before anything runs."""
+    query = {k: args.pop(k) for k in ("where", "fields", "count_by") if k in args}
+    if not query:
+        return query
+    if op not in QUERYABLE:
+        raise QueryError(f"{op} does not take where/fields/count_by; these do: {', '.join(sorted(QUERYABLE))}")
+    for key, value in query.items():
+        parts = value if isinstance(value, list) else str(value).split(",")
+        parts = [str(p).strip() for p in parts]
+        if not all(parts):
+            raise QueryError(f"{key} has an empty entry")
+        if key == "where":
+            conditions = []
+            for part in parts:
+                m = re.fullmatch(r"([\w.]+)\s*(!=|=|~|<|>)\s*(.*)", part)
+                if not m:
+                    raise QueryError(f"where: cannot read {part!r}; use field=value, !=, ~, < or >")
+                if m[2] in "<>":
+                    try:
+                        float(m[3])
+                    except ValueError:
+                        raise QueryError(f"where: {part!r} needs a number") from None
+                conditions.append(m.groups())
+            parts = conditions
+        query[key] = parts
+    if "fields" in query and "count_by" in query:
+        raise QueryError("give fields or count_by, not both")
+    if QUERYABLE[op]:
+        args.setdefault("limit", QUERYABLE[op])
+    return query
+
+
+def lookup(row, path: str):
+    for key in path.split("."):
+        row = row.get(key) if isinstance(row, dict) else None
+    return row
+
+
+def as_text(value) -> str:
+    if value is None:
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def holds(row, condition) -> bool:
+    path, how, want = condition
+    have = lookup(row, path)
+    if how in "<>":
+        if isinstance(have, bool) or not isinstance(have, (int, float)):
+            return False
+        return have < float(want) if how == "<" else have > float(want)
+    values = [as_text(v) for v in have] if isinstance(have, list) else [as_text(have)]
+    if how == "~":
+        return any(want.lower() in v.lower() for v in values)
+    return (want in values) == (how == "=")
+
+
+def has_path(rows: list, path: str) -> bool:
+    for row in rows:
+        for key in path.split("."):
+            if not isinstance(row, dict) or key not in row:
+                break
+            row = row[key]
+        else:
+            return True
+    return False
+
+
+def apply_query(data, query: dict):
+    """Filter the one list of records in a reply. Returns (new data, warning or None)."""
+    if isinstance(data, list):
+        data = {"rows": data}
+    names = [k for k, v in data.items() if isinstance(v, list) and all(isinstance(r, dict) for r in v)]
+    if len(names) != 1:
+        # An empty Lua table may arrive as {} instead of [].
+        names = [k for k, v in data.items() if v == {}] if not names else names
+        if len(names) != 1:
+            raise QueryError(f"cannot tell which list to query (found: {', '.join(names) or 'none'})")
+    name = names[0]
+    rows = list(data[name]) if data[name] else []
+    warning = None
+    if isinstance(data.get("count"), int) and data["count"] > len(rows):
+        warning = f"only {len(rows)} of {data['count']} rows were searched; raise limit"
+
+    wanted = [c[0] for c in query.get("where", []) if c[2] != "null"]
+    wanted += query.get("fields", []) + query.get("count_by", [])
+    # Some keys are left out of a record when empty, so only a key no record has is a mistake.
+    unknown = [p for p in wanted if rows and not has_path(rows, p)]
+    if unknown:
+        keys = sorted({k for r in rows for k in r})
+        raise QueryError(f"no row has field {', '.join(unknown)}; fields seen: {', '.join(keys)}")
+
+    rows = [r for r in rows if all(holds(r, c) for c in query.get("where", []))]
+    out = {k: v for k, v in data.items() if k not in (name, "returned")}
+    out["matched"] = len(rows)
+    if "count_by" in query:
+        counts: dict = {}
+        for row in rows:
+            key = " | ".join(as_text(lookup(row, p)) for p in query["count_by"])
+            counts[key] = counts.get(key, 0) + 1
+        out["counts"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    elif "fields" in query:
+        out[name] = [{p: lookup(r, p) for p in query["fields"]} for r in rows]
+    else:
+        out[name] = rows
+    return out, warning
+
+
+def log_data(data):
+    """Large replies (map scans, item lists) once made up most of a 100+ MB log."""
+    size = len(json.dumps(data, ensure_ascii=False))
+    if size <= LOG_DATA_MAX:
+        return data
+    kept = {"omitted_chars": size}
+    if isinstance(data, dict):
+        kept.update({k: v for k, v in data.items()
+                     if isinstance(v, (int, float)) or (isinstance(v, str) and len(v) <= 80)})
+    return kept
 
 
 def write_atomic(path: pathlib.Path, data: str) -> None:
@@ -252,6 +394,13 @@ def main() -> int:
     if (ns.no_auto_reveal or os.environ.get("DFCTL_NO_AUTO_REVEAL") == "1") and "auto_reveal" not in args:
         args["auto_reveal"] = False
 
+    logged_args = dict(args)
+    try:
+        query = take_query(op, args)
+    except QueryError as exc:
+        print(json.dumps({"ok": False, "op": op, "error": str(exc)}))
+        return 1
+
     # Fail early with a clear message if the container is not running.
     state = subprocess.run(
         ["podman", "inspect", "-f", "{{.State.Running}}", container],
@@ -341,14 +490,23 @@ def main() -> int:
             "profile": profile,
             "id": req_id,
             "op": op,
-            "args": args,
+            "args": logged_args,
             "elapsed_ms": int((time.monotonic() - started) * 1000),
             "ok": response.get("ok"),
             "error": response.get("error"),
-            "data": response.get("data") if response.get("ok") else None,
+            "data": log_data(response.get("data")) if response.get("ok") else None,
         }
         with (LOG_DIR / "actions.jsonl").open("a") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    if query and response.get("ok"):
+        try:
+            response["data"], warning = apply_query(response.get("data"), query)
+        except QueryError as exc:
+            response = {"ok": False, "op": op, "error": str(exc)}
+        else:
+            if warning:
+                response["warnings"] = list(response.get("warnings") or []) + [warning]
 
     print(render(response))
     return 0 if response.get("ok") else 1

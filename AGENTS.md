@@ -96,7 +96,8 @@ operations stay out of the real-fortress catalog. Cheat tools are not wrapped.
   (`bin/` commands; starts and stops `df-test` itself). Both fail when an
   operation or command has no test, so add one with each new command. Save the test game via `bin/dfctl core.save` or
   `bin/df-down` before stopping.
-- Log requests, responses, and significant actions under `logs/`.
+- Log requests, responses, and significant actions under `logs/` (large replies
+  are summarized). Search the action log with `bin/dflog`, not by reading it.
 - Before risky changes or stopping, save via `core.save`/`bin/df-down` or
   snapshot the save directory with `bin/df-save`.
 

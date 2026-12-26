@@ -25,6 +25,36 @@ bin/dfctl world.find_spot x=X y=Y z=Z radius=15 width=3 height=3
 bin/dfctl world.reachable x=X y=Y z=Z
 ```
 
+## Ask less, get less back
+
+List operations filter for you. Use this instead of piping replies into Python:
+
+```bash
+bin/dfctl jobs.list count_by=type
+bin/dfctl items.list type=BARREL where='forbidden=false,in_job=false' fields=id,description
+bin/dfctl zone.list where=type=Bedroom,assigned_unit_id=null fields=id,pos
+```
+
+`where` takes `=`, `!=`, `~` (contains), `<`, `>`; dots reach inside (`pos.z=155`).
+
+## Why isn't it happening?
+
+Try this before reading source or writing Lua:
+
+```bash
+bin/dfctl jobs.explain id=JOB
+bin/dfctl jobs.explain building_id=BLD
+bin/dfctl jobs.explain item_id=ITEM
+```
+
+## What did I do before?
+
+```bash
+bin/dflog op=zone.create profile=main last=10    # also grep=TEXT, failed=true, op=workshop.*
+```
+
+Never read `logs/actions.jsonl` directly: it is very large.
+
 ## Dig and gather
 
 Priority: **1 is most urgent, 7 is least.** Use 3 for rooms, 7 for bulk stone.

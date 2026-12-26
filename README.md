@@ -9,6 +9,19 @@ The game and DFHack are **not** included: `bin/df-fetch` downloads them from the
 publishers and checks them against `vendor/SHA256SUMS`. They have their own
 licenses. The MIT `LICENSE` covers this repository only.
 
+## Start here: the agent skill
+
+The repository ships a skill, `skills/df-self-improvement/`, that teaches an
+agent to play: it batches a whole turn into one call, keeps priorities and fort
+notes, and learns from surprises between sessions. After [setup](#setup), link it
+into your agent's skill folder:
+
+```bash
+ln -s ~/games/dwarf-fortress/skills/df-self-improvement <skills dir>/
+```
+
+Then ask the agent to run the DF self-improvement skill.
+
 ## Requirements
 
 Linux, rootless Podman, Python 3, Bash and curl.
@@ -62,9 +75,6 @@ step in.
 | `docs/` | Strategy, game rules, DFHack internals, note templates |
 | `notes/` | Your own fort's notes (not committed) |
 
-To use the skill from an agent, link it into the agent's skill folder:
-`ln -s ~/games/dwarf-fortress/skills/df-self-improvement <skills dir>/`.
-
 ## Commands
 
 | Command | Purpose |
@@ -77,12 +87,14 @@ To use the skill from an agent, link it into the agent's skill folder:
 | `bin/df-save` | Snapshot the save folder into `backups/` |
 | `bin/df-status`, `bin/df-logs`, `bin/df-url` | State, logs, browser address |
 | `bin/dfctl <op> [key=value…]` | Run one operation; `bin/dfctl catalog` lists them |
+| `bin/dflog [op=…] [last=N]` | Search the action log, one line per call |
 | `bin/df-screen`, `df-ocr`, `df-wait`, `df-click-label` | Read the screen |
 | `bin/df-click`, `df-key`, `df-type` | Raw input, as a last resort |
 
 Arguments can be `key=value` pairs, one JSON object, `--stdin` or `--file`.
 Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
-`warnings`. Operations are grouped as `core`, `world`, `units`, `designate`,
+`warnings`. List operations also take `where=`, `fields=` and `count_by=`, and
+`jobs.explain` says why a job, item or building is stuck. Operations are grouped as `core`, `world`, `units`, `designate`,
 `stockpile`, `zone`, `burrow`, `build`, `jobs`, `workorder`, `workshop`, `items`,
 `military`, `nobles`, `fort`, `ui` and, in the test profile only, `test`.
 

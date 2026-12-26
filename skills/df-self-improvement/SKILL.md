@@ -21,6 +21,12 @@ Work in `~/games/dwarf-fortress`. The game stays paused except during a pulse.
    it in `notes/QUESTIONS.md`, and continue. On "hold": check `paused: true`, then
    change nothing.
 
+## After a summary or compaction
+
+A summary keeps the goal and loses the rules. Before the next action: reload this
+skill, run `hostname` (each machine has its own fort, and a summary can name the
+wrong one), and run `bin/dfctl core.status` to see where the game really is.
+
 ## Start of session
 
 1. `bin/df-up && bin/df-open` (loads the latest save, paused).
@@ -71,6 +77,8 @@ Take the first line that is true, then add work for the lines below it too:
 reason first. Fix and resend the `NOT DONE` lines that still make sense. A `FAIL`
 line skips only itself and what depends on it. `WAIT ... still unfinished` is not
 an error: read the job lines under it. `COULD DO NEXT` is work for this turn.
+
+`UNFINISHED` lists things started and not completed: finish or remove them.
 
 **4. COMPARE** with your prediction. Wrong: find out why and write a lesson (below).
 Clear notices you have fixed, by id, with `core.clear_announcements`.
@@ -132,8 +140,10 @@ they win over everything except the hard rules above.
    with last season's line. Is anything sliding?
 2. Answer: **"What will kill this fort next season?"** Make that your next goal.
 3. Save: `bin/dfctl --wait core.save`, check `paused: true`, then `bin/df-save`.
-4. Replace the checkpoint at the top of `notes/EXPANSION_PLAN.md` (25 lines at most):
-   date, one line of vitals, what changed, next 3 goals.
+4. Write the checkpoint with the script, never by editing the file. It takes 25
+   lines at most (date, one line of vitals, what changed, next 3 goals), replaces
+   the old one and moves old notes and lessons to `notes/*_ARCHIVE.md`:
+   `python3 skills/df-self-improvement/scripts/notes.py checkpoint <<'EOF_NOTE'`
 5. **Improve one thing.** What cost the most turns or stops this season? Sharpen or
    merge its rule in `docs/PLAYBOOK.md`, delete rules that proved wrong, or add a
    ready-made turn that worked to `reference/commands.md`.

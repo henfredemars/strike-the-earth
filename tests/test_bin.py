@@ -129,9 +129,29 @@ def dfctl():
         f.flush()
         assert json.loads(run("dfctl", "--file", f.name, "units.list"))["ok"]
     run("dfctl", "no.such_op", rc=1)
+    counted = json.loads(run("dfctl", "units.list", "count_by=alive"))["data"]
+    assert sum(counted["counts"].values()) == counted["matched"] > 0, counted
+    one = json.loads(run("dfctl", "units.list", "fields=id"))["data"]["units"][0]
+    picked = json.loads(run("dfctl", "units.list", f"where=id={one['id']}", "fields=id"))["data"]["units"]
+    assert picked == [one], picked
+    assert "no row has field" in run("dfctl", "units.list", "where=bogus=1", rc=1)
+    assert "does not take where" in run("dfctl", "core.pause", "where=a=1", rc=1)
     # Client macro argument validation (no UI movement without a unit id).
     bad_equip = run("dfctl", "units.equip_work_detail", "{}", rc=1)
     assert "unit_id" in bad_equip, bad_equip
+
+
+def dflog():
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+        for i, ok in ((1, True), (2, False)):
+            f.write(json.dumps({"ts": f"2000-01-0{i}T00:00:00", "profile": "test", "op": "zone.create",
+                                "args": {"n": i}, "ok": ok, "data": {"big": "x" * 999}, "error": "nope"}) + "\n")
+        f.flush()
+        env = {**ENV, "DF_LOG": f.name}
+        out = run("dflog", "op=zone.*", env=env)
+        assert "(2 of 2 matching)" in out and max(map(len, out.splitlines())) < 500, out
+        assert "(1 of 1 matching)" in run("dflog", "failed=true", env=env)
+    run("dflog", "bogus=1", rc=2)
 
 
 def df_status():
@@ -219,7 +239,7 @@ def df_down():
     run("dfctl", "core.status", rc=2)
 
 
-TESTS = [df_build, df_fetch, df_up, df_open, dfctl, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
+TESTS = [df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
          df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down]
 
 

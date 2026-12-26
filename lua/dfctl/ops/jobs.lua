@@ -175,6 +175,199 @@ M["jobs.suspend"] = function(args, ctx)
     return { id = id, suspended = after and after.flags.suspend or false }
 end
 
+-- Why is this not happening? -----------------------------------------------
+-- Read-only, and limited to items on revealed tiles like items.list.
+local function filter_from_job_item(ji)
+    local f = {}
+    for _, key in ipairs({ 'item_type', 'item_subtype', 'mat_type', 'mat_index', 'vector_id', 'has_tool_use' }) do
+        pcall(function() f[key] = ji[key] end)
+    end
+    for _, key in ipairs({ 'flags1', 'flags2', 'flags3', 'flags4', 'flags5' }) do
+        pcall(function()
+            local set = {}
+            for k, v in pairs(ji[key]) do if v == true then set[tostring(k)] = true end end
+            f[key] = set
+        end)
+    end
+    return f
+end
+
+local function reachable_item(item)
+    local ok, x, y, z = pcall(dfhack.items.getPosition, item)
+    if not ok or not x then return false end
+    return util.reachable_from_fort({ x = x, y = y, z = z }) == true
+end
+
+-- Count what could satisfy one job requirement, and why the rest cannot.
+local function candidates(ji)
+    local f = filter_from_job_item(ji)
+    local matches = require('dfctl.ops.workshop')._item_matches_filter
+    local revealed = require('dfctl.ops.items')._is_revealed
+    local c = { of_type = 0, usable = 0, forbidden = 0, in_job = 0, trader = 0,
+        built_in = 0, unreachable = 0, wrong_kind = 0 }
+    local vec = df.global.world.items.other.IN_PLAY
+    for i = 0, #vec - 1 do
+        local item = vec[i]
+        local same = item and (not f.item_type or f.item_type < 0 or item:getType() == f.item_type)
+        -- With no item type, only items that pass the filter are worth counting.
+        if same and (f.item_type and f.item_type >= 0 or matches(item, f)) and revealed(item) then
+            c.of_type = c.of_type + 1
+            if item.flags.forbid or item.flags.dump then c.forbidden = c.forbidden + 1
+            elseif item.flags.trader then c.trader = c.trader + 1
+            elseif item.flags.in_job then c.in_job = c.in_job + 1
+            elseif item.flags.in_building then c.built_in = c.built_in + 1
+            elseif not matches(item, f) then c.wrong_kind = c.wrong_kind + 1
+            elseif not reachable_item(item) then c.unreachable = c.unreachable + 1
+            else c.usable = c.usable + 1 end
+        end
+    end
+    return c
+end
+
+local function explain_job(job)
+    local out = job_brief(job)
+    local why = {}
+    local claimed = {}
+    pcall(function()
+        for i = 0, #job.items - 1 do
+            local idx = job.items[i].job_item_idx
+            claimed[idx] = (claimed[idx] or 0) + 1
+        end
+    end)
+    if out.suspended then why[#why + 1] = 'suspended (jobs.suspend id=' .. job.id .. ' suspended=false)' end
+    if not out.worker_id then why[#why + 1] = 'no worker yet: check the labor is enabled and someone is free' end
+    out.requirements = {}
+    pcall(function()
+        local elements = job.job_items.elements
+        for i = 0, #elements - 1 do
+            local ji = elements[i]
+            local name = ji.item_type >= 0 and tostring(df.item_type[ji.item_type]) or 'item'
+            local req = { item_type = name, quantity = ji.quantity, claimed = claimed[i] or 0 }
+            if req.claimed == 0 then
+                req.candidates = candidates(ji)
+                if req.candidates.usable == 0 then
+                    local parts = {}
+                    for _, k in ipairs({ 'forbidden', 'in_job', 'trader', 'built_in', 'unreachable', 'wrong_kind' }) do
+                        if req.candidates[k] > 0 then parts[#parts + 1] = req.candidates[k] .. ' ' .. k end
+                    end
+                    why[#why + 1] = 'no usable ' .. name .. (#parts > 0 and (' (' .. table.concat(parts, ', ') .. ')') or ' exists')
+                end
+            end
+            out.requirements[#out.requirements + 1] = req
+        end
+    end)
+    if out.building then
+        local ahead = 0
+        for _, other in ipairs(iterate_jobs()) do
+            local holder = dfhack.job.getHolder(other)
+            if holder and holder.id == out.building.id and other.id < job.id then ahead = ahead + 1 end
+        end
+        if ahead > 0 then why[#why + 1] = ahead .. ' older job(s) ahead in building ' .. out.building.id end
+    end
+    out.why = why
+    return out
+end
+
+local function explain_item(id)
+    local item = df.item.find(id)
+    if not item or not require('dfctl.ops.items')._is_revealed(item) then
+        return nil, 'no item with id ' .. id
+    end
+    local out = { id = id, type = tostring(df.item_type[item:getType()]) }
+    pcall(function() out.description = util.utf8(dfhack.items.getReadableDescription(item)) end)
+    local x, y, z = dfhack.items.getPosition(item)
+    out.pos = { x = x, y = y, z = z }
+    out.reachable = reachable_item(item)
+    local why = {}
+    if item.flags.forbid then why[#why + 1] = 'forbidden (items.set_flag flag=forbid enabled=false)' end
+    if item.flags.dump then why[#why + 1] = 'marked for dumping' end
+    if item.flags.trader then why[#why + 1] = 'belongs to a caravan' end
+    if item.flags.in_building then why[#why + 1] = 'part of a building' end
+    if not out.reachable then why[#why + 1] = 'no walking path from the fort' end
+    local container = dfhack.items.getContainer(item)
+    if container then out.container_id = container.id end
+    local holder = dfhack.items.getHolderUnit(item)
+    if holder then
+        out.held_by = holder.id
+        why[#why + 1] = 'carried by unit ' .. holder.id
+    end
+    if item.flags.in_job then
+        for _, job in ipairs(iterate_jobs()) do
+            for i = 0, #job.items - 1 do
+                if job.items[i].item and job.items[i].item.id == id then out.job_id = job.id end
+            end
+        end
+        why[#why + 1] = 'reserved by ' .. (out.job_id and ('job ' .. out.job_id) or 'a job')
+    end
+    out.why = why
+    return out
+end
+
+local function explain_building(id)
+    local b = df.building.find(id)
+    if not b then return nil, 'no building with id ' .. id end
+    local out = { id = id, type = tostring(df.building_type[b:getType()]) }
+    out.built = b:getBuildStage() >= b:getMaxBuildStage()
+    local why = {}
+    if not out.built then
+        why[#why + 1] = 'not built yet'
+        if out.type == 'Workshop' then
+            local labors = util.workshop_builder_labors(tostring(df.workshop_type[b:getSubtype()]))
+            if labors then
+                out.builder_labors = labors
+                out.builders = {}
+                for _, u in ipairs(dfhack.units.getCitizens()) do
+                    for _, l in ipairs(labors) do
+                        if dfhack.units.isAdult(u) and u.status.labors[df.unit_labor[l]] then
+                            out.builders[#out.builders + 1] = u.id
+                            break
+                        end
+                    end
+                end
+                if #out.builders == 0 then
+                    why[#why + 1] = 'nobody has a builder labor: ' .. table.concat(labors, ' or ')
+                end
+            end
+        end
+    end
+    out.jobs = {}
+    local total = 0
+    for _, job in ipairs(iterate_jobs()) do
+        local holder = dfhack.job.getHolder(job)
+        if holder and holder.id == id then
+            total = total + 1
+            if total <= 3 then
+                local e = explain_job(job)
+                out.jobs[#out.jobs + 1] = { id = e.id, name = e.name, worker_id = e.worker_id, why = e.why }
+            end
+        end
+    end
+    out.job_count = total
+    if total == 0 and (out.type == 'Workshop' or out.type == 'Furnace' or not out.built) then
+        why[#why + 1] = out.built and 'idle: no jobs queued' or 'no construction job: remove and place it again'
+    end
+    out.why = why
+    return out
+end
+
+M["jobs.explain"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local given = {}
+    for _, k in ipairs({ 'id', 'item_id', 'building_id' }) do
+        if args[k] ~= nil then given[#given + 1] = k end
+    end
+    if #given ~= 1 then return nil, 'give exactly one of id (a job), item_id or building_id' end
+    local key = given[1]
+    local id, e = util.integer(args[key], key, { min = 0 })
+    if not id then return nil, e end
+    if key == 'item_id' then return explain_item(id) end
+    if key == 'building_id' then return explain_building(id) end
+    local job = find_job(id)
+    if not job then return nil, 'no job with id ' .. id .. ' (it may have finished or been cancelled)' end
+    return explain_job(job)
+end
+
 -- Manager work orders ------------------------------------------------------
 local function order_brief(o)
     local cap = nil
@@ -400,6 +593,7 @@ end
 M._meta = {
     ["jobs.list"] = { read = true, description = "List current jobs with worker, building, suspend state", params = { "worker_id", "building_id", "type", "manager_only", "limit" } },
     ["jobs.detail"] = { read = true, description = "Job detail and required items", params = { "id" } },
+    ["jobs.explain"] = { read = true, description = "Say why something is not happening: a job (id), an item (item_id) or a building (building_id). Returns why[] plus usable/blocked counts for unclaimed job materials (material match is approximate)", params = { "id", "item_id", "building_id" } },
     ["jobs.cancel"] = { read = false, description = "Cancel a job (player-equivalent)", params = { "id" } },
     ["jobs.suspend"] = { read = false, description = "Suspend or unsuspend a job", params = { "id", "suspended" } },
     ["workorder.list"] = { read = true, description = "List manager work orders" },

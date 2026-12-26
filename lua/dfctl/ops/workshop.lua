@@ -751,6 +751,8 @@ M["workshop.add_job"] = function(args, ctx)
     }
 end
 
+M._item_matches_filter = item_matches_filter
+
 M["workshop.preflight"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

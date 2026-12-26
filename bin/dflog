@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Search logs/actions.jsonl (what dfctl was asked to do) without flooding the reader.
+
+  bin/dflog [op=zone.* ] [profile=main] [grep=TEXT] [failed=true] [last=20]
+
+op takes * wildcards. grep matches anywhere in the raw entry. One short line per call.
+"""
+import collections
+import fnmatch
+import json
+import os
+import pathlib
+import sys
+
+WIDTH = 200
+root = pathlib.Path(__file__).resolve().parent.parent
+log = pathlib.Path(os.environ.get("DF_LOG") or root / "logs" / "actions.jsonl")
+
+
+def short(value) -> str:
+    text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= WIDTH else text[:WIDTH] + "..."
+
+
+def main(argv) -> int:
+    opts = {"op": "*", "profile": None, "grep": None, "failed": "false", "last": "20"}
+    for word in argv:
+        key, sep, value = word.partition("=")
+        if not sep or key not in opts:
+            print(f"usage: dflog [{'= '.join(opts)}=]  (problem: {word})", file=sys.stderr)
+            return 2
+        opts[key] = value
+    if not opts["last"].isdigit() or not 0 < int(opts["last"]) <= 200:
+        print("last must be 1 to 200", file=sys.stderr)
+        return 2
+    found = collections.deque(maxlen=int(opts["last"]))
+    total = 0
+    if log.exists():
+        with log.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if opts["grep"] and opts["grep"] not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if not fnmatch.fnmatchcase(e.get("op") or "", opts["op"]):
+                    continue
+                if opts["profile"] and e.get("profile") != opts["profile"]:
+                    continue
+                if opts["failed"] == "true" and e.get("ok"):
+                    continue
+                total += 1
+                found.append(e)
+    for e in found:
+        result = short(e.get("data")) if e.get("ok") else "FAILED " + short(e.get("error"))
+        print(f"{e.get('ts', '')[:19]} {e.get('profile')} {e.get('op')} {short(e.get('args'))} -> {result}")
+    print(f"({len(found)} of {total} matching)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

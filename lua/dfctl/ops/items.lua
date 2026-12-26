@@ -129,6 +129,8 @@ local function iterate_items(source)
     return out
 end
 
+M._is_revealed = is_revealed
+
 M["items.stocks"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

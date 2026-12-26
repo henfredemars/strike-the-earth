@@ -1337,6 +1337,33 @@ def test_save():
     raise AssertionError("no new world.sav plus auto-pause within 60s of core.save")
 
 
+def test_explain():
+    bad = call("jobs.explain", {}, expect_ok=False)
+    assert "exactly one" in bad["error"], bad
+    for key in ("id", "item_id", "building_id"):
+        r = call("jobs.explain", {key: 99999999}, expect_ok=False)
+        assert "no " in r["error"], r
+
+    item = call("items.list", {"type": "BOULDER", "forbid": False, "in_job": False, "limit": 1})["data"]["items"][0]
+    call("items.set_flag", {"id": item["id"], "flag": "forbid"})
+    try:
+        e = call("jobs.explain", {"item_id": item["id"]})["data"]
+        assert any("forbidden" in w for w in e["why"]), e
+    finally:
+        call("items.set_flag", {"id": item["id"], "flag": "forbid", "enabled": False})
+
+    pts, blocked, info = floor_grid()
+    x, y = find_spot(3, 3, pts, blocked, info)
+    w = call("build.workshop", {"type": "Carpenters", "x": x, "y": y, "z": ov_z()})["data"]
+    try:
+        e = call("jobs.explain", {"building_id": w["id"]})["data"]
+        assert e["built"] is False and e["job_count"] == 1 and e["jobs"], e
+        job = call("jobs.explain", {"id": e["jobs"][0]["id"]})["data"]
+        assert isinstance(job["why"], list) and "requirements" in job, job
+    finally:
+        call("build.remove", {"id": w["id"]})
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
@@ -1370,6 +1397,7 @@ def main() -> int:
         ("zone assign/job suspend", test_zone_assign_and_job_suspend),
         ("stockpile contents", test_stockpile_contents),
         ("link lever/depot access", test_link_lever_and_depot_access),
+        ("explain", test_explain),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

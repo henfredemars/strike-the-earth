@@ -76,7 +76,26 @@ def notice_stops_everything():
     assert "goblin" in str(problem) and left == lines and not t.ran
 
 
-TESTS = [failed_step_skips_only_its_dependents, defence_failure_holds_time,
+def unfinished_rooms_and_extra_hospitals_are_listed():
+    def room(i, x, owner=None):
+        return {"id": i, "type": "Bedroom", "pos": {"x": x, "y": 0, "z": 1}, "width": 1, "height": 3,
+                "assigned_unit_id": owner}
+
+    def ward(i, location):
+        return {"id": i, "type": "MeetingHall", "location_type": "HOSPITAL", "location_id": location}
+
+    class Rooms(Fake):
+        def op(self, name, args=None, wait=False):
+            data = {"zones": [room(1, 0, owner=9), room(2, 2), ward(3, 1), ward(4, 2)]} if name == "zone.list" \
+                else {"buildings": [{"id": 5, "pos": {"x": 0, "y": 2, "z": 1}}]}
+            return {"ok": True, "data": data}
+
+    out = Rooms().unfinished_work()
+    assert out == ["1 bedrooms have no owner (zones 2)", "1 bedrooms have no chest (zones 2)",
+                   "2 hospitals (zones 3, 4); one is usually enough"], out
+
+
+TESTS = [unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
          notice_stops_everything]
 
