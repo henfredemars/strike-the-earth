@@ -14,10 +14,10 @@ licenses. The MIT `LICENSE` covers this repository only.
 The repository ships a skill, `skills/df-self-improvement/`, that teaches an
 agent to play: it batches a whole turn into one call, keeps priorities and fort
 notes, and learns from surprises between sessions. After [setup](#setup), link it
-into your agent's skill folder:
+into your agent's skill folder, running this from the project root:
 
 ```bash
-ln -s ~/games/dwarf-fortress/skills/df-self-improvement <skills dir>/
+ln -s "$PWD/skills/df-self-improvement" <skills dir>/
 ```
 
 Then ask the agent to run the DF self-improvement skill.
@@ -29,8 +29,8 @@ Linux, rootless Podman, Python 3, Bash and curl.
 ## Setup
 
 ```bash
-git clone https://github.com/henfredemars/strike-the-earth.git ~/games/dwarf-fortress
-cd ~/games/dwarf-fortress
+git clone https://github.com/henfredemars/strike-the-earth.git dwarf-fortress
+cd dwarf-fortress
 bin/df-build                      # fetches the archives, builds the image
 
 # make a disposable test world and check everything works

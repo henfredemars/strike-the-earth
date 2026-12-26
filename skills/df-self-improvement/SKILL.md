@@ -1,12 +1,21 @@
 ---
 name: df-self-improvement
-description: Play the real Dwarf Fortress game in this project (usually ~/games/dwarf-fortress) through bin/dfctl and get better at it over time. Use when asked to play, continue, check on, or improve at Dwarf Fortress, or to improve its dfctl tools. Gives a one-call turn loop that batches commands, a priority list, and a short lesson habit.
+description: Play the real Dwarf Fortress game in this project through bin/dfctl and get better at it over time. Use when asked to play, continue, check on, or improve at Dwarf Fortress, or to improve its dfctl tools. Gives a one-call turn loop that batches commands, a priority list, and a short lesson habit.
 ---
 
 # Dwarf Fortress: play, learn, repeat
 
 Goal: a fort that **grows, stays happy, and survives**, played better each session.
-Work in `~/games/dwarf-fortress`. The game stays paused except during a pulse.
+Work in the project root, two folders above the one holding this file. That
+folder is often a symlink, so resolve it with `-P`:
+
+```bash
+cd -P "<folder containing this SKILL.md>/../.."
+```
+
+Paths below are relative to the project root unless they start with `reference/`
+or `scripts/`, which are in this skill's folder. The game stays paused except
+during a pulse.
 
 ## Hard rules
 
