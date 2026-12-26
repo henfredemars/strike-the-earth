@@ -147,8 +147,8 @@ they win over everything except the hard rules above.
 
 ## Every season, and after each migrant wave
 
-1. Run `fort.status`. Compare population, median happiness, food, drink and beds
-   with last season's line. Is anything sliding?
+1. Run `fort.history`: is population, mood, food, drink or export sliding?
+   Then `units.roster` and `units.suggest_labors`: give newcomers work.
 2. Answer: **"What will kill this fort next season?"** Make that your next goal.
 3. Save: `bin/dfctl --wait core.save`, check `paused: true`, then `bin/df-save`.
 4. Write the checkpoint with the script, never by editing the file. It takes 25

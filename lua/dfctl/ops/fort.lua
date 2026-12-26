@@ -92,6 +92,29 @@ local function entity_name(id)
     return nil
 end
 
+local TRADE_GOODS = { 'RING', 'AMULET', 'CROWN', 'BRACELET', 'EARRING', 'FIGURINE',
+    'TOY', 'INSTRUMENT', 'GOBLET', 'SCEPTER' }
+local IS_TRADE_GOOD = {}
+for _, t in ipairs(TRADE_GOODS) do IS_TRADE_GOOD[t] = true end
+
+local SEASONS = { 'spring', 'summer', 'autumn', 'winter' }
+local SEASON_TICKS, YEAR_TICKS = 100800, 403200
+local WAVE_GAP = 8400   -- arrivals within a week of each other are one wave
+
+-- Made here since the season began. Item age counts in steps of 10 ticks.
+local function made_this_season(it)
+    local ok, v = pcall(function()
+        return it.maker >= 0 and not it.flags.foreign
+            and it.age * 10 <= df.global.cur_year_tick % SEASON_TICKS
+    end)
+    return ok and v == true
+end
+
+local function for_sale(it)
+    local f = it.flags
+    return not (f.owned or f.in_building or f.artifact)
+end
+
 local function trade_telemetry(citizens)
     local trade = {
         depots = {}, depot_count = 0,
@@ -219,6 +242,7 @@ local function trade_telemetry(citizens)
                     time_remaining = c.time_remaining,
                     entity_id = c.entity,
                     entity_name = entity_name(c.entity),
+                    sold_value = c.export_value_total,
                     mood = c.mood,
                 }
             end
@@ -315,6 +339,7 @@ M["fort.vitals"] = function(args, ctx)
     local growth_units, brewable_units = 0, 0
     local qty = {}
     local trader_items_excluded = 0
+    local goods = { goods_count = 0, goods_value = 0, made_this_season = 0 }
     local want_qty = { DRINK = true, PLANT = true, SEEDS = true, MEAT = true, FISH_RAW = true, FISH = true, FOOD = true, CHEESE = true, EGG = true }
     local ok_items, vec = pcall(function() return df.global.world.items.other.IN_PLAY end)
     if ok_items and vec then
@@ -323,16 +348,20 @@ M["fort.vitals"] = function(args, ctx)
             if it then
                 if is_trader_item(it) then
                     trader_items_excluded = trader_items_excluded + 1
-                else
+                elseif is_revealed(it) then   -- the player hasn't seen the rest
                     local t = type_name(it)
                     items_by_type[t] = (items_by_type[t] or 0) + 1
                     if want_qty[t] then qty[t] = (qty[t] or 0) + stack_qty(it) end
+                    if IS_TRADE_GOOD[t] and for_sale(it) then
+                        goods.goods_count = goods.goods_count + 1
+                        goods.goods_value = goods.goods_value + dfhack.items.getValue(it)
+                        if made_this_season(it) then goods.made_this_season = goods.made_this_season + 1 end
+                    end
                     if t == 'PLANT' or t == 'PLANT_GROWTH' then
                         local edible, brew = plant_uses(it)
-                        -- growths lie around in undiscovered caverns: count seen ones only
                         if t == 'PLANT' then
                             if brew then brewable_units = brewable_units + stack_qty(it) end
-                        elseif is_revealed(it) then
+                        else
                             if edible then growth_units = growth_units + stack_qty(it) end
                             if brew then brewable_units = brewable_units + stack_qty(it) end
                         end
@@ -384,12 +413,9 @@ M["fort.vitals"] = function(args, ctx)
         boulders = items_by_type.BOULDER or 0,
         bars = items_by_type.BAR or 0,
         mechanisms = items_by_type.TRAPPARTS or 0,
-        finished_goods = (items_by_type.RING or 0) + (items_by_type.AMULET or 0)
-            + (items_by_type.CROWN or 0) + (items_by_type.BRACELET or 0)
-            + (items_by_type.EARRING or 0) + (items_by_type.FIGURINE or 0)
-            + (items_by_type.TOY or 0) + (items_by_type.INSTRUMENT or 0)
-            + (items_by_type.GOBLET or 0) + (items_by_type.SCEPTER or 0),
+        finished_goods = 0,
     }
+    for _, t in ipairs(TRADE_GOODS) do supplies.finished_goods = supplies.finished_goods + (items_by_type[t] or 0) end
     supplies.drinks_per_citizen = (pop > 0) and util.round(supplies.drinks_items / pop, 2) or nil
 
     -- Buildings: beds, zones, defense.
@@ -397,12 +423,22 @@ M["fort.vitals"] = function(args, ctx)
     local bridges, bridges_raised, levers, levers_linked = 0, 0, 0, 0
     local wood_furnaces, farm_plots, farm_plant_jobs = 0, 0, 0
     local pending_workshops = {}
+    local workshops = { built = 0, empty = 0 }
+    local craft = { with_work = 0, without_work = {} }
     local okb, allb = pcall(function() return df.global.world.buildings.all end)
     if okb and allb then
         for i = 0, #allb - 1 do
             local b = allb[i]
             if b then
                 local bt = df.building_type[b:getType()]
+                if (bt == 'Workshop' or bt == 'Furnace') and b:getBuildStage() >= b:getMaxBuildStage() then
+                    workshops.built = workshops.built + 1
+                    if #b.jobs == 0 then workshops.empty = workshops.empty + 1 end
+                    if bt == 'Workshop' and b:getSubtype() == df.workshop_type.Craftsdwarfs then
+                        if #b.jobs > 0 then craft.with_work = craft.with_work + 1
+                        else craft.without_work[#craft.without_work + 1] = b.id end
+                    end
+                end
                 if bt == 'Bed' then
                     beds_built = beds_built + 1
                     if #b.jobs > 0 then beds_with_jobs = beds_with_jobs + 1 end
@@ -496,6 +532,7 @@ M["fort.vitals"] = function(args, ctx)
     local ops = {
         jobs_total = job_total, jobs_suspended = jobs_suspended, jobs_by_type = jobs_by_type,
         idle_citizens = idle, busy_citizens = math.max(0, pop - idle),
+        workshops = workshops,
     }
 
     -- Key labor coverage and actionable warnings (catches silent stalls such as
@@ -687,6 +724,51 @@ M["fort.vitals"] = function(args, ctx)
         end
     end
     local peak = math.max(tonumber(fstate.peak_population) or 0, pop)
+
+    local w = df.global.plotinfo.tasks.wealth
+    local wealth = { created = w.total, imported = w.imported, exported = w.exported }
+    local now = df.global.cur_year * YEAR_TICKS + df.global.cur_year_tick
+    -- after loading an older save, forget what is now in the future
+    local waves = {}
+    for _, wv in ipairs(type(fstate.waves) == 'table' and fstate.waves or {}) do
+        if wv.tick <= now then waves[#waves + 1] = wv end
+    end
+    local arrivals, births = 0, 0
+    if next(old_known) then
+        for _, u in ipairs(citizens) do
+            if not old_known[tostring(u.id)] then
+                if dfhack.units.getAge(u) < 1 then births = births + 1 else arrivals = arrivals + 1 end
+            end
+        end
+    end
+    if arrivals + births > 0 then
+        local last = waves[#waves]
+        if not last or now - last.tick > WAVE_GAP then
+            last = { tick = now, date = date, arrivals = 0, births = 0 }
+            waves[#waves + 1] = last
+        end
+        last.arrivals, last.births = last.arrivals + arrivals, last.births + births
+    end
+    while #waves > 20 do table.remove(waves, 1) end
+
+    local season_index = math.floor(now / SEASON_TICKS)
+    local seasons, row = {}, nil
+    for _, s in ipairs(type(fstate.seasons) == 'table' and fstate.seasons or {}) do
+        if s.index < season_index then seasons[#seasons + 1] = s
+        elseif s.index == season_index then row = s end
+    end
+    row = row or { index = season_index, arrivals = 0, births = 0 }
+    row.season = ('%d %s'):format(df.global.cur_year, SEASONS[season_index % 4 + 1])
+    row.population = pop
+    row.arrivals, row.births = row.arrivals + arrivals, row.births + births
+    row.wealth, row.exported = wealth.created, wealth.exported
+    row.goods, row.goods_value = goods.goods_count, goods.goods_value
+    row.mood = median and STRESS_NAMES[math.floor(median + 1)] or nil
+    row.food, row.drink = supplies.food_units_total, supplies.drinks_units
+    row.bedrooms = bedrooms
+    seasons[#seasons + 1] = row
+    while #seasons > 40 do table.remove(seasons, 1) end
+    beds.free_for_arrivals = math.max(0, beds.built - pop)
     local new_state = {
         peak_population = peak,
         known_ids = known_now,
@@ -694,6 +776,8 @@ M["fort.vitals"] = function(args, ctx)
         deaths = deaths,
         last_seen = date,
         last_population = pop,
+        waves = waves,
+        seasons = seasons,
     }
     state[key] = new_state
     pcall(function() util.write_file(STATE_PATH, util.json.encode(state)) end)
@@ -704,7 +788,13 @@ M["fort.vitals"] = function(args, ctx)
         below_fail_threshold = pop < peak * 0.5,
         deaths_tracked = #deaths,
         recent_deaths = recent_deaths,
+        last_wave = waves[#waves],
     }
+    goods.craft_workshops = craft
+    goods.caravans = {}
+    for _, c in ipairs(trade.caravans) do
+        goods.caravans[#goods.caravans + 1] = { entity_name = c.entity_name, sold_value = c.sold_value }
+    end
 
     return {
         fort = fort, world = world, date = date,
@@ -721,6 +811,8 @@ M["fort.vitals"] = function(args, ctx)
         },
         beds = beds,
         supplies = supplies,
+        wealth = wealth,
+        exports = goods,
         operations = ops,
         farms = farms,
         labor_coverage = labor_coverage,
@@ -731,6 +823,26 @@ M["fort.vitals"] = function(args, ctx)
         trade = trade,
         work_equipment = work_equipment,
     }
+end
+
+M["fort.history"] = function(args, ctx)
+    local v, ve = M["fort.vitals"]({}, ctx)   -- brings the current season up to date
+    if v == nil then return nil, ve end
+    local state = util.read_json(STATE_PATH)
+    local fstate = state and state[tostring(v.fort or '?') .. '|' .. tostring(v.world or '?')]
+    if not fstate then return nil, 'no history recorded: could not read ' .. STATE_PATH end
+    local rows, before = {}, nil
+    for _, s in ipairs(fstate.seasons) do
+        rows[#rows + 1] = {
+            season = s.season, population = s.population, arrivals = s.arrivals, births = s.births,
+            wealth = s.wealth, exported = s.exported,
+            exported_this_season = before and s.exported - before or nil,
+            goods = s.goods, goods_value = s.goods_value, mood = s.mood,
+            food = s.food, drink = s.drink, bedrooms = s.bedrooms,
+        }
+        before = s.exported
+    end
+    return { seasons = rows }
 end
 
 M["fort.status"] = function(args, ctx)
@@ -826,8 +938,9 @@ M["fort.status"] = function(args, ctx)
 end
 
 M._meta = {
+    ["fort.history"] = { read = true, description = "One row per season watched: population, arrivals, births, wealth, exports, trade goods, mood, food, drink, bedrooms (values are the last seen in that season)", params = {} },
     ["fort.status"] = { read = true, description = "Composite all-in-one read-only status: core status + fort.vitals + visible notices (announcements + reports) + job counts + active/vacant nobles with room requirements + owned zones + zone counts (full=true also lists every job and zone); use one call per gameplay loop check", params = { "limit", "reports_limit", "jobs_limit", "full=false" } },
-    ["fort.vitals"] = { read = true, description = "Composite fort vitals telemetry: population/peak/deaths tracked, median & worst stress, top unmet needs, beds/rooms, own-only food/drink/container/wood/stone/mechanism supplies (excludes trader-flagged leftovers), idle/jobs, farm/planting status, labor coverage + pending specialized-workshop builder-labor telemetry/blocker warnings, announcements/cancellations, bridge/lever/alert/squad defense state", params = {} },
+    ["fort.vitals"] = { read = true, description = "Composite fort vitals telemetry: population/peak/deaths tracked, median & worst stress, top unmet needs, beds/rooms, own-only food/drink/container/wood/stone/mechanism supplies (excludes trader-flagged leftovers), idle/jobs, farm/planting status, labor coverage + pending specialized-workshop builder-labor telemetry/blocker warnings, announcements/cancellations, bridge/lever/alert/squad defense state, wealth, exports (trade goods, craft workshops, caravan sales), last migrant wave", params = {} },
 }
 
 return M

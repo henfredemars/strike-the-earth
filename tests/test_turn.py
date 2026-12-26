@@ -168,6 +168,22 @@ def older_dig_jobs_are_not_waited_for():
     assert problem is None and not left and t.day == 1, (problem, left, t.day)
 
 
+def idle_share_covers_the_whole_turn():
+    class Idle(Site):
+        def op(self, name, args=None, wait=False):
+            r = super().op(name, args, wait)
+            if name == "fort.vitals":   # idle only on the first of four days
+                r["data"]["operations"].update(idle_citizens=7 if self.day == 1 else 0,
+                                               workshops={"built": 4, "empty": 2})
+            return r
+
+    t = Idle()
+    with contextlib.redirect_stdout(io.StringIO()):
+        t.play([], days=4)
+    assert t.idle_share() == "idle 25% of dwarf-days; workshops empty 50%", t.idle_share()
+    assert Site().idle_share() is None
+
+
 def play_site(lines, **kw):
     t = Site(**kw)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -175,7 +191,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
+TESTS = [idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
          notice_stops_everything]

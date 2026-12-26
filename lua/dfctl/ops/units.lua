@@ -229,6 +229,143 @@ M["units.apply_preset"] = function(args, ctx)
     return { preset = args.preset, replace = replace, units_affected = #changed, changed = changed }
 end
 
+local function adults()
+    local out = {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if dfhack.units.isAdult(u) then out[#out + 1] = u end
+    end
+    return out
+end
+
+-- A unit's skills, best first; ones that go with a labor come before the rest.
+local function unit_skills(u)
+    local out = {}
+    local soul = u.status.current_soul
+    for _, s in ipairs(soul and soul.skills or {}) do
+        out[#out + 1] = {
+            id = s.id, name = df.job_skill[s.id], labor = df.job_skill.attrs[s.id].labor,
+            level = dfhack.units.getNominalSkill(u, s.id, true),
+        }
+    end
+    table.sort(out, function(a, b)
+        local la, lb = a.labor ~= df.unit_labor.NONE, b.labor ~= df.unit_labor.NONE
+        if la ~= lb then return la end
+        if a.level ~= b.level then return a.level > b.level end
+        return a.id < b.id
+    end)
+    return out
+end
+
+-- skill= takes a skill name (MASONRY) or a labor name (MASON).
+local function wanted_skills(name)
+    local want, names = {}, {}
+    name = tostring(name):upper()
+    local labor = df.unit_labor[name]
+    for id = 0, df.job_skill._last_item do
+        local skill = df.job_skill[id]
+        if skill then
+            local its = df.job_skill.attrs[id].labor
+            if skill == name or (labor and labor ~= df.unit_labor.NONE and its == labor) then want[id] = true end
+            if its ~= df.unit_labor.NONE then names[#names + 1] = skill end
+        end
+    end
+    if not next(want) then
+        return nil, 'unknown skill or labor: ' .. name .. '; skills: ' .. table.concat(names, ', ')
+    end
+    return want
+end
+
+M["units.roster"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local only_idle, ie = util.bool_arg(args.idle, 'idle', false)
+    if only_idle == nil then return nil, ie end
+    local want
+    if args.skill ~= nil then
+        local e
+        want, e = wanted_skills(args.skill)
+        if not want then return nil, e end
+    end
+    local out = {}
+    for _, u in ipairs(adults()) do
+        local skills, level = unit_skills(u), nil
+        for i, s in ipairs(skills) do
+            if want and want[s.id] and (not level or s.level > level) then
+                level = s.level
+                table.insert(skills, 1, table.remove(skills, i))
+            end
+        end
+        local idle = dfhack.units.isJobAvailable(u) and true or false
+        if (not want or level) and (idle or not only_idle) then
+            local top, labors, off, posts = {}, {}, {}, {}
+            for i = 1, math.min(5, #skills) do top[i] = skills[i].name .. ' ' .. skills[i].level end
+            local hauls = 0
+            for _, l in ipairs(labor_list()) do
+                local on = u.status.labors[l.id] == true
+                if l.name:match('^HAUL') then
+                    if on then hauls = hauls + 1 end
+                elseif on then labors[#labors + 1] = l.name
+                else off[#off + 1] = l.name end
+            end
+            for _, np in ipairs(dfhack.units.getNoblePositions(u) or {}) do
+                posts[#posts + 1] = np.position.code
+            end
+            local brief = util.unit_brief(u)
+            -- most dwarves do nearly everything: list whichever side is shorter
+            local mostly = #labors > #off
+            out[#out + 1] = {
+                labors = not mostly and labors or nil, labors_off = mostly and off or nil,
+                id = u.id, name = brief.name, profession = brief.profession, idle = idle,
+                level = level, skills = top, haul_labors = hauls,
+                squad_id = brief.squad_id, posts = posts,
+            }
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+        return a.id < b.id
+    end)
+    return { count = #out, units = out }
+end
+
+-- Work a fort can hardly do without, by labor.
+local ESSENTIAL = {
+    { 'MINE', 'mine' }, { 'CUTWOOD', 'cut wood' }, { 'BUILD_CONSTRUCTION', 'build' },
+    { 'CARPENTER', 'do carpentry' }, { 'MASON', 'do masonry' }, { 'STONE_CRAFT', 'make stone crafts' },
+    { 'MECHANIC', 'make mechanisms' }, { 'PLANT', 'farm' }, { 'BREWER', 'brew' }, { 'COOK', 'cook' },
+}
+
+M["units.suggest_labors"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local all, best, gaps = adults(), {}, {}
+    for _, e in ipairs(ESSENTIAL) do
+        local labor, on = df.unit_labor[e[1]], false
+        for _, u in ipairs(all) do on = on or u.status.labors[labor] == true end
+        if not on then gaps[#gaps + 1] = ('nobody can %s (%s is off for every adult)'):format(e[2], e[1]) end
+    end
+    for _, u in ipairs(all) do
+        for _, s in ipairs(unit_skills(u)) do
+            if s.labor ~= df.unit_labor.NONE and s.level >= 1 then
+                local b = best[s.id]
+                if not b or s.level > b.level then
+                    b = { level = s.level, unit = u, labor = s.labor, name = s.name, on = false }
+                    best[s.id] = b
+                end
+                if s.level == b.level and u.status.labors[s.labor] == true then b.on = true end
+            end
+        end
+    end
+    for id = 0, df.job_skill._last_item do
+        local b = best[id]
+        if b and not b.on then
+            gaps[#gaps + 1] = ('best %s is %s (id %d, level %d), who has %s off'):format(
+                b.name, util.unit_name(b.unit), b.unit.id, b.level, df.unit_labor[b.labor])
+        end
+    end
+    return { count = #gaps, gaps = gaps }
+end
+
 M["units.profile"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -543,6 +680,8 @@ M["units.restore_labors"] = function(args, ctx)
 end
 
 M._meta = {
+    ["units.roster"] = { read = true, description = "One row per adult citizen: top skills and levels, enabled labors (labors_off instead when most are on; hauling only counted), squad, noble posts, idle. skill= takes a skill or labor name and lists only those who have it, best first", params = { "skill", "idle" } },
+    ["units.suggest_labors"] = { read = true, description = "Labor gaps to consider: essential work no adult has enabled, and skills whose best dwarf has the labor off. Changes nothing", params = {} },
     ["units.list"] = { read = true, description = "List citizens or all units with filters", params = { "citizens", "alive", "labor", "name", "profession", "limit" } },
     ["units.detail"] = { read = true, description = "Unit details, enabled labors, position, mood, squad", params = { "id" } },
     ["units.set_labor"] = { read = false, description = "Enable/disable labors on one unit; pass labors=\"all\" or all=true to toggle every labor (e.g. clear a manager's labors). NOTE: labors governed by work details with mode OnlySelectedDoesThis (e.g. Mining/Miners) also require membership in that work detail.", params = { "id", "labors", "enabled", "all" } },

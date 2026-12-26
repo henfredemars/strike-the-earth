@@ -18,6 +18,9 @@ bin/dfctl core.announcements limit=20 reports_limit=0
 bin/dfctl jobs.list type=Dig                   # leave out type= for all jobs
 bin/dfctl units.list                           # citizens and their ids
 bin/dfctl units.detail id=UNIT
+bin/dfctl units.roster skill=MASON              # who should be my mason; idle=true, or no filter
+bin/dfctl units.suggest_labors                  # labor gaps; you decide
+bin/dfctl fort.history                          # one row per season
 bin/dfctl build.list type=Workshop             # building ids
 bin/dfctl items.list type=BARREL empty=true owned_only=true
 bin/dfctl world.map x=X y=Y z=Z radius=15        # see the area; never loop over world.tile

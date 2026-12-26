@@ -231,6 +231,7 @@ M["items.detail"] = function(args, ctx)
     if not item then return nil, 'no item with id ' .. id end
     local out = item_brief(item, true)
     pcall(function() out.value = dfhack.items.getValue(item) end)
+    pcall(function() out.age = item.age end)   -- counts in steps of 10 ticks
     pcall(function() out.meltable = dfhack.items.canMelt(item) end)
     if out.container then
         out.contained_items = {}

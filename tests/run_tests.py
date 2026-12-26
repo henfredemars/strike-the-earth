@@ -1373,9 +1373,6 @@ def test_supply_counts():
         r = call("test.create_item", {"item": item, "material": material})["data"]
         assert r["created"] == 1, r
 
-    def supplies():
-        return call("fort.vitals")["data"]["supplies"]
-
     before = supplies()
     make("TOOL:ITEM_TOOL_LARGE_POT", "INORGANIC:GRANITE")
     after = supplies()
@@ -1438,6 +1435,87 @@ def test_designate_progress():
     assert not call("designate.progress", {"x1": 1}, expect_ok=False)["ok"]
 
 
+def supplies():
+    return call("fort.vitals")["data"]["supplies"]
+
+
+def test_hidden_items_not_counted():
+    before = supplies()
+    r = call("test.create_item", {"item": "BOULDER", "material": "GRANITE"})["data"]
+    seen = supplies()
+    assert seen["boulders"] == before["boulders"] + 1, (before, seen)
+    assert call("world.tile", {"x": 2, "y": 2, "z": 5})["data"]["hidden"] is True
+    call("test.move_item", {"id": r["ids"][0], "x": 2, "y": 2, "z": 5})
+    assert supplies()["boulders"] == before["boulders"], "an item on an undiscovered tile was counted"
+
+
+def test_roster_and_labor_gaps():
+    rows = call("units.roster")["data"]["units"]
+    assert rows and all({"id", "name", "idle", "skills", "posts"} <= set(r) and ("labors" in r) != ("labors_off" in r)
+                        for r in rows), rows
+    skilled = call("units.roster", {"skill": "MINING"})["data"]["units"]
+    levels = [r["level"] for r in skilled]
+    assert skilled and levels == sorted(levels, reverse=True) and skilled[0]["skills"][0].startswith("MINING "), skilled
+    by_labor = call("units.roster", {"skill": "MINE"})["data"]["units"]
+    assert [r["id"] for r in by_labor] == [r["id"] for r in skilled], (by_labor, skilled)
+    assert all(r["idle"] for r in call("units.roster", {"idle": True})["data"]["units"])
+    assert "MINING" in call("units.roster", {"skill": "nonsense"}, expect_ok=False)["error"]
+
+    snap = call("units.labor_snapshot")["data"]
+    try:
+        for r in rows:
+            call("units.set_labor", {"id": r["id"], "labors": ["MINE", "BREWER"], "enabled": False})
+        gaps = " | ".join(call("units.suggest_labors")["data"]["gaps"])
+        assert "nobody can brew" in gaps and "has MINE off" in gaps, gaps
+        call("units.set_labor", {"id": skilled[0]["id"], "labors": ["MINE"], "enabled": True})
+        gaps = " | ".join(call("units.suggest_labors")["data"]["gaps"])
+        assert "has MINE off" not in gaps, gaps
+    finally:
+        call("units.restore_labors", {"snapshot": snap})
+
+
+def test_wealth_and_exports():
+    v = call("fort.vitals")["data"]
+    assert v["wealth"]["created"] > 0 and {"imported", "exported"} <= set(v["wealth"]), v["wealth"]
+    before = v["exports"]
+    call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE"})
+    after = call("fort.vitals")["data"]["exports"]
+    assert after["goods_count"] == before["goods_count"] + 1, (before, after)
+    assert after["goods_value"] > before["goods_value"], (before, after)
+    assert after["made_this_season"] == before["made_this_season"] + 1, (before, after)
+    assert {"with_work", "without_work"} <= set(after["craft_workshops"]) and "caravans" in after, after
+    assert {"built", "empty"} <= set(call("fort.vitals")["data"]["operations"]["workshops"])
+    new = call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE"})["data"]["ids"][0]
+    call("core.pulse", {"ticks": 200, "seconds": 5, "bail_on_notice": False})
+    for _ in range(60):
+        if call("core.status")["data"]["paused"]:
+            break
+        time.sleep(0.5)
+    age = call("items.detail", {"id": new})["data"]["age"]
+    assert 15 <= age <= 25, f"item age after 200 ticks is {age}, expected about 20"
+
+
+def test_migrants_and_history():
+    state_path = ROOT / "run" / "fort-vitals-state.json"
+    v = call("fort.vitals")["data"]
+    state = json.loads(state_path.read_text())
+    key = next(k for k in state if k.startswith(v["fort"] + "|"))
+    # forget one citizen, so the next look sees an arrival
+    gone = next(iter(state[key]["known_ids"]))
+    del state[key]["known_ids"][gone]
+    state[key]["waves"] = []
+    state_path.write_text(json.dumps(state))
+    v = call("fort.vitals")["data"]
+    wave = v["population"]["last_wave"]
+    assert wave["arrivals"] + wave["births"] == 1, wave
+    assert v["beds"]["free_for_arrivals"] == max(0, v["beds"]["built"] - v["population"]["alive"]), v["beds"]
+    rows = call("fort.history")["data"]["seasons"]
+    row = rows[-1]
+    assert row["season"].startswith(str(v["date"]["year"])) and row["population"] == v["population"]["alive"], rows
+    for k in ("arrivals", "exported", "wealth", "mood", "food", "drink", "bedrooms"):
+        assert k in row, (k, row)
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
@@ -1475,6 +1553,10 @@ def main() -> int:
         ("supply counts", test_supply_counts),
         ("brew with pot only", test_brew_with_pot_only),
         ("designate.progress", test_designate_progress),
+        ("hidden items", test_hidden_items_not_counted),
+        ("roster/labor gaps", test_roster_and_labor_gaps),
+        ("wealth/exports", test_wealth_and_exports),
+        ("migrants/history", test_migrants_and_history),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

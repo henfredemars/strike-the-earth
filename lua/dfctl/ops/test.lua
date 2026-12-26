@@ -40,9 +40,11 @@ M["test.create_item"] = function(args, ctx)
         end
     end
     local unit = dfhack.units.getCitizens()[1]
+    local ids = {}
     if itype and mi and unit then
         for _ = 1, count do
-            pcall(dfhack.items.createItem, unit, itype, subtype, mi.type, mi.index)
+            local ok, items = pcall(dfhack.items.createItem, unit, itype, subtype, mi.type, mi.index)
+            for _, it in ipairs(ok and items or {}) do ids[#ids + 1] = it.id end
         end
     else
         out = dfhack.run_command_silent('createitem', item, material, tostring(count))
@@ -50,9 +52,25 @@ M["test.create_item"] = function(args, ctx)
     local after = #df.global.world.items.all
     return {
         test_only = true, item = item, material = material, count = count,
-        items_before = before, items_after = after, created = after - before,
+        items_before = before, items_after = after, created = after - before, ids = ids,
         output = util.utf8(tostring(out or '')),
     }
+end
+
+M["test.move_item"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local item = df.item.find(id)
+    if not item then return nil, 'no item with id ' .. id end
+    local pos, pe = util.pos(args)
+    if not pos then return nil, pe end
+    if not dfhack.items.moveToGround(item, xyz2pos(pos.x, pos.y, pos.z)) then
+        return nil, 'could not move item ' .. id
+    end
+    return { test_only = true, id = id, pos = pos }
 end
 
 M["test.announce"] = function(args, ctx)
@@ -116,6 +134,7 @@ M["test.command"] = function(args, ctx)
 end
 
 M._meta = {
+    ["test.move_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: put an item on any tile", params = { "id", "x", "y", "z" } },
     ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
     ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },

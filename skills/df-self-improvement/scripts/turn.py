@@ -77,6 +77,8 @@ class Turn:
         self.t0 = time.monotonic()
         self.ticks = 0
         self.old_jobs = set()   # Dig jobs that existed when the turn began
+        # sums of count x ticks over every look, for idle shares
+        self.idle = self.dwarves = self.empty = self.shops = 0
 
     def op(self, name, args=None, wait=False):
         quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
@@ -290,6 +292,7 @@ class Turn:
                 texts = [x["text"] for x in res.get("notices") or []]
                 raise Stop("NOTICE: " + " | ".join(texts))
             v, _ = self.look()
+            self.sample(v, ran)
             self.check(v0, v)
             if target and target():
                 return
@@ -299,6 +302,23 @@ class Turn:
             raise Unfinished(f"it is still unfinished after {days:g} days")
         if job:
             raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
+
+    def sample(self, vitals, ticks):
+        o = vitals["operations"]
+        shops = o.get("workshops") or {}
+        self.idle += o.get("idle_citizens", 0) * ticks
+        self.dwarves += vitals["population"]["alive"] * ticks
+        self.empty += shops.get("empty", 0) * ticks
+        self.shops += shops.get("built", 0) * ticks
+
+    def idle_share(self):
+        """How idle the fort was while time ran, or None if none did."""
+        if not self.dwarves:
+            return None
+        text = f"idle {100 * self.idle / self.dwarves:.0f}% of dwarf-days"
+        if self.shops:
+            text += f"; workshops empty {100 * self.empty / self.shops:.0f}%"
+        return text
 
     def jobs_left(self, job, vitals):
         if job != "Dig" or not self.old_jobs:
@@ -380,18 +400,26 @@ class Turn:
                 raise Stop(f"{label} has fallen below {low} per dwarf")
 
 
-def report(a, seen, b, notices, ticks):
+def report(a, seen, b, notices, ticks, share=None):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
     print(f"\nNOW  year {d['year']} month {d['month']} day {d['day']} "
           f"({ticks / DAY:.1f} days passed), paused")
-    print(f"  dwarves {pop} (peak {b['population']['peak']}), idle {o['idle_citizens']}, "
-          f"mood {b['happiness']['median_category']}, worst {b['happiness']['p10_worst_category']}")
+    print(f"  dwarves {pop} (peak {b['population']['peak']}), "
+          + ("" if share else f"idle {o['idle_citizens']}, ") + f"mood {b['happiness']['median_category']}, worst {b['happiness']['p10_worst_category']}")
     keys = (("drink", "drinks_units"), ("food", "food_units_total"), ("seeds", "seeds_units"),
             ("brewable", "brewable_units"), ("empty barrels", "empty_food_containers"), ("wood", "wood"), ("stone", "boulders"),
             ("goods", "finished_goods"))
     print("  " + ", ".join(f"{n} {s1[k]}" + (f" ({s1[k] - s0[k]:+d})" if s1[k] != s0[k] else "")
                            for n, k in keys))
+    if share:
+        print(f"  {share}")
+    w, x = b["wealth"], b["exports"]
+    print(f"  wealth {w['created']}, exported {w['exported']}; trade goods {x['goods_count']} "
+          f"worth {x['goods_value']} ({x['made_this_season']} made this season)")
+    new = b["population"]["alive"] - a["population"]["alive"]
+    if new > 0:
+        print(f"  {new} new dwarves: check units.roster and units.suggest_labors")
     print("  jobs: " + (", ".join(f"{k} x{n}" for k, n in sorted(o["jobs_by_type"].items())) or "none"))
 
     todo = []
@@ -467,7 +495,7 @@ def main():
             print(f"  {turn.fill(x)}")
     try:
         after, notices = turn.look()
-        report(before, seen, after, notices, turn.ticks)
+        report(before, seen, after, notices, turn.ticks, turn.idle_share())
         undone = turn.unfinished_work()
         if undone:
             print("UNFINISHED")
