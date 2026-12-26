@@ -10,8 +10,10 @@
   EOF_STEPS
 
 Each step is a dfctl command without "bin/dfctl". "name = step" keeps its result:
-$name is its id, at=$name its x y z, $name.key any other field. Everything stops,
-paused, at the first problem, and the steps not done are listed.
+$name is its id, at=$name its x y z, $name.key any other field. A step that fails
+is skipped, with any step that needs its result, and the rest of the turn goes on.
+No time passes if a defence step (military, burrow, lever, lock) failed or warned.
+A notice or other danger while time runs stops everything, paused.
 It only runs ordinary dfctl operations, so the fair-play rules are unchanged.
 """
 import argparse
@@ -49,8 +51,22 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "designate.", "build.",
                  "zone.assign_unit", "military.")
 
 
+# If one of these fails or warns, the fort may be less safe than the plan assumed,
+# so no time passes until it has been looked at.
+GUARDED = ("military.", "burrow.", "build.pull_lever", "build.lock_door", "world.aquifer")
+FURNITURE = (("BED", "beds"), ("DOOR", "doors"), ("TABLE", "tables"), ("CHAIR", "chairs"))
+
+
+def guarded(op, args):
+    return op.startswith(GUARDED) or (op == "designate.rect" and args.get("mode") == "clear")
+
+
 class Stop(Exception):
     pass
+
+
+class Unfinished(Exception):
+    """A wait ran out of days with its jobs still there. Not a failure."""
 
 
 class Turn:
@@ -124,7 +140,9 @@ class Turn:
         data = r.get("data")
         data = data if isinstance(data, dict) else {}
         if op == "world.find_spot" and not data.get("found"):
-            raise Stop("no clear spot that size nearby; dig one or use a larger radius")
+            why = ", ".join(f"{k} {n}" for k, n in sorted((data.get("rejected") or {}).items()))
+            raise Stop(f"no clear spot that size nearby (rejected: {why}); "
+                       "look with world.map, dig one or use a larger radius")
         if isinstance(data.get("created"), dict):
             data = {**data, **data["created"]}
         if name:
@@ -151,6 +169,45 @@ class Turn:
             return m[0] if v is None else str(v)
         return re.sub(r"\$(\w+)(?:\.(\w+))?", ref, re.sub(r"\bat=\$?(\w+)", at, line))
 
+    def play(self, lines, days=0, ok_warnings=False):
+        """Run the steps. Returns (why everything halted or None, lines not done).
+
+        A failed step is left out and the rest go on. After a failed or warned
+        defence step no time passes; after an unfinished wait no defence step runs.
+        """
+        not_done, hold, unfinished = [], None, False
+        todo = lines + ([f"wait days={days:g}"] if days else [])
+        for i, line in enumerate(todo):
+            name, op, raw = self.parse(line)
+            if op == "wait":
+                if hold and not ok_warnings:
+                    return (f"no time has passed: {hold}. Fix it, or resend with --ok-warnings",
+                            not_done + [x for x in todo[i:] if x in lines])
+                try:
+                    self.run(float(raw.get("days", 2)), raw.get("for"))
+                    print(f"  ok   {line}")
+                except Unfinished as e:
+                    unfinished = True
+                    print(f"  WAIT {e}")
+                    self.explain(raw["for"])
+                except (Stop, ValueError) as e:
+                    return e, not_done + [x for x in todo[i:] if x in lines]
+                continue
+            if unfinished and guarded(op, raw):
+                print(f"  SKIP {line}   (an earlier wait is unfinished)")
+                not_done.append(line)
+                continue
+            self.names.pop(name, None)
+            try:
+                if self.step(line) and guarded(op, raw):
+                    hold = f"'{op}' gave a WARNING"
+            except (Stop, ValueError) as e:
+                print(f"  FAIL {line}\n       {e}")
+                not_done.append(line)
+                if guarded(op, raw):
+                    hold = f"'{op}' failed"
+        return None, not_done
+
     # ---- time ----
     def run(self, days, job=None):
         """Let time pass. Returns why it ended; raises Stop when a decision is needed."""
@@ -167,7 +224,7 @@ class Turn:
             if not res.get("paused") or not res.get("raw_paused"):
                 self.op("core.pause")
                 raise Stop("the game did not pause by itself; it has been paused now")
-            ran = max(0, (res.get("ended_frame") or 0) - (res.get("started_frame") or 0))
+            ran = max(0, res.get("ticks_elapsed") or 0)  # calendar ticks, not frames
             self.ticks += ran
             left -= max(ran, 1)
             if res.get("reason") == "notice":
@@ -178,7 +235,55 @@ class Turn:
             if job and not v["operations"]["jobs_by_type"].get(job):
                 return
         if job:
-            raise Stop(f"'{job}' jobs are still unfinished after {days:g} days")
+            raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
+
+    def explain(self, job):
+        """Say why jobs of one type may not be getting done."""
+        r = self.op("jobs.list", {"type": job, "limit": 2000})
+        jobs = (r.get("data") or {}).get("jobs") or []
+        for j in jobs[:3]:
+            where = j.get("building") or {}
+            bits = [j.get("worker_name") or "no worker",
+                    "working" if j.get("working") else "not working yet"]
+            if j.get("suspended"):
+                bits.append("SUSPENDED (jobs.suspend id=%s suspended=false)" % j["id"])
+            d = self.op("jobs.detail", {"id": j["id"]}).get("data") or {}
+            need = d.get("required_items") or []
+            if need:
+                bits.append("needs " + " + ".join(
+                    f"{n.get('quantity', 1)} {n.get('item_type', 'item')}" for n in need)
+                    + f", {len(d.get('claimed_items') or [])} claimed")
+            if where.get("id") is not None:
+                q = (self.op("jobs.list", {"building_id": where["id"]}).get("data") or {}).get("jobs") or []
+                older = sum(1 for x in q if x["id"] < j["id"])
+                if older:
+                    bits.append(f"{older} older job(s) ahead in building {where['id']}")
+            print(f"       job {j['id']}: " + ", ".join(bits))
+        if len(jobs) > 3:
+            print(f"       ... and {len(jobs) - 3} more: bin/dfctl jobs.list type=\"{job}\"")
+
+    def suggestions(self, vitals):
+        """Concrete things that could be queued next turn."""
+        out = []
+        idle = []
+        for kind in ("Workshop", "Furnace"):
+            data = self.op("build.list", {"type": kind, "limit": 1000}).get("data") or {}
+            idle += [f"{b.get('name') or b.get('kind') or kind} {b['id']}" for b in data.get("buildings") or []
+                     if not b.get("jobs") and (b.get("build_stage") or 0) >= (b.get("max_build_stage") or 0)]
+        if idle:
+            out.append("idle workshops: " + ", ".join(idle[:10]) + (" ..." if len(idle) > 10 else ""))
+        if not any(k.startswith(("Dig", "Carve")) for k in vitals["operations"]["jobs_by_type"]):
+            out.append("no digging queued")
+        spare = []
+        for item_type, label in FURNITURE:
+            data = self.op("items.list", {"type": item_type, "owned_only": True, "limit": 5000}).get("data") or {}
+            n = sum(1 for i in data.get("items") or []
+                    if not (i.get("in_building") or i.get("in_job") or i.get("forbidden")))
+            if n:
+                spare.append(f"{n} {label}")
+        if spare:
+            out.append("furniture made but not placed: " + ", ".join(spare))
+        return out
 
     @staticmethod
     def check(a, b):
@@ -264,33 +369,23 @@ def main():
         print(f"STOPPED before doing anything: {e}")
         return 1
 
-    problem, done, warned = None, 0, False
-    try:
-        if lines:
-            print("STEPS")
-        for line in lines + ([f"wait days={ns.days:g}"] if ns.days else []):
-            _, op, raw = turn.parse(line)
-            if op == "wait":
-                if warned and not ns.ok_warnings:
-                    raise Stop("a step gave a WARNING, so no time has passed since. "
-                               "Fix it, or run the remaining steps with --ok-warnings")
-                turn.run(float(raw.get("days", 2)), raw.get("for"))
-                print(f"  ok   {line}")
-            else:
-                warned = turn.step(line) or warned
-            done += 1
-    except (Stop, ValueError) as e:
-        problem = e
+    if lines:
+        print("STEPS")
+    problem, not_done = turn.play(lines, ns.days, ns.ok_warnings)
     if problem:
         print(f"STOPPED: {problem}")
-        rest = lines[done:]
-        if rest:
-            print("NOT DONE (the first one is where it stopped):")
-            for x in rest:
-                print(f"  {turn.fill(x)}")
+    if not_done:
+        print("NOT DONE (fix the cause, then resend these):")
+        for x in not_done:
+            print(f"  {turn.fill(x)}")
     try:
         after, notices = turn.look()
         report(before, seen, after, notices, turn.ticks)
+        ideas = turn.suggestions(after)
+        if ideas:
+            print("COULD DO NEXT")
+            for x in ideas:
+                print(f"  - {x}")
     except Stop as e:
         print(f"could not read the fort: {e}")
         return 1
@@ -301,7 +396,7 @@ def main():
             print(f"ADVICE: only {jobs} work step(s) this turn. Batch more independent "
                   "jobs/steps (up to ~5, or 20 once predictions hold) in one call so time "
                   "passes once; add a 'wait days=N for=\"Job\"' step to fill gaps.")
-    return 1 if problem else 0
+    return 1 if problem or not_done else 0
 
 
 if __name__ == "__main__":

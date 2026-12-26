@@ -22,6 +22,9 @@ local CATEGORY_FILES = {
     furniture = 'cat_furniture', gems = 'cat_gems', leather = 'cat_leather',
     refuse = 'cat_refuse', sheets = 'cat_sheets', stone = 'cat_stone', wood = 'cat_wood',
     weapons = 'cat_weapons',
+    -- DFHack stockpile preset files for targeted stockpiles.  "buckets" accepts
+    -- bucket containers (including lye buckets); "lye" accepts the LYE liquid.
+    buckets = 'buckets', lye = 'miscliquid',
 }
 
 local function make_extents(width, height)

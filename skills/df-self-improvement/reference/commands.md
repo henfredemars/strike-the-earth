@@ -13,13 +13,14 @@ and so on are ids: take real ones from your own fort.
 
 ```bash
 bin/dfctl fort.vitals                          # health of the fort
-bin/dfctl fort.status                          # everything (long)
+bin/dfctl fort.status                          # overview; full=true lists every job and zone
 bin/dfctl core.announcements limit=20 reports_limit=0
 bin/dfctl jobs.list type=Dig                   # leave out type= for all jobs
 bin/dfctl units.list                           # citizens and their ids
 bin/dfctl units.detail id=UNIT
 bin/dfctl build.list type=Workshop             # building ids
 bin/dfctl items.list type=BARREL empty=true owned_only=true
+bin/dfctl world.map x=X y=Y z=Z radius=15        # see the area; never loop over world.tile
 bin/dfctl world.find_spot x=X y=Y z=Z radius=15 width=3 height=3
 bin/dfctl world.reachable x=X y=Y z=Z
 ```
@@ -122,7 +123,7 @@ bin/dfctl ui.press key=LEAVESCREEN     # close a panel that blocks pulsing or sa
 ```
 
 Let time pass with `turn.py`, not `core.pulse`: a raw pulse skips every "cancels"
-notice, even "Interrupted by Goblin". One day is 1200 ticks, about 12 seconds.
+notice, even "Interrupted by Goblin". One day is 1200 ticks, about 9 seconds.
 
 ## Ready-made turns
 

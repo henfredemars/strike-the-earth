@@ -76,6 +76,10 @@ where possible.
 - Don't turn `MINE` off on a working miner: they drop the pick. Keep spares in a
   stockpile. Don't give your only miner craft labors.
 - Woodcutters hold an axe; that dwarf won't mine meanwhile.
+- `units.equip_work_detail detail=... unit_id=...` performs the Work Details
+  toggle for a tool detail and restores everyone's labors afterward. The real
+  screen change resets all citizens' labors, so never do it without a
+  `units.labor_snapshot`/`units.restore_labors` pair.
 
 ## Manager and work orders
 
@@ -92,7 +96,9 @@ where possible.
   `zone.create` does this. A temple needs about 25 clear tiles.
 - A hospital is `zone.create type=MeetingHall location=hospital`. It wants beds,
   a table, a traction bench, thread, cloth, soap, clean water and a chief
-  medical dwarf.
+  medical dwarf. Creating a new hospital location does not remove an existing
+  one; check `zone.list` for multiple `HOSPITAL` locations. One hospital is
+  usually enough for a fort — extra locations add walking for little value.
 - Traction bench: `construct traction bench` at a Mechanics workshop (table,
   mechanism, chain), then `build.furniture type=TractionBench`.
 - Check which zone owns a piece of furniture before deconstructing it.

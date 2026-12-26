@@ -19,6 +19,10 @@ For changing `lua/dfctl`. **Search this with grep.** The operation list is
   `df.global.pause_state`. `ESCAPE` is not a valid key; use `LEAVESCREEN`.
 - Native forced-pause popups can't be dismissed with `gui.simulateInput`. Never
   run `reveal hell`, which queues several.
+- Speed: each map load caps the game at 50 FPS and sets `timestream` to 150
+  (`container/entrypoint.sh`). One frame is then up to 3 calendar ticks, so count
+  time by the calendar (`ticks_elapsed`), never by `frame_counter`. Liquids and
+  armies on the world map are not sped up, so they look slow.
 - `core.pulse` is asynchronous: use `--wait` or poll `core.pulse_state`. Its
   default ignore list skips every "cancels" notice, including interruptions by
   enemies; the skill's `turn.py` uses a narrower list.
@@ -68,6 +72,22 @@ come from `raws.itemdefs` and vary by world, so look them up.
 shoes, shield, weapon. To make a dwarf wear an item, add its id to the slot spec
 and to `equipment.assigned_items`, then set `equipment.update.<slot>` and
 `unit.uniform.pickup_flags.update`. Default templates are in `entity.uniforms`.
+
+## Custom reactions and job items
+
+- `dfhack.workshops.getJobs` exposes raw reactions as `CustomReaction` jobs, but
+  it drops the raw `[CONTAINS:...]` link and emits each contained reagent as a
+  separate job item. For `make soap from tallow`, the game wants two job items:
+  the lye **container** with `contains={0}` and the tallow glob; the lye itself
+  is not a separate item. `workshop.add_job` copies `contains` from
+  `world.raws.reactions`, skips contained reagents, and sets each item's
+  `reaction_id` to the raw reaction `index`. A `jobs.detail` check should show
+  the `contains` array on the container item.
+- A manager workorder created with `job="CustomReaction"` and
+  `reaction="MAKE_SOAP_FROM_TALLOW"` builds the correct job natively. Use it to
+  isolate a suspected `workshop.add_job` problem from material or path issues.
+- A `Needs 1 lye` cancel is not proof that the lye bucket is unreachable: check
+  `world.reachable` and the job's `required_items`/`contains` shape first.
 
 ## Zones, locations and buildings
 

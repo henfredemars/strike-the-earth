@@ -35,6 +35,12 @@ if [ ! -e "$INIT_DIR/init.txt" ] && [ -e "$INIT_DIR/init_default.txt" ]; then
         "$INIT_DIR/init.txt"
 fi
 
+# Speed: cap the game at 50 real frames a second and let DFHack's timestream
+# simulate up to 150. Set in the running game on each map load, because DF does
+# not take FPS_CAP from data/init/init.txt.
+printf '%s\n' ':lua df.global.init.fps_cap=50; df.global.enabler.fps=50' \
+    'enable timestream' 'timestream set fps 150' >"$INIT_DIR/onMapLoad.df-speed.init"
+
 # DFHack config defaults are normally seeded by DFHack itself; make sure the
 # critical files exist even if the mounted config directory is empty.
 if [ ! -e "$CFG_DIR/script-paths.txt" ] && [ -d /opt/df/hack/data/dfhack-config-defaults ]; then

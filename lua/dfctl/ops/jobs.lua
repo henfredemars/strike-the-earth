@@ -111,6 +111,11 @@ M["jobs.detail"] = function(args, ctx)
                     pcall(function() item_out.vector_id = ji.vector_id ~= 0 and tostring(df.job_item_vector_id[ji.vector_id] or ji.vector_id) or nil end)
                     pcall(function() if ji.reaction_id ~= -1 then item_out.reaction_id = ji.reaction_id end end)
                     pcall(function() if ji.reagent_index ~= -1 then item_out.reagent_index = ji.reagent_index end end)
+                    pcall(function()
+                        local contains = {}
+                        for c = 0, #ji.contains - 1 do contains[#contains + 1] = ji.contains[c] end
+                        if #contains > 0 then item_out.contains = contains end
+                    end)
                     local flags = {}
                     for _, key in ipairs({ 'flags1', 'flags2', 'flags3', 'flags4', 'flags5' }) do
                         pcall(function()

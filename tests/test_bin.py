@@ -129,6 +129,9 @@ def dfctl():
         f.flush()
         assert json.loads(run("dfctl", "--file", f.name, "units.list"))["ok"]
     run("dfctl", "no.such_op", rc=1)
+    # Client macro argument validation (no UI movement without a unit id).
+    bad_equip = run("dfctl", "units.equip_work_detail", "{}", rc=1)
+    assert "unit_id" in bad_equip, bad_equip
 
 
 def df_status():

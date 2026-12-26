@@ -120,6 +120,38 @@ local function clothier_defs(b)
     return defs
 end
 
+local function plain_workshop_defs(b)
+    -- DFHack 53.18-r1's workshop table omits these native jobs (it only lists
+    -- raw custom reactions for these workshops).
+    if b:getType() ~= df.building_type.Workshop then return {} end
+    local st = b:getSubtype()
+    if st == df.workshop_type.Farmers then
+        return {
+            {
+                name = 'process plants',
+                items = { { item_type = df.item_type.PLANT, quantity = 1,
+                    vector_id = df.job_item_vector_id.PLANT, flags1 = { unrotten = true } } },
+                job_fields = { job_type = df.job_type.ProcessPlants },
+            },
+        }
+    elseif st == df.workshop_type.Ashery then
+        return {
+            {
+                name = 'make lye',
+                items = {
+                    { item_type = df.item_type.BAR, item_subtype = -1, quantity = 1,
+                      mat_type = df.builtin_mats.ASH or 9, mat_index = -1,
+                      vector_id = df.job_item_vector_id.BAR },
+                    { item_type = df.item_type.BUCKET, item_subtype = -1, quantity = 1,
+                      vector_id = df.job_item_vector_id.BUCKET, flags1 = { empty = true } },
+                },
+                job_fields = { job_type = df.job_type.MakeLye },
+            },
+        }
+    end
+    return {}
+end
+
 local function patch_known_defs(b, defs)
     -- DFHack 53.18-r1 workshops.lua names the mechanism item type
     -- df.item_type.MECHANISM (nil; the real enum is TRAPPARTS), leaving that
@@ -151,6 +183,9 @@ local function job_defs_for(b)
         defs[#defs + 1] = d
     end
     for _, d in ipairs(clothier_defs(b)) do
+        defs[#defs + 1] = d
+    end
+    for _, d in ipairs(plain_workshop_defs(b)) do
         defs[#defs + 1] = d
     end
     return defs
@@ -218,12 +253,68 @@ local function set_job_item_fields(ji, f)
             for k, v in pairs(ft) do pcall(function() ji[key][k] = v end) end
         end
     end
+    -- [CONTAINS:<reagent>] on a custom-reaction reagent is stored in the raw
+    -- reaction, not copied by dfhack.workshops into its job definition.  A
+    -- missing `contains` vector makes the game report "Needs 1 lye" even when
+    -- the lye container is right there.
+    if type(f.contains) == 'table' or (type(f.contains) == 'userdata' and f.contains) then
+        for i = 0, #f.contains - 1 do
+            pcall(function() ji.contains:insert('#', f.contains[i]) end)
+        end
+    end
 end
 
-local function make_job_item(f)
+local function make_job_item(f, raw_reaction)
     local ji = df.job_item:new()
     set_job_item_fields(ji, f)
+    if raw_reaction then
+        pcall(function() ji.reaction_id = raw_reaction.index end)
+        if f.reagent_index and f.reagent_index >= 0 then
+            local ok, reg = pcall(function() return raw_reaction.reagents[f.reagent_index] end)
+            if ok and reg then
+                local c = reg.contains
+                if c then
+                    for i = 0, #c - 1 do
+                        pcall(function() ji.contains:insert('#', c[i]) end)
+                    end
+                end
+            end
+        end
+    end
     return ji
+end
+
+-- Reagents referenced by another reagent's [CONTAINS:x] clause (e.g. the lye
+-- inside a lye container) are represented by the container's `contains` vector,
+-- not by a separate job item.  The game omits them when creating a reaction
+-- job; including them makes it cancel with "Needs 1 lye".
+local function contained_reagent_indices(raw_reaction)
+    local out = {}
+    if not raw_reaction then return out end
+    local ok, reagents = pcall(function() return raw_reaction.reagents end)
+    if not ok or not reagents then return out end
+    for i = 0, #reagents - 1 do
+        local reg = reagents[i]
+        local c = reg and reg.contains
+        if c then
+            for j = 0, #c - 1 do out[c[j]] = true end
+        end
+    end
+    return out
+end
+
+local function find_raw_reaction(code)
+    if not code or code == '' then return nil end
+    local ok, r = pcall(function()
+        local reactions = df.global.world.raws.reactions
+        if not reactions then return nil end
+        local list = reactions.reactions
+        for i = 0, #list - 1 do
+            if list[i] and list[i].code == code then return list[i] end
+        end
+    end)
+    if ok then return r end
+    return nil
 end
 
 local function workshop_reachable(b)
@@ -493,8 +584,14 @@ local function add_job_from_def(b, def)
                 end
             end
         end
+        local raw_reaction = find_raw_reaction(def.job_fields.reaction_name)
+        local contained = contained_reagent_indices(raw_reaction)
         for _, f in ipairs(def.items or {}) do
-            job.job_items.elements:insert('#', make_job_item(f))
+            local skip = raw_reaction and f.reagent_index and f.reagent_index >= 0
+                and contained[f.reagent_index] == true
+            if not skip then
+                job.job_items.elements:insert('#', make_job_item(f, raw_reaction))
+            end
         end
     end)
     if not ok then

@@ -500,12 +500,56 @@ M["units.assign_work_detail"] = function(args, ctx)
     }
 end
 
+M["units.labor_snapshot"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = {}
+    local units = df.global.world.units.active
+    for i = 0, #units - 1 do
+        local u = units[i]
+        if u and dfhack.units.isCitizen(u) and dfhack.units.isAlive(u) then
+            local labors = {}
+            for k, v in pairs(u.status.labors) do
+                if v == true then labors[#labors + 1] = tostring(k) end
+            end
+            table.sort(labors)
+            out[#out + 1] = { id = u.id, labors = labors }
+        end
+    end
+    return { count = #out, units = out }
+end
+
+M["units.restore_labors"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local snap = args.snapshot or args.units
+    if type(snap) ~= 'table' then return nil, 'snapshot (array of {id, labors}) is required' end
+    if type(snap.units) == 'table' then snap = snap.units end
+    local restored, missing = 0, {}
+    for _, entry in ipairs(snap) do
+        local u = df.unit.find(tonumber(entry.id))
+        if not u then
+            missing[#missing + 1] = entry.id
+        else
+            for k in pairs(u.status.labors) do u.status.labors[k] = false end
+            for _, name in ipairs(entry.labors or {}) do
+                local lv = df.unit_labor[name]
+                if lv ~= nil then u.status.labors[lv] = true end
+            end
+            restored = restored + 1
+        end
+    end
+    return { restored = restored, missing = #missing > 0 and missing or nil }
+end
+
 M._meta = {
     ["units.list"] = { read = true, description = "List citizens or all units with filters", params = { "citizens", "alive", "labor", "name", "profession", "limit" } },
     ["units.detail"] = { read = true, description = "Unit details, enabled labors, position, mood, squad", params = { "id" } },
     ["units.set_labor"] = { read = false, description = "Enable/disable labors on one unit; pass labors=\"all\" or all=true to toggle every labor (e.g. clear a manager's labors). NOTE: labors governed by work details with mode OnlySelectedDoesThis (e.g. Mining/Miners) also require membership in that work detail.", params = { "id", "labors", "enabled", "all" } },
     ["units.work_details"] = { read = true, description = "List work details (e.g. Miners, Woodcutters, Haulers) with mode, assigned unit ids, and allowed labors", params = {} },
-    ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a dedicated miner to Miners) and enable the detail's labors on them when adding. NOTE: direct membership edits do not trigger DF 53 tool equipping for Miners/Woodcutters/Hunters; toggle the dwarf off/on in the in-game Work Details screen to equip a tool if needed", params = { "detail", "work_detail", "unit_id", "enabled" } },
+    ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a dedicated miner to Miners) and enable the detail's labors on them when adding. NOTE: direct membership edits do not trigger DF 53 tool equipping for Miners/Woodcutters/Hunters; use units.equip_work_detail to assign a tool and preserve labors", params = { "detail", "work_detail", "unit_id", "enabled" } },
+    ["units.labor_snapshot"] = { read = true, description = "Return every living citizen's enabled labors as a snapshot for units.restore_labors", params = {} },
+    ["units.restore_labors"] = { read = false, description = "Restore enabled labors from a units.labor_snapshot result (used after game UI actions that reset all labor matrices)", params = { "snapshot" } },
     ["units.set_work_detail_mode"] = { read = false, description = "Change a work detail's mode (EverybodyDoesThis/OnlySelectedDoesThis/NobodyDoesThis) like the labor-screen pickaxe icon; does not enable all unmanaged labors (does not call setAutomaticProfessions)", params = { "detail", "work_detail", "mode" } },
     ["units.apply_preset"] = { read = false, description = "Apply a labor preset to citizens (add or replace mode). Non-military presets keep BUILD_CONSTRUCTION enabled so construction/deconstruction jobs do not stall.", params = { "preset", "unit_ids", "replace" } },
     ["units.profile"] = { read = true, description = "Inspect a unit's personality traits, values/beliefs, needs, preferences, stress and attributes (for military/labor fit judgment)", params = { "id" } },

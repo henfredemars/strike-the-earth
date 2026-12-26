@@ -112,6 +112,7 @@ local function item_brief(item, include_flags)
         out.on_ground = item.flags.on_ground and true or false
         out.in_job = item.flags.in_job and true or false
         out.artifact = item.flags.artifact and true or false
+        out.in_building = item.flags.in_building and true or false
     end
     return out
 end

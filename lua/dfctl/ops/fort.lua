@@ -293,6 +293,7 @@ M["fort.vitals"] = function(args, ctx)
     -- Trader-flagged caravan leftovers are excluded: they are not ours and
     -- previously inflated food/plant counts and fooled workshop preflight.
     local items_by_type, empty_food_containers, empty_any = {}, 0, 0
+    local free_logs = 0
     local qty = {}
     local trader_items_excluded = 0
     local want_qty = { DRINK = true, PLANT = true, SEEDS = true, MEAT = true, FISH_RAW = true, FISH = true, FOOD = true }
@@ -307,6 +308,17 @@ M["fort.vitals"] = function(args, ctx)
                     local t = type_name(it)
                     items_by_type[t] = (items_by_type[t] or 0) + 1
                     if want_qty[t] then qty[t] = (qty[t] or 0) + stack_qty(it) end
+                    if t == 'WOOD' then
+                        -- Count logs/wood actually available for new work, not
+                        -- permanent workshop materials (flag in_building) or
+                        -- items reserved/forbidden.
+                        local usable = true
+                        pcall(function()
+                            local f = it.flags
+                            if f.in_building or f.in_job or f.forbid then usable = false end
+                        end)
+                        if usable then free_logs = free_logs + 1 end
+                    end
                     if t == 'BARREL' or t == 'POT' then
                         local empty = false
                         pcall(function()
@@ -338,6 +350,7 @@ M["fort.vitals"] = function(args, ctx)
         empty_containers_any = empty_any,
         barrels = items_by_type.BARREL or 0,
         wood = items_by_type.WOOD or 0,
+        free_logs = free_logs,
         boulders = items_by_type.BOULDER or 0,
         bars = items_by_type.BAR or 0,
         mechanisms = items_by_type.TRAPPARTS or 0,
@@ -544,6 +557,10 @@ M["fort.vitals"] = function(args, ctx)
     if wood_furnaces > 0 and (labor_coverage.BURN_WOOD or 0) == 0 then
         warnings[#warnings + 1] = 'WoodFurnace present but no adult has BURN_WOOD enabled'
     end
+    if free_logs < 20 then
+        warnings[#warnings + 1] = ('low free wood supply: %d log(s) available (<20); total WOOD items %d (locked workshop materials are excluded)')
+            :format(free_logs, items_by_type.WOOD or 0)
+    end
     if (jobs_by_type['Dig'] or 0) > 0 and (labor_coverage.MINE or 0) == 0 then
         warnings[#warnings + 1] = 'Dig jobs pending but no adult has MINE enabled'
     end
@@ -690,6 +707,8 @@ M["fort.status"] = function(args, ctx)
     local jobs_mod = require('dfctl.ops.jobs')
     local nobles_mod = require('dfctl.ops.nobles')
     local zone_mod = require('dfctl.ops.zone')
+    local full, fe = util.bool_arg(args.full, 'full', false)
+    if full == nil then return nil, fe end
     local out = {}
     local s, se = core["core.status"]({}, ctx)
     if s == nil then return nil, se end
@@ -718,7 +737,7 @@ M["fort.status"] = function(args, ctx)
             by_name[k] = (by_name[k] or 0) + 1
             if j.working then working = working + 1 end
         end
-        out.jobs = { count = jl.count, working = working, by_name = by_name, jobs = jl.jobs }
+        out.jobs = { count = jl.count, working = working, by_name = by_name, jobs = full and jl.jobs or nil }
     else
         out.jobs = { error = je }
     end
@@ -762,12 +781,21 @@ M["fort.status"] = function(args, ctx)
     else
         out.nobles = { error = ne }
     end
-    out.zones = zl and { count = zl.count, zones = zl.zones } or { error = ze }
+    if zl then
+        local by_type = {}
+        for _, z in ipairs(zl.zones) do
+            local k = z.type or '?'
+            by_type[k] = (by_type[k] or 0) + 1
+        end
+        out.zones = { count = zl.count, by_type = by_type, zones = full and zl.zones or nil }
+    else
+        out.zones = { error = ze }
+    end
     return out
 end
 
 M._meta = {
-    ["fort.status"] = { read = true, description = "Composite all-in-one read-only status: core status + fort.vitals + visible notices (announcements + reports) + jobs summary/list + active/vacant nobles with room requirements + owned zones + zones; use one call per gameplay loop check", params = { "limit", "reports_limit", "jobs_limit" } },
+    ["fort.status"] = { read = true, description = "Composite all-in-one read-only status: core status + fort.vitals + visible notices (announcements + reports) + job counts + active/vacant nobles with room requirements + owned zones + zone counts (full=true also lists every job and zone); use one call per gameplay loop check", params = { "limit", "reports_limit", "jobs_limit", "full=false" } },
     ["fort.vitals"] = { read = true, description = "Composite fort vitals telemetry: population/peak/deaths tracked, median & worst stress, top unmet needs, beds/rooms, own-only food/drink/container/wood/stone/mechanism supplies (excludes trader-flagged leftovers), idle/jobs, farm/planting status, labor coverage + pending specialized-workshop builder-labor telemetry/blocker warnings, announcements/cancellations, bridge/lever/alert/squad defense state", params = {} },
 }
 

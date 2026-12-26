@@ -32,8 +32,12 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Keep workshops near the stockpiles that feed them.
 - Entrance, from outside in: drawbridge (raises to block), at least 20 tiles of
   3-wide hallway (a turn helps), a second "airlock" drawbridge, large barracks,
-  trade depot, then a 3x3 central stairwell. If the terrain won't allow it, dig a
-  second entrance and wall off the old one.
+  trade depot, then a central stairwell. Most forts are planned around that
+  stairwell — 3x3, or 1x2 — to spread traffic instead of concentrating it. If
+  the terrain won't allow it, dig a second entrance and wall off the old one.
+- One hospital is usually enough for a fort. Extra hospitals mean much more
+  walking for little value; keep the single hospital near the central stairwell
+  and the patients.
 - Wagons need the route to the depot 3 wide with ramps, never stairs.
 - Optional later: a 1-wide winding side exit full of stonefall traps, with its
   own bridge.

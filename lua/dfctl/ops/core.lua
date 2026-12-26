@@ -133,6 +133,13 @@ if not pulse then
     package.loaded['dfctl.pulse'] = pulse
 end
 
+-- Calendar ticks since year 0. With timestream, one frame can be several ticks,
+-- so time is counted on the calendar, never on frame_counter.
+local function calendar_now()
+    if not dfhack.isWorldLoaded() then return nil end
+    return df.global.cur_year * 403200 + df.global.cur_year_tick
+end
+
 local function cancel_timer(id)
     if id then pcall(dfhack.timeout_active, id, nil) end
 end
@@ -142,6 +149,7 @@ local function stop_pulse(reason)
     pulse.active = false
     pulse.reason = reason
     pulse.ended_frame = dfhack.isWorldLoaded() and df.global.world.frame_counter or nil
+    pulse.ended_calendar = calendar_now()
     local tick_id, frame_id, cond_id = pulse.tick_id, pulse.frame_id, pulse.cond_id
     pulse.tick_id, pulse.frame_id, pulse.cond_id = nil, nil, nil
     cancel_timer(tick_id)
@@ -316,16 +324,24 @@ local function arm_pulse(gen, ticks, frames, seconds)
     if not ok or not id then return nil, 'could not arm wall-clock pulse watchdog' end
     pulse.frame_id = id
     if ticks then
-        local start = df.global.world.frame_counter
-        local target = start + ticks
-        local ok2, tid = pcall(dfhack.timeout_until, target, guard('ticks'))
+        local target = calendar_now() + ticks
+        local function check()
+            if pulse.gen ~= gen or not pulse.active then return end
+            if calendar_now() >= target then
+                stop_pulse('ticks')
+                return
+            end
+            local again, tid = pcall(dfhack.timeout, 1, 'frames', check)
+            if again and tid then pulse.tick_id = tid else stop_pulse('tick_timer_failed') end
+        end
+        local ok2, tid = pcall(dfhack.timeout, 1, 'frames', check)
         if not ok2 or not tid then
             cancel_timer(id)
             pulse.frame_id = nil
             return nil, 'could not arm tick pulse timer'
         end
         pulse.tick_id = tid
-        pulse.target_tick = target
+        pulse.target_tick = df.global.cur_year_tick + ticks
     end
     return true
 end
@@ -377,6 +393,9 @@ M["core.pulse"] = function(args, ctx)
     local start_frame = df.global.world.frame_counter
     pulse.active = true
     pulse.started_frame = start_frame
+    pulse.started_calendar = calendar_now()
+    pulse.ended_calendar = nil
+    pulse.target_tick = nil
     pulse.seconds = seconds
     pulse.frames = frames
     pulse.ticks = ticks
@@ -440,6 +459,8 @@ M["core.pulse_state"] = function(args, ctx)
         notices = pulse.notices,
         reason = pulse.reason,
         ended_frame = pulse.ended_frame,
+        ticks_elapsed = pulse.started_calendar
+            and ((pulse.ended_calendar or calendar_now() or pulse.started_calendar) - pulse.started_calendar) or nil,
         current_frame = dfhack.isWorldLoaded() and df.global.world.frame_counter or nil,
         paused = pause_state(),
         raw_paused = raw_pause_state(),
@@ -528,6 +549,13 @@ M["core.announcements"] = function(args, ctx)
     local reports = status and status.reports or {}
     local announcements = collect_notices(ann, limit, 'announcement')
     local report_list = collect_notices(reports, reports_limit, 'report')
+    local alert_total = 0
+    if status and status.announcement_alert then
+        for i = 0, #status.announcement_alert - 1 do
+            local a = status.announcement_alert[i]
+            alert_total = alert_total + #a.announcement_id + #a.report_unid
+        end
+    end
     return {
         count = #announcements,
         total = #ann,
@@ -539,6 +567,10 @@ M["core.announcements"] = function(args, ctx)
         -- the finite report log; expose both so clearing cannot silently miss
         -- older UI entries that have aged out of the announcement buffer.
         visible_total = #ann + #reports,
+        -- The clickable notification buttons are stored separately in
+        -- status.announcement_alert; they persist after a notice leaves the
+        -- announcement/report buffers unless explicitly dismissed too.
+        alert_total = alert_total,
     }
 end
 
@@ -548,6 +580,8 @@ M["core.clear_announcements"] = function(args, ctx)
     if not status then return nil, 'world status unavailable' end
     local ann = status.announcements
     local reports = status.reports
+    local alerts = status.announcement_alert
+    local alert_buttons = status.alert_button_announcement_id
     local ids = {}
     if args.id ~= nil then ids[#ids + 1] = args.id end
     if type(args.ids) == 'table' then
@@ -569,7 +603,7 @@ M["core.clear_announcements"] = function(args, ctx)
         return nil, 'specify ids=[...], text="substring", or all=true'
     end
     if want_all and (#ids > 0 or (text and text ~= '')) then
-        ctx.warn('all=true ignores ids/text and clears every announcement and report entry')
+        ctx.warn('all=true ignores ids/text and clears every announcement, report, and alert entry')
     end
     local id_set = {}
     for _, n in ipairs(ids) do id_set[n] = true end
@@ -583,7 +617,7 @@ M["core.clear_announcements"] = function(args, ctx)
         end
         return false
     end
-    local matched, matched_ids, matched_text_keys = {}, {}, {}
+    local matched, matched_ids = {}, {}
     local function scan(vec, source)
         if not vec then return end
         for i = #vec - 1, 0, -1 do
@@ -592,27 +626,66 @@ M["core.clear_announcements"] = function(args, ctx)
                 local txt = a.text and util.utf8(tostring(a.text)) or ''
                 matched[#matched + 1] = { source = source, id = a.id, text = txt }
                 if a.id then matched_ids[a.id] = true end
-                if txt ~= '' then matched_text_keys[txt:lower()] = true end
             end
         end
     end
     scan(ann, 'announcement')
     scan(reports, 'report')
-    if #matched == 0 then
+    -- The clickable notification/alert buttons live in a separate structure
+    -- (status.announcement_alert) and are NOT removed when a report leaves the
+    -- announcement/report buffers.  Clear the matching ids there as well, or
+    -- the UI keeps showing already-dismissed notices forever.  Also match ids
+    -- supplied explicitly even if their report has already left the buffer.
+    local function alert_id_matches(id)
+        if id == nil then return false end
+        return want_all or id_set[id] == true or matched_ids[id] == true
+    end
+    local function count_alert_matches()
+        local n = 0
+        if alerts then
+            for i = 0, #alerts - 1 do
+                local a = alerts[i]
+                for j = 0, #a.announcement_id - 1 do
+                    if alert_id_matches(a.announcement_id[j]) then n = n + 1 end
+                end
+                for j = 0, #a.report_unid - 1 do
+                    if alert_id_matches(a.report_unid[j]) then n = n + 1 end
+                end
+            end
+        end
+        return n
+    end
+    local matched_alert_ids = count_alert_matches()
+    local total_alert_ids = 0
+    if alerts then
+        for i = 0, #alerts - 1 do
+            total_alert_ids = total_alert_ids + #alerts[i].announcement_id + #alerts[i].report_unid
+        end
+    end
+    if #matched == 0 and matched_alert_ids == 0 and not want_all then
         return {
             removed = 0, removed_announcements = 0, removed_reports = 0,
+            removed_alert_ids = 0, removed_alert_button_ids = 0,
             remaining = #ann + (reports and #reports or 0),
             remaining_announcements = #ann, remaining_reports = reports and #reports or 0,
-            cleared = {}, dry_run = dry,
+            remaining_alert_ids = total_alert_ids, cleared = {}, dry_run = dry,
         }
     end
     if dry then
         local na, nr = 0, 0
         for _, c in ipairs(matched) do if c.source == 'announcement' then na = na + 1 else nr = nr + 1 end end
+        local ab = 0
+        if alert_buttons then
+            for j = 0, #alert_buttons - 1 do
+                if want_all or id_set[alert_buttons[j]] or matched_ids[alert_buttons[j]] then ab = ab + 1 end
+            end
+        end
         return {
             removed = #matched, removed_announcements = na, removed_reports = nr,
+            removed_alert_ids = matched_alert_ids, removed_alert_button_ids = ab,
             remaining = #ann + (reports and #reports or 0),
             remaining_announcements = #ann, remaining_reports = reports and #reports or 0,
+            remaining_alert_ids = math.max(0, total_alert_ids - matched_alert_ids),
             cleared = matched, dry_run = true,
         }
     end
@@ -632,13 +705,50 @@ M["core.clear_announcements"] = function(args, ctx)
         end
         for _, i in ipairs(report_doomed) do reports:erase(i); nr = nr + 1 end
     end
+    local removed_alert_ids = 0
+    local remaining_alert_ids = 0
+    if alerts then
+        for i = 0, #alerts - 1 do
+            local a = alerts[i]
+            for j = #a.announcement_id - 1, 0, -1 do
+                if alert_id_matches(a.announcement_id[j]) then
+                    a.announcement_id:erase(j)
+                    removed_alert_ids = removed_alert_ids + 1
+                end
+            end
+            for j = #a.report_unid - 1, 0, -1 do
+                if alert_id_matches(a.report_unid[j]) then
+                    a.report_unid:erase(j)
+                    if j < #a.report_unit_announcement_category then
+                        a.report_unit_announcement_category:erase(j)
+                    end
+                    removed_alert_ids = removed_alert_ids + 1
+                end
+            end
+            remaining_alert_ids = remaining_alert_ids
+                + #a.announcement_id + #a.report_unid
+        end
+    end
+    local removed_alert_button_ids = 0
+    if alert_buttons then
+        for j = #alert_buttons - 1, 0, -1 do
+            local id = alert_buttons[j]
+            if want_all or id_set[id] or matched_ids[id] then
+                alert_buttons:erase(j)
+                removed_alert_button_ids = removed_alert_button_ids + 1
+            end
+        end
+    end
     return {
         removed = na + nr,
         removed_announcements = na,
         removed_reports = nr,
+        removed_alert_ids = removed_alert_ids,
+        removed_alert_button_ids = removed_alert_button_ids,
         remaining = #ann + (reports and #reports or 0),
         remaining_announcements = #ann,
         remaining_reports = reports and #reports or 0,
+        remaining_alert_ids = remaining_alert_ids,
         cleared = matched,
         dry_run = false,
     }

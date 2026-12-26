@@ -67,8 +67,10 @@ Take the first line that is true, then add work for the lines below it too:
 
 **2. PREDICT** in one sentence: "When this returns, ___ will be done."
 
-**3. SEND** the turn. If it says `STOPPED`, time has stopped too. Deal with the
-reason first, then resend the `NOT DONE` lines that still make sense.
+**3. SEND** the turn. If it says `STOPPED`, time has stopped too: deal with the
+reason first. Fix and resend the `NOT DONE` lines that still make sense. A `FAIL`
+line skips only itself and what depends on it. `WAIT ... still unfinished` is not
+an error: read the job lines under it. `COULD DO NEXT` is work for this turn.
 
 **4. COMPARE** with your prediction. Wrong: find out why and write a lesson (below).
 Clear notices you have fixed, by id, with `core.clear_announcements`.

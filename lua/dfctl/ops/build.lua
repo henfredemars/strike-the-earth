@@ -30,6 +30,44 @@ local function eligible_builder_count(required_labors)
     return n
 end
 
+local function norm_build_key(s)
+    return tostring(s or ''):lower():gsub("[-_%s']", '')
+end
+
+-- Vanilla workshops such as the Soap Maker's Workshop are raw building_defs
+-- under workshop_type.Custom, not entries in df.workshop_type.
+local function find_custom_workshop_def(name)
+    local want = norm_build_key(name)
+    if want == 'soapshop' then want = 'soapmaker' end
+    local all = df.global.world.raws.buildings.all
+    local exact, near = {}, {}
+    for i = 0, #all - 1 do
+        local d = all[i]
+        local code, dname, btype = '', '', nil
+        pcall(function() code = util.utf8(tostring(d.code or '')) end)
+        pcall(function() dname = util.utf8(tostring(d.name or '')) end)
+        pcall(function() btype = d.building_type end)
+        if btype == df.building_type.Workshop then
+            local nc, nn = norm_build_key(code), norm_build_key(dname)
+            if nc == want or nn == want then
+                exact[#exact + 1] = d
+            elseif (want ~= '' and nc:find(want, 1, true)) or (want ~= '' and nn:find(want, 1, true)) then
+                near[#near + 1] = string.format('%s (%s)', dname, code)
+            end
+        end
+    end
+    if #exact == 1 then return exact[1], nil end
+    if #exact > 1 then
+        local names = {}
+        for _, d in ipairs(exact) do names[#names + 1] = tostring(d.code) end
+        return nil, 'ambiguous custom workshop type: ' .. tostring(name) .. '; matches: ' .. table.concat(names, ', ')
+    end
+    if #near > 0 then
+        return nil, 'unknown custom workshop type: ' .. tostring(name) .. '; matches: ' .. table.concat(near, ', ')
+    end
+    return nil, 'no custom workshop named ' .. tostring(name)
+end
+
 local function make_extents(width, height)
     local area = width * height
     local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
@@ -109,6 +147,11 @@ local function building_brief(b)
         build_stage = (function() local ok, v = pcall(function() return b.build_stage end); return ok and v or nil end)(),
         max_build_stage = (function() local ok, v = pcall(function() return b.max_build_stage end); return ok and v or nil end)(),
     }
+    if btype == 'Workshop' then
+        out.kind = tostring(df.workshop_type[out.subtype])
+    elseif btype == 'Furnace' then
+        out.kind = tostring(df.furnace_type[out.subtype])
+    end
     if btype == 'FarmPlot' then
         local crops, ids = farm_crops(b)
         out.crops = crops
@@ -226,32 +269,53 @@ M["build.workshop"] = function(args, ctx)
     if not pos then return nil, e end
     local type_name = tostring(args.type or '')
     local subtype = df.workshop_type[type_name]
+    local custom_def = nil
     if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
         local furnace = df.furnace_type[type_name]
         if type(furnace) == 'number' and furnace >= 0 then return place_furnace(args, ctx) end
-        local names = {}
-        for _, enum in ipairs({ df.workshop_type, df.furnace_type }) do
-            for i = enum._first_item, enum._last_item do
-                local n = tostring(enum[i])
-                if n ~= 'NONE' and n ~= 'nil' and not n:match('^UNUSED') then names[#names + 1] = n end
+        local cdef, cerr = find_custom_workshop_def(type_name)
+        if cdef then
+            custom_def = cdef
+            subtype = df.workshop_type.Custom
+            type_name = util.utf8(tostring(cdef.name or cdef.code or type_name))
+        elseif cerr and cerr:find('^ambiguous', 1, true) then
+            return nil, cerr
+        else
+            local names = {}
+            for _, enum in ipairs({ df.workshop_type, df.furnace_type }) do
+                for i = enum._first_item, enum._last_item do
+                    local n = tostring(enum[i])
+                    if n ~= 'NONE' and n ~= 'nil' and not n:match('^UNUSED') then names[#names + 1] = n end
+                end
             end
+            return nil, 'unknown workshop or furnace type: ' .. type_name .. '; choices: ' .. table.concat(names, ', ')
         end
-        return nil, 'unknown workshop or furnace type: ' .. type_name .. '; choices: ' .. table.concat(names, ', ')
     end
     local width; width, e = util.integer(args.width or 3, 'width', { min = 1, max = 9 }); if not width then return nil, e end
     local height; height, e = util.integer(args.height or 3, 'height', { min = 1, max = 9 }); if not height then return nil, e end
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
-        type = df.building_type.Workshop, subtype = subtype,
-        pos = pos, width = width, height = height,
-    })
+    local info = { type = df.building_type.Workshop, subtype = subtype,
+        pos = pos, width = width, height = height }
+    if custom_def then info.custom = custom_def.id end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, info)
     if not ok then return nil, 'construct workshop failed: ' .. tostring(bld) end
     if not bld then return nil, 'cannot place workshop: ' .. tostring(berr) end
     local out = building_brief(bld)
     out.type_name = type_name
+    if custom_def then out.custom_code = util.utf8(tostring(custom_def.code or '')) end
     out.reachable = true
     local req_labors = util.workshop_builder_labors(type_name)
+    if not req_labors and custom_def then
+        req_labors = {}
+        pcall(function()
+            for i = 0, #custom_def.build_labors - 1 do
+                local v = custom_def.build_labors[i]
+                req_labors[#req_labors + 1] = tostring(df.unit_labor[v] or v)
+            end
+        end)
+        if #req_labors == 0 then req_labors = nil end
+    end
     if req_labors then
         local eligible = eligible_builder_count(req_labors)
         out.builder_labors = req_labors
