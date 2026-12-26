@@ -17,7 +17,8 @@ where possible.
 ## Start
 
 - Deconstruct the wagon early (`build.remove id=0`) for wood.
-- Farm plots start with no crop. Set every season (`build.farm_set_crop`) after
+- Farm plots start with no crop, and `crop=` on `build.farm_plot` does not stick
+  to an unbuilt plot. Set every season (`build.farm_set_crop`) after
   the plot is built, then read it back with `build.list type=FarmPlot`. Planting
   needs seeds and time to pass.
 - Plump helmets and pig tails take about 25 days; cave wheat, sweet pods, quarry
@@ -34,8 +35,8 @@ where possible.
 - Trust `fort.vitals.supplies` and `items.list owned_only=true`. Unsold caravan
   goods left behind are flagged `trader` and are not yours. Counts can include
   withered and rotten items.
-- Food emergency: several herbalists, large `designate.gather` batches, butcher
-  spare animals, stop cooking, keep brewing from proven crops.
+- Food emergency: several herbalists, large `designate.gather` batches, stop
+  cooking, keep brewing from proven crops.
 
 ## Mining and materials
 
@@ -71,15 +72,14 @@ where possible.
 ## Miners and tools
 
 - The Miners work detail is restricted by default. A miner needs a claim on a
-  pick, not just the labor. If idle with picks free, toggle them off and on in
-  `y` -> Work Details -> Miners, then re-check everyone's labors.
+  pick, not just the labor. If idle with picks free, use
+  `units.equip_work_detail` (below).
 - Don't turn `MINE` off on a working miner: they drop the pick. Keep spares in a
   stockpile. Don't give your only miner craft labors.
 - Woodcutters hold an axe; that dwarf won't mine meanwhile.
 - `units.equip_work_detail detail=... unit_id=...` performs the Work Details
-  toggle for a tool detail and restores everyone's labors afterward. The real
-  screen change resets all citizens' labors, so never do it without a
-  `units.labor_snapshot`/`units.restore_labors` pair.
+  toggle for a tool detail and restores everyone's labors afterward. Run it with
+  `bin/dfctl`, not as a `turn.py` step.
 
 ## Manager and work orders
 

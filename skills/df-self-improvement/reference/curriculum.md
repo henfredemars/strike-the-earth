@@ -1,5 +1,7 @@
 # Curriculum: what to work on next
 
+Advice here follows the wiki's Quickstart guide, limited to what `dfctl` can do.
+
 Find the first stage with an unticked box. Work down that list. Glance at the next
 stage's "Killers" so they don't surprise you. Read the wiki pages for your stage
 the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
@@ -16,13 +18,27 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 
 ## Stage 1: First two seasons
 
+New fort? Start with the three tested turns in `commands.md` ("A new fort"), then
+tick off what is left. The top layers are often soil: farm there, and dig one or
+two levels deeper for the stone that crafts and dining furniture need.
+
 - [ ] Wagon taken apart (`build.remove`) for wood
+- [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners
+- [ ] Refuse stockpile outside, 5x5, away from the door
+      (`stockpile.create ... categories='["refuse"]'`): rot indoors makes miasma
 - [ ] Underground room with an `all` stockpile, away from the entrance
 - [ ] 8 beds in a dormitory, with space to add more
-- [ ] Indoor farm with a crop **set and confirmed**; 3x3 to start, then 3x12 or more
-- [ ] Still, spare barrels, and drinks rising
+- [ ] Indoor farm with a crop **set after it was built** and confirmed
+      (`build.list type=FarmPlot`); 3x3 to start, then 3x12 or more
+- [ ] Still, spare barrels (make them before brewing), and drinks rising
 - [ ] Dining hall in `chair table table chair` rows
-- [ ] Manager with an office; `nobles.manager_status` says `ready: true`
+- [ ] Manager (`nobles.assign position=MANAGER unit_id=UNIT`) with an Office zone
+      holding a chair and table; `nobles.manager_status` says `ready: true`
+- [ ] Tables, chairs and doors queued early; offices for manager and bookkeeper
+- [ ] A second 3x3 farm with other crops, using `season=` on `build.farm_set_crop`
+      (e.g. sweet pods spring and summer, pig tails autumn, plump helmets winter;
+      each needs its own seeds): variety keeps dwarves content
+- [ ] Drinks and food each about 10 per dwarf
 - [ ] Rock crafts being made for trade
 
 **Killers:** farm with no crop, no empty barrels, everything left on the surface.
@@ -30,13 +46,19 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 
 ## Stage 2: Entrance, migrants, first caravan
 
+- [ ] Before the second and third seasons: spare beds. The first two waves of
+      migrants bring about 5-15 each
+- [ ] Stone-fall or cage traps in the entry hall (`build.trap type=StoneFallTrap`,
+      needs mechanisms). Never on the wagon route: traps block wagons
 - [ ] Entrance 3 tiles wide, **ramps not stairs** (wagons can't use stairs)
+- [ ] One entrance only. Doors can be locked (`build.lock_door`) but some monsters break
+      them; a raised bridge they cannot
 - [ ] Two drawbridges about 20 tiles apart, linked to clearly named levers, tested
 - [ ] Order from outside in: bridge, hall, bridge, barracks, depot, 3x3 stairs
 - [ ] Civilian-alert burrow covers all safe rooms, with **nobody assigned** to it
 - [ ] Beds, food and drink for **double** your population before migrants arrive
 - [ ] Trade depot; `world.depot_access` says `wagons: true`; broker assigned
-- [ ] First trade done: sell crafts; buy food, metal bars, logs, cloth
+- [ ] ~~First trade~~: skip, there is no trade command yet
 - [ ] Two miners, two or more Craftsdwarfs workshops, spare picks
 
 **Killers:** migrants arriving to no beds; bridges crushing dwarves.
@@ -44,6 +66,9 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 
 ## Stage 3: Happy and stable (year 2)
 
+- [ ] Bedrooms at least 8 tiles from digging and tree cutting (noise)
+- [ ] No gold crafting, engraving or other fast wealth until there is an army:
+      wealth draws attacks
 - [ ] Coffins placed in a Tomb zone **before** anyone dies
 - [ ] Temple and tavern in use; one general temple with no set god
 - [ ] Private 1x3 bedrooms (bed and door) being added steadily
@@ -62,11 +87,17 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 - [ ] New clothes: pig tails -> Farmers -> Loom -> Clothiers. Old ones wear out now.
 - [ ] Smelter and forge running, with charcoal or coal
 - [ ] Armor, shields and weapons made at home; extra picks
-- [ ] A small full-time squad training constantly. Soldiers do no civilian work, and
+- [ ] A small full-time squad training constantly, well before 80 dwarves. Soldiers do no civilian work, and
       never choose their own weapons.
+- [ ] Recruits are not miners, woodcutters or hunters (their tools clash with the
+      uniform). Give every soldier at least a helmet
+- [ ] A Barracks zone with the squad assigned (`military.assign_barracks`) and a
+      training routine (`military.set_routine`)
 - [ ] Caverns explored only behind something you can seal
 
 **Killers:** rotten clothes ruining everyone's mood; an unsealed cavern.
+Exact job names for these chains: `industry.md`.
+
 **Wiki:** Clothing, Metal industry, Military quickstart, Caverns
 
 ## Stage 5: Large fort (year 3+, 50+ dwarves)

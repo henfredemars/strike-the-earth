@@ -5,7 +5,9 @@ Find your symptom, check the causes **in order**, fix, pulse, look again.
 ## Any job nobody is doing
 
 1. Did you pulse since ordering it? Jobs only appear once time passes.
-2. Is the labor on for someone? `bin/dfctl units.list labor=MASON`
+2. Is the labor on for someone? `bin/dfctl units.suggest_labors` lists the gaps;
+   `bin/dfctl units.roster skill=MASON` shows who to give it to. Then
+   `bin/dfctl units.set_labor id=UNIT labors='["MASON"]' enabled=true`.
 3. Can they reach it? `bin/dfctl world.reachable x=.. y=.. z=..`
 4. Is the material there? Workshops: `workshop.preflight`.
 5. Is anyone stuck in a burrow? A burrowed dwarf works **only** inside it. Look at
@@ -38,11 +40,11 @@ the `HAUL_*` labors for one or two civilians.
 
 1. No Dig jobs after a pulse? The tiles can't be reached yet, or are already floor.
 2. "Damp stone" notice? Digging was cancelled near water. Drain the aquifer
-   (allowed), then designate again.
-3. A miner with `MINE` on but listed in `miners_without_claim` has no pick. Make sure
-   a spare pick is in a stockpile, then in the game screen open `y` -> Work Details
-   -> Miners and click the dwarf **off, then on**. That click can switch on extra
-   labors for everyone, so check labors afterwards.
+   (allowed) over the area, e.g.
+   `bin/dfctl world.aquifer action=drain x=X y=Y z=Z radius=10`, then designate again.
+3. A miner listed in `fort.vitals` -> `work_equipment.miners_without_claim` has no
+   pick. Run `bin/dfctl units.equip_work_detail detail=Miners unit_id=UNIT`. It
+   keeps everyone's labors as they were. Never click the labor screen yourself.
 4. Is the only miner doing crafts? Remove their craft labors, not `MINE`.
 5. "Inappropriate dig square" repeating? Old jobs: list with `jobs.list type=Dig`
    and `jobs.cancel` them.
@@ -51,7 +53,7 @@ the `HAUL_*` labors for one or two civilians.
 
 | Notice says needs... | Cause and fix |
 | --- | --- |
-| empty container / barrel | No empty barrel or pot. `make barrel`, or rock pots if wood is short. |
+| empty container / barrel | No empty barrel or pot. `make barrel` at a Carpenters. |
 | unrotten fermentable plant | Leaves and many fruits don't brew. Grow plump helmets, pig tails, cave wheat. Fruit uses its own brew job. |
 | hard stone boulders | Ore and coal don't count, and stone trapped under buildings can't be used. Mine a fresh room. |
 | edged logs | Wrong recipe. Use `make barrel`. |
@@ -71,8 +73,8 @@ For something urgent, skip the manager and use `workshop.add_job`.
 3. Any seeds and planters? `supplies.seeds_units`, `farms.planters`.
 4. **Stop cooking plants and seeds.** Cooking destroys seeds, so nothing can regrow.
 5. Is the food stockpile full? Harvests then rot in the field. Add a stockpile.
-6. Emergency: turn on `HERBALIST` for several dwarves, `designate.gather count=80`,
-   and butcher spare animals.
+6. Emergency: turn on `HERBALIST` for several dwarves and
+   `designate.gather count=80`. There is no slaughter command yet.
 
 ## The game won't pulse or save
 
@@ -97,8 +99,6 @@ the dead quickly.
 
 ## Caravan or diplomat visiting
 
-- Keep the expedition leader free (labors off, no jobs) **before** autumn. A busy
-  leader misses the meeting.
-- Broker not going to the depot? Request them there, then cancel their current
-  `Store Item in Stockpile` job. Turning labors off is not enough.
-- Offer refused? Aim for 50%+ trader profit, and check weight as well as value.
+There is no trade command yet, and trading by clicking the screen is unreliable.
+**Don't try to trade.** Let the caravan come and go, keep playing, and note in
+`notes/QUESTIONS.md` that a caravan was here.

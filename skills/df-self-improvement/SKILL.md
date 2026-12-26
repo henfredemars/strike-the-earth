@@ -39,6 +39,9 @@ wrong one), and run `bin/dfctl core.status` to see where the game really is.
 ## Start of session
 
 1. `bin/df-up && bin/df-open` (loads the latest save, paused).
+   If it prints `no saves found`, there is no fort yet. Make one:
+   `python3 tests/create_test_fort.py --main` (a few minutes; despite its name,
+   `--main` makes the real fort). Then start at stage 1 of the curriculum.
 2. `mkdir -p notes && cp -n docs/templates/* notes/`, then `head -60 notes/EXPANSION_PLAN.md` for where the fort stands and what is next.
    Notes go stale: if they disagree with the game, trust the game.
 3. `bin/dfctl fort.status` for the full picture (long; once per session or season).
@@ -62,7 +65,8 @@ workshop.add_job building_id=$shop job="make rock crafts" count=5
 EOF
 ```
 
-- A step is any line from `commands.md` without `bin/dfctl`.
+- A step is any line from `commands.md` without `bin/dfctl`. One exception:
+  `units.equip_work_detail` can't be a step; run it alone with `bin/dfctl`.
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or
   a `room = designate.rect ...`. It says so if it was cancelled instead.
@@ -76,7 +80,7 @@ Take the first line that is true, then add work for the lines below it too:
 | 1 | Attack, death, injury, flooding, someone going berserk | Emergency: see below |
 | 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
 | 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
-| 4 | Food is low | Plant, gather, or butcher. Don't cook seeds or crops. |
+| 4 | Food is low | Plant or `designate.gather`. Don't cook seeds or crops. |
 | 5 | More beds needed | Make and place beds |
 | 6 | Worst mood is unhappy | Check `fort.vitals` and fix the top need |
 | 7 | Dwarves are idle | Queue crafts, digging or hauling |
@@ -152,9 +156,16 @@ they win over everything except the hard rules above.
 2. Answer: **"What will kill this fort next season?"** Make that your next goal.
 3. Save: `bin/dfctl --wait core.save`, check `paused: true`, then `bin/df-save`.
 4. Write the checkpoint with the script, never by editing the file. It takes 25
-   lines at most (date, one line of vitals, what changed, next 3 goals), replaces
-   the old one and moves old notes and lessons to `notes/*_ARCHIVE.md`:
-   `python3 skills/df-self-improvement/scripts/notes.py checkpoint <<'EOF_NOTE'`
+   lines at most, replaces the old one and moves old notes to `notes/*_ARCHIVE.md`:
+
+   ```bash
+   python3 skills/df-self-improvement/scripts/notes.py checkpoint <<'EOF_NOTE'
+   - Date: ...
+   - Vitals: ...
+   - What changed: ...
+   - Next 3 goals: ...
+   EOF_NOTE
+   ```
 5. **Improve one thing.** What cost the most turns or stops this season? Sharpen or
    merge its rule in `docs/PLAYBOOK.md`, delete rules that proved wrong, or add a
    ready-made turn that worked to `reference/commands.md`.
@@ -167,8 +178,13 @@ To end a session: do steps 3 and 4, then `bin/df-down`.
 Fewer than half of peak population alive means the fort has **failed**. Pause and
 write its postmortem in `notes/FORT_POSTMORTEMS.md` (template inside), looking for
 early causes as well as the final blow. Put the top 1-3 rules in the playbook. Then
-start a new fort, in the same world if possible. Losing is fine; losing the same
-way twice is not.
+start a new one and tell the user you did:
+
+```bash
+bin/df-down && bin/df-up && python3 tests/create_test_fort.py --main
+```
+
+Losing is fine; losing the same way twice is not.
 
 ## Missing a tool?
 
@@ -183,5 +199,6 @@ keep costing you time. Then follow `reference/tool-building.md`.
 | `reference/commands.md` | You need a command |
 | `reference/troubleshooting.md` | Something isn't happening, or a job was cancelled |
 | `reference/curriculum.md` | You need the next goal (read one stage) |
+| `reference/industry.md` | You want to make something and need the chain and job names |
 | `reference/tool-building.md` | You are changing `dfctl` itself |
 | `docs/DFHACK.md` (in the project) | DFHack internals; search it with grep |

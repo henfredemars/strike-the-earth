@@ -184,6 +184,36 @@ def idle_share_covers_the_whole_turn():
     assert Site().idle_share() is None
 
 
+def nothing_marked_and_fallow_farms_are_said_out_loud():
+    class Skipped(Fake):
+        def op(self, name, args=None, wait=False):
+            if name == "designate.rect":
+                return {"ok": True, "data": {"changed": 0, "skipped": 9}}
+            if name == "build.list" and (args or {}).get("type") == "FarmPlot":
+                return {"ok": True, "data": {"buildings": [{"id": 1, "plant_ids": [-1, -1, -1, -1]},
+                                                           {"id": 2, "plant_ids": [5, 5, 5, 5]}]}}
+            return {"ok": True, "data": {}}
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        Skipped().play(["designate.rect mode=mine x=1 y=1 z=1 width=3 height=3"])
+    assert "NOTHING was marked" in out.getvalue(), out.getvalue()
+    assert Skipped().unfinished_work() == [
+        "1 farm plots have no crop (ids 1); once built, use build.farm_set_crop"], Skipped().unfinished_work()
+
+
+def a_changed_count_is_not_a_new_warning():
+    def fort(*warnings):
+        return {"population": {"alive": 7}, "warnings": list(warnings),
+                "supplies": {"drinks_units": 99, "food_units_total": 99}}
+    turn.Turn.check(fort("low wood: 0 log(s)"), fort("low wood: 3 log(s)"))
+    try:
+        turn.Turn.check(fort(), fort("low wood: 3 log(s)"))
+    except turn.Stop:
+        return
+    raise AssertionError("a warning that appeared did not stop the turn")
+
+
 def play_site(lines, **kw):
     t = Site(**kw)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -191,7 +221,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
+TESTS = [a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
          notice_stops_everything]

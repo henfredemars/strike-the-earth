@@ -36,7 +36,7 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
 6. **Swap back:** `bin/df-down --profile test && bin/df-up && bin/df-open`.
    Try the new operation on the real fort, as a player would.
 7. **Record it:** remove the queue item, add the command to `reference/commands.md`,
-   note which calls it replaces, and commit.
+   note which calls it replaces. Commit only if the user asked you to.
 
 ## Every operation must
 

@@ -104,7 +104,8 @@ and to `equipment.assigned_items`, then set `equipment.update.<slot>` and
 ## Items and trade
 
 - Item lists include off-map and caravan items. `items.list` and `items.stocks`
-  hide items on unrevealed tiles; keep it that way. `flags.trader` marks
+  hide items on unrevealed tiles, as does
+  `fort.vitals`; keep it that way. `flags.trader` marks
   merchant goods.
 - `dfhack.items.getValue` ignores container contents; add them recursively.
 - Depot state: `trade_flags.trader_requested` and the `TradeAtDepot` job.

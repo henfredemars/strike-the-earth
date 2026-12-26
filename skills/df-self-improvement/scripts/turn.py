@@ -159,9 +159,13 @@ class Turn:
         shown += [f"{k}={data[k]}" for k in ("changed", "skipped", "marked", "count", "ready", "removed")
                   if isinstance(data.get(k), (int, bool))]
         print(f"  ok   {line}" + (f"   -> {' '.join(shown)}" if shown else ""))
-        for w in r.get("warnings") or []:
+        warnings = list(r.get("warnings") or [])
+        if op == "designate.rect" and args.get("mode") != "clear" and data.get("changed") == 0 and data.get("skipped"):
+            warnings.append("NOTHING was marked: the tiles are already dug, or no dug tile touches them "
+                            "yet (dig stairs or a corridor first, wait, then designate again)")
+        for w in warnings:
             print(f"       WARNING: {w}")
-        return bool(r.get("warnings"))
+        return bool(warnings)
 
     def fill(self, line):
         """Swap in values already known, so a leftover step can be pasted into a new call."""
@@ -378,7 +382,11 @@ class Turn:
         for z in zones:
             if z.get("location_type") == "HOSPITAL":
                 hospitals.setdefault(z.get("location_id"), z)
+        farms = (self.op("build.list", {"type": "FarmPlot", "limit": 1000}).get("data") or {}).get("buildings") or []
+        fallow = [f for f in farms if f.get("plant_ids") and all(i < 0 for i in f["plant_ids"])]
         out = []
+        if fallow:
+            out.append(f"{len(fallow)} farm plots have no crop (ids {ids(fallow)}); once built, use build.farm_set_crop")
         if unowned:
             out.append(f"{len(unowned)} bedrooms have no owner (zones {ids(unowned)})")
         if bare:
@@ -391,7 +399,10 @@ class Turn:
     def check(a, b):
         if b["population"]["alive"] < a["population"]["alive"]:
             raise Stop("population fell: someone died or left")
-        new = [w for w in b["warnings"] if w not in a["warnings"] and not w.startswith("excluded")]
+        def kind(w):
+            return re.sub(r"\d+", "#", w)   # a count going up or down is the same warning
+        old = {kind(w) for w in a["warnings"]}
+        new = [w for w in b["warnings"] if kind(w) not in old and not w.startswith("excluded")]
         if new:
             raise Stop("new warning: " + " | ".join(new))
         for label, key, low in (("drink", "drinks_units", LOW_DRINK), ("food", "food_units_total", LOW_FOOD)):

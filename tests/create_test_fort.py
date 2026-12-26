@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Create a fresh, disposable test fort via label-driven UI fallback.
+"""Create a fresh fort via label-driven UI fallback.
 
 Requires `bin/df-up --test` to be running at the title screen with an empty
 test-saves directory (or a world ready to create). Only drives the `test`
-profile/container; never touches the main fort.
+profile/container unless given --main, which makes the real fort in saves/
+(requires `bin/df-up` instead).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DFCTL = str(ROOT / "bin" / "dfctl")
-PROFILE = "test"
+PROFILE = "main" if "--main" in sys.argv[1:] else "test"
 
 
 def run(args, timeout=90):
@@ -67,7 +68,7 @@ def status():
 def main() -> int:
     st = status()
     if st.get("map_loaded"):
-        print("a map is already loaded in the test profile; refusing to overwrite it")
+        print("a map is already loaded in this profile; refusing to overwrite it")
         return 1
     if st.get("screen") != "<type: viewscreen_titlest>":
         print(f"expected title screen, got {st.get('screen')}; resolve in noVNC first")
@@ -126,15 +127,15 @@ def main() -> int:
         click_label("Okay", last=True, timeout=5)
     run([DFCTL, "--profile", PROFILE, "--timeout", "5", "core.pause"])
     st = status()
-    print(f"loaded test fort: {st.get('fort')} ({st.get('world')}) paused={st.get('paused')} date={st.get('date')}")
+    print(f"loaded {PROFILE} fort: {st.get('fort')} ({st.get('world')}) paused={st.get('paused')} date={st.get('date')}")
 
-    print("4. save the new test fort")
+    print("4. save the new fort")
     before = time.time()
     rc, out, err = run([DFCTL, "--profile", PROFILE, "--timeout", "10", "core.save"])
     if rc != 0:
         print(out, err, file=sys.stderr)
         return 1
-    save_dir = ROOT / "test-saves"
+    save_dir = ROOT / ("saves" if PROFILE == "main" else "test-saves")
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         newer = [p for p in save_dir.rglob("world.sav") if p.stat().st_mtime >= before - 1]

@@ -91,6 +91,9 @@ bin/dfctl zone.create type=Office x=X y=Y z=Z width=3 height=3 assigned_unit_id=
 bin/dfctl build.remove id=0                              # deconstruct
 ```
 
+**A new farm plot has no crop**, even with `crop=` on `build.farm_plot`. Wait until
+it is built, then `build.farm_set_crop`.
+
 Workshops need the right labor, not just a builder: see `troubleshooting.md`.
 
 ## Make things
@@ -103,9 +106,16 @@ bin/dfctl workshop.preflight building_id=BLD job="make rock crafts"   # want rea
 bin/dfctl workshop.add_job building_id=BLD job="make rock crafts" count=3
 ```
 
-Common jobs: `make rock crafts` (Craftsdwarfs), `make barrel` (Carpenters),
-`brew drink from plant` (Still). Do not use "make wooden barrel"; it is a
-different recipe with odd requirements.
+Job names, exactly as typed:
+
+| Workshop | `job=` |
+| --- | --- |
+| Carpenters (wood) | `construct bed`, `construct door`, `construct table`, `construct throne` (a chair), `construct chest`, `construct bin`, `construct coffin`, `make barrel` |
+| Masons (stone) | `construct door`, `construct table`, `construct throne`, `construct chest`, `construct coffin` |
+| Craftsdwarfs | `make rock crafts` |
+| Still | `brew drink from plant` |
+
+Do not use "make wooden barrel"; it is a different recipe with odd requirements.
 
 Standing order (needs a manager with an office):
 
@@ -174,15 +184,65 @@ build.furniture type=Bed x=X y=Y z=Z
 build.furniture type=Bed x=X+2 y=Y z=Z
 ```
 
-Start brewing from nothing:
+**A new fort: the first three turns** (tested). Run `bin/dfctl units.list` for a
+dwarf's `position` (x, y, z), then
+`bin/dfctl world.find_spot x=.. y=.. z=.. radius=20 width=3 height=3` for a clear
+spot `X Y Z`. `Z-1` is one level down. Do the sums yourself and type numbers.
+
+First add a second miner (there are spare picks). Pick someone with no farming,
+wood or other key skill from `bin/dfctl units.roster`, then run alone:
+`bin/dfctl units.equip_work_detail detail=Miners unit_id=UNIT`
+
+Turn 1: wood, then stairs. A room can only be marked once something dug touches
+it, so the stairs go first. Hunting and fishing are turned off because those
+dwarves wander outside alone.
 
 ```
-a = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
-still = build.workshop type=Still at=$a
-wait days=2 for=$still
-workshop.preflight building_id=$still job="brew drink from plant"
-workshop.add_job building_id=$still job="brew drink from plant" count=5
+units.set_work_detail_mode detail=Hunters mode=NobodyDoesThis
+units.set_work_detail_mode detail=Fisherdwarves mode=NobodyDoesThis
+build.remove id=0
+designate.trees count=10
+designate.rect mode=downstair x=X y=Y z=Z width=1 height=2 priority=1
+stairs = designate.rect mode=upstair x=X y=Y z=Z-1 width=1 height=2 priority=1
+wait days=6 for=$stairs
+room = designate.rect mode=mine x=X+1 y=Y-3 z=Z-1 width=7 height=7 priority=2
+wait days=4 for=$room
 ```
+
+Turn 2: farm (needs soil), still, carpenter, storage, dormitory dig. A workshop
+queue holds 10 jobs. Barrels come before brewing: the starting ones are full.
+
+```
+plot = build.farm_plot x=X+1 y=Y-3 z=Z-1 width=3 height=3
+still = build.workshop type=Still x=X+5 y=Y-3 z=Z-1
+carp = build.workshop type=Carpenters x=X+1 y=Y+1 z=Z-1
+stockpile.create x=X+5 y=Y+1 z=Z-1 width=3 height=3 categories='["all"]'
+dorm = designate.rect mode=mine x=X+1 y=Y+4 z=Z-1 width=7 height=5 priority=3
+wait days=4 for=$plot
+build.farm_set_crop id=$plot crop="plump helmet"
+wait days=4 for=$carp
+workshop.add_job building_id=$carp job="make barrel" count=3
+workshop.add_job building_id=$carp job="construct bed" count=7
+wait days=4 for=$dorm
+```
+
+Turn 3: beds and drink. `STILL` is the still's id from turn 2.
+
+```
+wait days=2
+zone.create type=Dormitory x=X+1 y=Y+4 z=Z-1 width=7 height=5
+build.furniture type=Bed x=X+1 y=Y+5 z=Z-1
+build.furniture type=Bed x=X+3 y=Y+5 z=Z-1
+build.furniture type=Bed x=X+5 y=Y+5 z=Z-1
+build.furniture type=Bed x=X+7 y=Y+5 z=Z-1
+build.furniture type=Bed x=X+1 y=Y+7 z=Z-1
+build.furniture type=Bed x=X+3 y=Y+7 z=Z-1
+build.furniture type=Bed x=X+5 y=Y+7 z=Z-1
+workshop.add_job building_id=STILL job="brew drink from plant" count=3
+```
+
+If a step fails or warns `damp stone`, there is water in that layer: see
+"Nobody is digging" in `troubleshooting.md`.
 
 Keep everyone busy:
 
