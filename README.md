@@ -16,7 +16,7 @@ Linux, rootless Podman, Python 3, Bash and curl.
 ## Setup
 
 ```bash
-git clone <this repo> ~/games/dwarf-fortress
+git clone https://github.com/henfredemars/strike-the-earth.git ~/games/dwarf-fortress
 cd ~/games/dwarf-fortress
 bin/df-build                      # fetches the archives, builds the image
 
