@@ -1,0 +1,46 @@
+#!/bin/bash
+# Load the latest saved game through the title menu using dfctl UI clicks.
+# Usage: bin/df-open [--test]
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [ "${1:-}" = "--test" ]; then export DF_PROFILE=test; fi
+if [ "${1:-}" = "main" ] || [ "${1:-}" = "test" ]; then export DF_PROFILE=$1; fi
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+
+if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" != true ]; then
+    echo "container $CONTAINER is not running (start with bin/df-up)" >&2
+    exit 1
+fi
+
+status() { "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 core.status 2>/dev/null; }
+
+if status | grep -q '"map_loaded": true'; then
+    echo "a map is already loaded"
+    exit 0
+fi
+
+if ! find "$SAVE_DIR" -maxdepth 2 -name 'world.sav' 2>/dev/null | grep -q .; then
+    echo "no saves found in $SAVE_DIR; create a world first" >&2
+    exit 1
+fi
+
+click() { "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 ui.click x="$1" y="$2" >/dev/null 2>&1 || true; }
+
+# Title: Continue active game -> world row -> first save slot.
+click 74 35
+sleep 1
+click 75 35
+sleep 1
+click 75 36
+
+for _ in $(seq 1 40); do
+    if status | grep -q '"map_loaded": true'; then
+        "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 core.pause >/dev/null 2>&1 || true
+        echo "loaded $(status | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data",{}); print(d.get("fort") or "save")') (paused)"
+        exit 0
+    fi
+    sleep 0.75
+done
+echo "timed out loading a save; check noVNC" >&2
+exit 1

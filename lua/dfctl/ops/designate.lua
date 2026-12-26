@@ -1,0 +1,673 @@
+local util = require('dfctl.util')
+local utils = require('utils')
+local M = {}
+
+local MODES = {
+    mine = 'dig', channel = 'dig', upstair = 'dig', downstair = 'dig',
+    updownstair = 'dig', ramp = 'dig', gather = 'dig',
+    chop = 'chop', smooth = 'smooth', engrave = 'engrave',
+    clear = 'clear',
+}
+
+local DIG_ENUM = {
+    mine = df.tile_dig_designation.Default,
+    channel = df.tile_dig_designation.Channel,
+    upstair = df.tile_dig_designation.UpStair,
+    downstair = df.tile_dig_designation.DownStair,
+    updownstair = df.tile_dig_designation.UpDownStair,
+    ramp = df.tile_dig_designation.Ramp,
+}
+
+local function parse_bounds(args)
+    local p1, e = util.pos({ x = args.x1, y = args.y1, z = args.z1 })
+    if not p1 then return nil, 'x1/y1/z1: ' .. e end
+    local p2, e2 = util.pos({ x = args.x2, y = args.y2, z = args.z2 })
+    if not p2 then return nil, 'x2/y2/z2: ' .. e2 end
+    if p2.x < p1.x then p1.x, p2.x = p2.x, p1.x end
+    if p2.y < p1.y then p1.y, p2.y = p2.y, p1.y end
+    if p2.z < p1.z then p1.z, p2.z = p2.z, p1.z end
+    return p1, p2
+end
+
+local function mark_block_designated(pos)
+    pcall(function() dfhack.maps.getTileBlock(pos).flags.designated = true end)
+end
+
+local function cancel_dig_jobs_at(pos)
+    local canceled = 0
+    local doomed = {}
+    -- world.jobs.list is not always a plain next-linked list; utils.listpairs
+    -- handles the actual container shape used by this DFHack build.
+    for _, j in utils.listpairs(df.global.world.jobs.list) do
+        if j and j.job_type == df.job_type.Dig and j.pos
+            and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
+        then
+            doomed[#doomed + 1] = j
+        end
+    end
+    for _, j in ipairs(doomed) do
+        pcall(dfhack.job.removeJob, j)
+    end
+    -- Verify removal from the live job list; a pcall can succeed even if the
+    -- game refuses to cancel a claimed job.
+    local remaining = 0
+    for _, j in utils.listpairs(df.global.world.jobs.list) do
+        if j and j.job_type == df.job_type.Dig and j.pos
+            and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
+        then
+            pcall(dfhack.job.removeJob, j)
+        end
+    end
+    for _, j in utils.listpairs(df.global.world.jobs.list) do
+        if j and j.job_type == df.job_type.Dig and j.pos
+            and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
+        then
+            remaining = remaining + 1
+        end
+    end
+    canceled = #doomed - math.min(#doomed, remaining)
+    return canceled, remaining
+end
+
+local function get_priority_event(block, create)
+    local events = block.block_events
+    for i = 0, #events - 1 do
+        local ev = events[i]
+        if ev and ev:getType() == df.block_square_event_type.designation_priority then
+            return ev
+        end
+    end
+    if create then
+        events:insert('#', { new = df.block_square_event_designation_priorityst })
+        return events[#events - 1]
+    end
+    return nil
+end
+
+local function set_designation_priority(pos, priority)
+    pcall(function()
+        local block = dfhack.maps.getTileBlock(pos)
+        if not block then return end
+        local ev = get_priority_event(block, priority > 0)
+        if ev then ev.priority[pos.x % 16][pos.y % 16] = priority * 1000 end
+    end)
+end
+
+local function dig_preflight()
+    local miners = 0
+    local okc, citizens = pcall(dfhack.units.getCitizens)
+    if okc and citizens then
+        for _, u in ipairs(citizens) do
+            if u and dfhack.units.isAlive(u) and u.status.labors[df.unit_labor.MINE] == true then
+                miners = miners + 1
+            end
+        end
+    end
+    local picks = 0
+    local all = df.global.world.items.all
+    for i = 0, #all - 1 do
+        local it = all[i]
+        if it and not it.flags.forbid then
+            local desc = ''
+            pcall(function() desc = dfhack.items.getReadableDescription(it) or '' end)
+            if desc:lower():find('pick', 1, true) then picks = picks + 1 end
+        end
+    end
+    return { miners_with_mine_labor = miners, pickaxes = picks }
+end
+
+local DIG_MODES = {
+    mine = true, channel = true, upstair = true, downstair = true, updownstair = true, ramp = true,
+}
+
+local function is_tree_trunk(pos, tt)
+    tt = tt or dfhack.maps.getTileType(pos)
+    local name = tostring(df.tiletype[tt] or '')
+    if name:find('TreeTrunk', 1, true) then return true end
+    return false
+end
+
+local function apply_mode(pos, flags, mode, start_pos, check_reach)
+    if check_reach and mode ~= 'clear' then
+        local reachable, why = util.reachable_from_fort(pos, start_pos)
+        if not reachable then return false, why or 'unreachable' end
+    end
+    local tt = dfhack.maps.getTileType(pos)
+    local attrs = df.tiletype.attrs[tt]
+    local shape = attrs and attrs.shape or -1
+    if mode == 'chop' then
+        if flags.hidden then return false, 'hidden' end
+        if not is_tree_trunk(pos, tt) then return false, 'not a tree trunk' end
+        local plant = dfhack.maps.getPlantAtTile(pos)
+        if not plant then return false, 'no plant' end
+        if dfhack.designations.isMarkedPlant and dfhack.designations.isMarkedPlant(plant) then
+            return false, 'already marked'
+        end
+        dfhack.designations.markPlant(plant)
+        return true
+    end
+    if mode == 'gather' then
+        if flags.hidden or shape ~= df.tiletype_shape.SHRUB then return false, 'not a gatherable shrub' end
+        if flags.dig == df.tile_dig_designation.Default then return false, 'already designated' end
+        flags.dig = df.tile_dig_designation.Default
+        return true
+    end
+    if mode == 'smooth' then
+        if flags.hidden then return false, 'hidden' end
+        if shape ~= df.tiletype_shape.WALL and shape ~= df.tiletype_shape.FLOOR then
+            return false, 'not a wall or floor'
+        end
+        if flags.smooth == 1 or flags.smooth == 2 then return false, 'already smooth/engraved' end
+        flags.smooth = 1
+        return true
+    end
+    if mode == 'engrave' then
+        if flags.hidden then return false, 'hidden' end
+        if shape ~= df.tiletype_shape.WALL and shape ~= df.tiletype_shape.FLOOR then
+            return false, 'not a wall or floor'
+        end
+        if flags.smooth == 2 then return false, 'already engraving designation' end
+        if flags.smooth ~= 1 and (attrs.special ~= df.tiletype_special.SMOOTH) then
+            return false, 'tile is not smoothed'
+        end
+        flags.smooth = 2
+        return true
+    end
+    if mode == 'clear' then
+        local changed = false
+        if flags.dig ~= df.tile_dig_designation.No then flags.dig = df.tile_dig_designation.No; changed = true end
+        if flags.smooth and flags.smooth ~= 0 then flags.smooth = 0; changed = true end
+        local plant = dfhack.maps.getPlantAtTile(pos)
+        if plant and dfhack.designations.isMarkedPlant and dfhack.designations.isMarkedPlant(plant) then
+            dfhack.designations.unmarkPlant(plant)
+            changed = true
+        end
+        return changed, changed and nil or 'no designation'
+    end
+    local target = DIG_ENUM[mode]
+    if not target then return false, 'unsupported mode' end
+    if mode == 'mine' and flags.hidden then
+        -- mining hidden rock is a normal player designation
+    end
+    if mode == 'mine' and shape ~= df.tiletype_shape.WALL then
+        return false, 'not a solid wall'
+    end
+    if mode ~= 'mine' and mode ~= 'gather' then
+        if shape == df.tiletype_shape.STAIR_UP or shape == df.tiletype_shape.STAIR_DOWN
+            or shape == df.tiletype_shape.STAIR_UPDOWN then
+            return false, 'already a staircase'
+        end
+    end
+    if flags.dig == target then return false, 'already designated' end
+    flags.dig = target
+    return true
+end
+
+local function do_rect(args, ctx, override_mode)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local mode = override_mode or tostring(args.mode or '')
+    if not MODES[mode] then
+        local names = util.sorted_keys(MODES)
+        return nil, 'unknown mode; choices: ' .. table.concat(names, ', ')
+    end
+    local p1, p2 = parse_bounds(args)
+    if not p1 then return nil, p2 end
+    local sx, sy, sz = dfhack.maps.getTileSize()
+    if p1.x < 0 or p1.y < 0 or p1.z < 0 or p2.x >= sx or p2.y >= sy or p2.z >= sz then
+        return nil, ('rectangle outside map (%dx%dx%d)'):format(sx, sy, sz)
+    end
+    local total = (p2.x - p1.x + 1) * (p2.y - p1.y + 1) * (p2.z - p1.z + 1)
+    if total > 5000 then return nil, ('rectangle too large (%d tiles; limit 5000)'):format(total) end
+    local dry, de = util.bool_arg(args.dry_run, 'dry_run', false)
+    if dry == nil then return nil, de end
+    local check_reach_raw, cre = util.bool_arg(args.check_reachability, 'check_reachability', true)
+    if check_reach_raw == nil then return nil, cre end
+    local check_reach = check_reach_raw and mode ~= 'clear'
+    local priority = nil
+    if mode ~= 'clear' then
+        priority, errf = util.integer(args.priority ~= nil and args.priority or 3, 'priority', { min = 1, max = 7 })
+        if not priority then return nil, errf end
+    end
+    local preflight = nil
+    if DIG_MODES[mode] then
+        preflight = dig_preflight()
+        if preflight.miners_with_mine_labor == 0 then
+            ctx.warn('no citizens have MINE labor enabled; dig designations will not be worked until a miner is enabled')
+        end
+        if preflight.pickaxes == 0 then
+            ctx.warn('no available pickaxes found; miners cannot dig until one is available')
+        end
+    end
+    local start_pos = nil -- let util try all citizen positions
+    -- Plant/gather targets are independent and checked per tile. Dig/smooth
+    -- rectangles are validated as an area so an interior wall tile of a
+    -- multi-tile mine/channel designation is not wrongly skipped.
+    local per_tile_reach = check_reach and (mode == 'chop' or mode == 'gather')
+    local area_reachable = nil
+    if check_reach and not per_tile_reach then
+        area_reachable = false
+        for z = p1.z, p2.z do
+            if area_reachable then break end
+            for x = p1.x, p2.x do
+                if area_reachable then break end
+                for y = p1.y, p2.y do
+                    if util.reachable_from_fort({ x = x, y = y, z = z }, start_pos) then
+                        area_reachable = true
+                        break
+                    end
+                end
+            end
+        end
+        if not area_reachable and (mode == 'upstair' or mode == 'downstair' or mode == 'updownstair') then
+            -- Staircases carved from a landing directly above/below: the miner
+            -- can stand on the existing stair/floor on the adjacent z-level and
+            -- carve the connecting stair tile.
+            for x = p1.x, p2.x do
+                if area_reachable then break end
+                for y = p1.y, p2.y do
+                    if util.reachable_from_fort({ x = x, y = y, z = p1.z + 1 })
+                        or util.reachable_from_fort({ x = x, y = y, z = p1.z - 1 }) then
+                        area_reachable = true
+                        break
+                    end
+                end
+            end
+        end
+        if not area_reachable then
+            return {
+                mode = mode, dry_run = dry,
+                bounds = { x1 = p1.x, y1 = p1.y, z1 = p1.z, x2 = p2.x, y2 = p2.y, z2 = p2.z },
+                scanned = total, changed = 0, skipped = total,
+                skip_reasons = { unreachable = total },
+                reachability_checked = true, area_reachable = false,
+                samples = {},
+            }
+        end
+    end
+    local changed, skipped, reasons = 0, 0, {}
+    local canceled_jobs = 0
+    local leftover_dig_jobs = 0
+    local samples = {}
+    local limit, sle = util.integer(args.sample_limit or 20, 'sample_limit', { min = 0, max = 5000 })
+    if not limit then return nil, sle end
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                local pos = { x = x, y = y, z = z }
+                local flags = dfhack.maps.getTileFlags(pos)
+                if not flags then
+                    skipped = skipped + 1
+                else
+                    if dry then
+                        local before_dig, before_smooth = flags.dig, flags.smooth
+                        local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach)
+                        if ok then
+                            changed = changed + 1
+                            if #samples < limit then samples[#samples + 1] = { x = x, y = y, z = z } end
+                        else
+                            skipped = skipped + 1
+                            if reason then reasons[reason] = (reasons[reason] or 0) + 1 end
+                        end
+                        flags.dig, flags.smooth = before_dig, before_smooth
+                        -- dry-run cannot reliably undo plant marks; undo by toggling is unsafe, so
+                        -- chop dry-run only reports eligibility without marking.
+                    else
+                        if mode == 'clear' then
+                            -- Cancel matching jobs even if the tile's designation
+                            -- flag is already cleared (orphan/claimed jobs).
+                            local cj, rem = cancel_dig_jobs_at(pos)
+                            canceled_jobs = canceled_jobs + cj
+                            leftover_dig_jobs = leftover_dig_jobs + (rem or 0)
+                        end
+                        local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach)
+                        if ok then
+                            changed = changed + 1
+                            if mode ~= 'clear' then
+                                mark_block_designated(pos)
+                                if priority then set_designation_priority(pos, priority) end
+                            end
+                            if #samples < limit then samples[#samples + 1] = { x = x, y = y, z = z } end
+                        else
+                            skipped = skipped + 1
+                            if reason then reasons[reason] = (reasons[reason] or 0) + 1 end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local revealed = nil
+    if not dry and changed > 0 then
+        revealed = util.auto_reveal(args, {
+            x = math.floor((p1.x + p2.x) / 2),
+            y = math.floor((p1.y + p2.y) / 2),
+            z = p1.z,
+        })
+    end
+    if leftover_dig_jobs > 0 then
+        ctx.warn(('clear could not cancel %d Dig job(s); cancel them individually with jobs.cancel'):format(leftover_dig_jobs))
+    end
+    return {
+        mode = mode,
+        dry_run = dry,
+        bounds = { x1 = p1.x, y1 = p1.y, z1 = p1.z, x2 = p2.x, y2 = p2.y, z2 = p2.z },
+        scanned = total,
+        changed = changed,
+        skipped = skipped,
+        canceled_jobs = canceled_jobs,
+        leftover_dig_jobs = leftover_dig_jobs,
+        skip_reasons = reasons,
+        reachability_checked = check_reach,
+        area_reachable = area_reachable,
+        priority = priority,
+        preflight = preflight,
+        revealed = revealed,
+        samples = samples,
+    }
+end
+
+-- Chop dry-run needs special handling so it never marks plants.
+local _do_rect = do_rect
+do_rect = function(args, ctx, override_mode)
+    local mode = override_mode or tostring(args.mode or '')
+    local dry, de = util.bool_arg(args.dry_run, 'dry_run', false)
+    if dry == nil then return nil, de end
+    if mode == 'chop' and dry then
+        -- Apply the full preview with a guarded markPlant/unmarkPlant pair.
+        local orig_mark = dfhack.designations.markPlant
+        dfhack.designations.markPlant = function() end
+        local ok, res, err = pcall(_do_rect, args, ctx, override_mode)
+        dfhack.designations.markPlant = orig_mark
+        if not ok then return nil, res end
+        return res, err
+    end
+    return _do_rect(args, ctx, override_mode)
+end
+
+-- Accepts corners (x1..z2) or a one-level room (x, y, z, width, height).
+M["designate.rect"] = function(args, ctx)
+    if args.width == nil and args.height == nil then return do_rect(args, ctx) end
+    if args.x1 or args.y1 or args.z1 or args.x2 or args.y2 or args.z2 then
+        return nil, 'give either x,y,z,width,height or x1..z2, not both'
+    end
+    local x, e = util.integer(args.x, 'x', { min = 0 }); if not x then return nil, e end
+    local y; y, e = util.integer(args.y, 'y', { min = 0 }); if not y then return nil, e end
+    local z; z, e = util.integer(args.z, 'z', { min = 0 }); if not z then return nil, e end
+    local width; width, e = util.integer(args.width, 'width', { min = 1, max = 60 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height, 'height', { min = 1, max = 60 }); if not height then return nil, e end
+    local req = {}
+    for k, v in pairs(args) do req[k] = v end
+    req.mode = args.mode or 'mine'
+    req.x1, req.y1, req.z1 = x, y, z
+    req.x2, req.y2, req.z2 = x + width - 1, y + height - 1, z
+    return do_rect(req, ctx)
+end
+
+M["designate.gather"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local count, ce = util.integer(args.count or 1, 'count', { min = 1, max = 200 })
+    if not count then return nil, ce end
+    local dry, de = util.bool_arg(args.dry_run, 'dry_run', false)
+    if dry == nil then return nil, de end
+    local check_reach, cre = util.bool_arg(args.check_reachability, 'check_reachability', true)
+    if check_reach == nil then return nil, cre end
+    local sx, sy, sz = dfhack.maps.getTileSize()
+    local ref
+    if args.x ~= nil or args.y ~= nil or args.z ~= nil then
+        local p, pe = util.pos(args)
+        if not p then return nil, pe end
+        ref = p
+    else
+        ref = util.fort_start_pos()
+        if not ref then return nil, 'no citizen position to use as reference; pass x,y,z' end
+    end
+    local radius, re = util.integer(args.radius ~= nil and args.radius or 100, 'radius', { min = 0, max = 500 })
+    if not radius then return nil, re end
+    local x1, x2, y1, y2 = 0, sx - 1, 0, sy - 1
+    if radius > 0 then
+        x1 = util.clamp(ref.x - radius, 0, sx - 1)
+        x2 = util.clamp(ref.x + radius, 0, sx - 1)
+        y1 = util.clamp(ref.y - radius, 0, sy - 1)
+        y2 = util.clamp(ref.y + radius, 0, sy - 1)
+    end
+    local z = util.clamp(ref.z, 0, sz - 1)
+    local candidates = {}
+    local scanned, already, unreachable = 0, 0, 0
+    for x = x1, x2 do
+        for y = y1, y2 do
+            local pos = { x = x, y = y, z = z }
+            local tt = dfhack.maps.getTileType(pos)
+            local shape = df.tiletype.attrs[tt] and df.tiletype.attrs[tt].shape
+            if shape == df.tiletype_shape.SHRUB then
+                scanned = scanned + 1
+                local flags = dfhack.maps.getTileFlags(pos)
+                local plant = dfhack.maps.getPlantAtTile(pos)
+                if not flags.hidden and plant then
+                    if flags.dig == df.tile_dig_designation.Default then
+                        already = already + 1
+                    else
+                        local ok_reach = true
+                        if check_reach then ok_reach = util.reachable_from_fort(pos) end
+                        if not ok_reach then
+                            unreachable = unreachable + 1
+                        else
+                            local dx, dy = x - ref.x, y - ref.y
+                            candidates[#candidates + 1] = { pos = pos, flags = flags, dist = dx * dx + dy * dy }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        if a.pos.y ~= b.pos.y then return a.pos.y < b.pos.y end
+        return a.pos.x < b.pos.x
+    end)
+    local chosen = {}
+    for i = 1, math.min(count, #candidates) do
+        local c = candidates[i]
+        if dry then
+            chosen[#chosen + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z }
+        else
+            c.flags.dig = df.tile_dig_designation.Default
+            mark_block_designated(c.pos)
+            chosen[#chosen + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z }
+        end
+    end
+    local remaining = math.max(0, #candidates - #chosen)
+    if #chosen < count then
+        if scanned == 0 then
+            ctx.warn(('no gatherable shrubs found in scanned area (radius %d around %d,%d,%d)'):format(radius, ref.x, ref.y, z))
+        else
+            ctx.warn(('only found %d of %d requested reachable unmarked shrubs (already designated %d, unreachable %d)'):format(#chosen, count, already, unreachable))
+        end
+    end
+    local revealed = nil
+    if not dry and #chosen > 0 then
+        revealed = util.auto_reveal(args, chosen[1])
+    end
+    return {
+        requested = count,
+        designated = #chosen,
+        dry_run = dry,
+        reference = { x = ref.x, y = ref.y, z = z },
+        radius = radius,
+        shrubs_scanned = scanned,
+        already_designated = already,
+        unreachable = unreachable,
+        remaining_unmarked_reachable = remaining,
+        reachability_checked = check_reach,
+        revealed = revealed,
+        plants = chosen,
+    }
+end
+
+M["designate.trees"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local count, ce = util.integer(args.count or 1, 'count', { min = 1, max = 200 })
+    if not count then return nil, ce end
+    local dry, de = util.bool_arg(args.dry_run, 'dry_run', false)
+    if dry == nil then return nil, de end
+    local check_reach, cre = util.bool_arg(args.check_reachability, 'check_reachability', true)
+    if check_reach == nil then return nil, cre end
+    local warn_remaining, we2 = util.integer(args.warn_remaining ~= nil and args.warn_remaining or 5, 'warn_remaining', { min = 0, max = 100000 })
+    if not warn_remaining then return nil, we2 end
+    local sx, sy, sz = dfhack.maps.getTileSize()
+    local ref
+    if args.x ~= nil or args.y ~= nil or args.z ~= nil then
+        local p, pe = util.pos(args)
+        if not p then return nil, pe end
+        ref = p
+    else
+        ref = util.fort_start_pos()
+        if not ref then return nil, 'no citizen position to use as reference; pass x,y,z' end
+    end
+    local radius, re = util.integer(args.radius ~= nil and args.radius or 100, 'radius', { min = 0, max = 500 })
+    if not radius then return nil, re end
+    local x1, x2 = 0, sx - 1
+    local y1, y2 = 0, sy - 1
+    if radius > 0 then
+        x1 = util.clamp(ref.x - radius, 0, sx - 1)
+        x2 = util.clamp(ref.x + radius, 0, sx - 1)
+        y1 = util.clamp(ref.y - radius, 0, sy - 1)
+        y2 = util.clamp(ref.y + radius, 0, sy - 1)
+    end
+    local z = util.clamp(ref.z, 0, sz - 1)
+    local candidates = {}
+    local scanned, marked_skip, unreachable = 0, 0, 0
+    for x = x1, x2 do
+        for y = y1, y2 do
+            local pos = { x = x, y = y, z = z }
+            local tt = dfhack.maps.getTileType(pos)
+            if is_tree_trunk(pos, tt) then
+                scanned = scanned + 1
+                local flags = dfhack.maps.getTileFlags(pos)
+                local plant = dfhack.maps.getPlantAtTile(pos)
+                if not flags.hidden and plant then
+                    if dfhack.designations.isMarkedPlant and dfhack.designations.isMarkedPlant(plant) then
+                        marked_skip = marked_skip + 1
+                    else
+                        local ok_reach = true
+                        if check_reach then ok_reach = util.reachable_from_fort(pos) end
+                        if not ok_reach then
+                            unreachable = unreachable + 1
+                        else
+                            local dx, dy = x - ref.x, y - ref.y
+                            candidates[#candidates + 1] = { pos = pos, plant = plant, dist = dx * dx + dy * dy }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.dist ~= b.dist then return a.dist < b.dist end
+        if a.pos.y ~= b.pos.y then return a.pos.y < b.pos.y end
+        return a.pos.x < b.pos.x
+    end)
+    local chosen = {}
+    for i = 1, math.min(count, #candidates) do
+        local c = candidates[i]
+        if dry then
+            chosen[#chosen + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z }
+        else
+            local okm, merr = pcall(dfhack.designations.markPlant, c.plant)
+            if okm then
+                chosen[#chosen + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z }
+            end
+        end
+    end
+    local remaining = math.max(0, #candidates - #chosen)
+    local low_tree = warn_remaining > 0 and remaining < warn_remaining
+    if #chosen < count then
+        if scanned == 0 then
+            ctx.warn(('no tree trunks found in scanned area (radius %d around %d,%d,%d); this embark/area may have no trees'):format(radius, ref.x, ref.y, z))
+        else
+            ctx.warn(('only found %d of %d requested reachable unmarked trees (already marked %d, unreachable %d)'):format(#chosen, count, marked_skip, unreachable))
+        end
+    end
+    if low_tree then
+        ctx.warn(('only %d unmarked reachable tree trunk(s) remain in the scanned area (warning threshold %d); consider rationing trees/wood before more chopping'):format(remaining, warn_remaining))
+    end
+    local revealed = nil
+    if not dry and #chosen > 0 then
+        revealed = util.auto_reveal(args, chosen[1])
+    end
+    return {
+        requested = count,
+        designated = #chosen,
+        dry_run = dry,
+        reference = { x = ref.x, y = ref.y, z = z },
+        radius = radius,
+        tree_trunks_scanned = scanned,
+        already_marked = marked_skip,
+        unreachable = unreachable,
+        remaining_unmarked_reachable = remaining,
+        low_tree_warning = low_tree,
+        low_tree_threshold = warn_remaining,
+        reachability_checked = check_reach,
+        revealed = revealed,
+        trees = chosen,
+    }
+end
+
+M["designate.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sx, sy, sz = dfhack.maps.getTileSize()
+    local function opt_bound(name, default, maxv)
+        if args[name] == nil then return default end
+        local v, e = util.integer(args[name], name, { min = 0, max = maxv })
+        if not v then return nil, e end
+        return v
+    end
+    local x1, xe = opt_bound('x1', 0, sx - 1); if not x1 then return nil, xe end
+    local y1, ye = opt_bound('y1', 0, sy - 1); if not y1 then return nil, ye end
+    local z1, ze = opt_bound('z1', 0, sz - 1); if not z1 then return nil, ze end
+    local x2, xe2 = opt_bound('x2', sx - 1, sx - 1); if not x2 then return nil, xe2 end
+    local y2, ye2 = opt_bound('y2', sy - 1, sy - 1); if not y2 then return nil, ye2 end
+    local z2, ze2 = opt_bound('z2', sz - 1, sz - 1); if not z2 then return nil, ze2 end
+    local p1 = { x = math.min(x1, x2), y = math.min(y1, y2), z = math.min(z1, z2) }
+    local p2 = { x = math.max(x1, x2), y = math.max(y1, y2), z = math.max(z1, z2) }
+    local limit, sle = util.integer(args.sample_limit or 30, 'sample_limit', { min = 0, max = 5000 })
+    if not limit then return nil, sle end
+    local total = (p2.x - p1.x + 1) * (p2.y - p1.y + 1) * (p2.z - p1.z + 1)
+    if total > 600000 then return nil, 'designation scan too large; restrict bounds' end
+    local counts, samples = {}, {}
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                local pos = { x = x, y = y, z = z }
+                local flags = dfhack.maps.getTileFlags(pos)
+                if flags then
+                    local dig = tostring(df.tile_dig_designation[flags.dig])
+                    local is_plant = false
+                    local plant = dfhack.maps.getPlantAtTile(pos)
+                    if plant and dfhack.designations.isMarkedPlant and dfhack.designations.isMarkedPlant(plant) then is_plant = true end
+                    local smooth = flags.smooth or 0
+                    if dig ~= 'No' then counts.dig = (counts.dig or 0) + 1 end
+                    if is_plant then counts.chop = (counts.chop or 0) + 1 end
+                    if smooth == 1 then counts.smooth = (counts.smooth or 0) + 1 end
+                    if smooth == 2 then counts.engrave = (counts.engrave or 0) + 1 end
+                    if (dig ~= 'No' or is_plant or smooth > 0) and #samples < limit then
+                        samples[#samples + 1] = { x = x, y = y, z = z, dig = dig, chop = is_plant or nil, smooth = smooth > 0 and smooth or nil }
+                    end
+                end
+            end
+        end
+    end
+    return { counts = counts, samples = samples, scanned = total }
+end
+
+M._meta = {
+    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "check_reachability", "priority=3", "auto_reveal" } },
+    ["designate.trees"] = { read = false, description = "Cut down N reachable unmarked trees nearest to x/y/z (or fort center); reports remaining reachable trees and warns when below warn_remaining (rationing); clear warning when area/embark has no trees", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true", "warn_remaining=5" } },
+    ["designate.gather"] = { read = false, description = "Designate gathering N nearest reachable unmarked shrubs (fruits/plants) to x/y/z or fort center; reports remaining and handles no shrubs clearly", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true" } },
+    ["designate.list"] = { read = true, description = "List/count current designations in bounds", params = { "x1,y1,z1,x2,y2,z2", "sample_limit" } },
+}
+
+return M

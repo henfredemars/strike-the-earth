@@ -1,0 +1,10 @@
+#!/bin/bash
+# Click at virtual-display coordinates: bin/df-click X Y [button]
+# The button is held briefly: DF polls input per frame and misses instant clicks.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+if [ $# -lt 2 ]; then echo "usage: bin/df-click X Y [button]" >&2; exit 2; fi
+X=$1; Y=$2; B=${3:-1}
+podman exec "$CONTAINER" sh -lc 'DISPLAY=:99 xdotool mousemove --sync "$1" "$2"; sleep 0.1; xdotool mousedown "$3"; sleep 0.2; xdotool mouseup "$3"' _ "$X" "$Y" "$B"

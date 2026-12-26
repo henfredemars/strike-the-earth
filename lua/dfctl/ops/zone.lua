@@ -1,0 +1,525 @@
+local util = require('dfctl.util')
+local M = {}
+
+local function make_extents(width, height)
+    local area = width * height
+    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
+    for i = 0, area - 1 do extents[i] = 1 end
+    return extents
+end
+
+local function all_zones()
+    local out = {}
+    local all = df.global.world.buildings.all
+    for i = 0, #all - 1 do
+        local b = all[i]
+        if b and b:getType() == df.building_type.Civzone then out[#out + 1] = b end
+    end
+    return out
+end
+
+local AUTO_LOCATION = { Temple = 'temple', Library = 'library' }
+local LOCATION_SPECS = {
+    temple = {
+        class = 'abstract_building_templest',
+        configure = function(loc)
+            pcall(function() loc.deity_data.Religion = -1 end)
+            pcall(function()
+                loc.contents.desired_instruments = 5
+                loc.contents.need_more.instruments = true
+            end)
+        end,
+    },
+    library = {
+        class = 'abstract_building_libraryst',
+        configure = function(loc)
+            pcall(function()
+                loc.contents.desired_paper = 10
+                loc.contents.need_more.paper = true
+            end)
+        end,
+    },
+    tavern = {
+        class = 'abstract_building_inn_tavernst',
+        configure = function(loc)
+            pcall(function()
+                loc.contents.desired_goblets = 10
+                loc.contents.desired_instruments = 5
+                loc.contents.need_more.goblets = true
+                loc.contents.need_more.instruments = true
+            end)
+        end,
+    },
+    hospital = {
+        class = 'abstract_building_hospitalst',
+        configure = function(loc)
+            pcall(function()
+                local c = loc.contents
+                c.desired_splints = 5
+                c.desired_thread = 75000
+                c.desired_cloth = 50000
+                c.desired_crutches = 5
+                c.desired_powder = 750
+                c.desired_buckets = 2
+                c.desired_soap = 750
+                for _, k in ipairs({ 'splints', 'thread', 'cloth', 'crutches', 'powder', 'buckets', 'soap' }) do
+                    c.need_more[k] = true
+                end
+            end)
+        end,
+    },
+    guildhall = {
+        class = 'abstract_building_guildhallst',
+        needs_profession = true,
+    },
+}
+
+local function find_site_building(site, loc_id)
+    if not site then return nil, nil end
+    for i = 0, #site.buildings - 1 do
+        local lb = site.buildings[i]
+        if lb and lb.id == loc_id then return lb, i end
+    end
+    return nil, nil
+end
+
+local function location_type_name(loc_id)
+    if not loc_id or loc_id < 0 then return nil end
+    local ok, site = pcall(dfhack.world.getCurrentSite)
+    if not ok or not site then return nil end
+    local lb = find_site_building(site, loc_id)
+    if not lb then return nil end
+    local tname = nil
+    pcall(function()
+        local t = lb:getType()
+        tname = tostring(df.abstract_building_type[t] or t)
+    end)
+    return tname
+end
+
+local function attach_location(zone, loc_type, args)
+    local spec = LOCATION_SPECS[loc_type]
+    if not spec then
+        return nil, 'unknown location type: ' .. tostring(loc_type)
+            .. ' (choices: ' .. table.concat(util.sorted_keys(LOCATION_SPECS), ', ') .. ')'
+    end
+    local ok, site = pcall(dfhack.world.getCurrentSite)
+    if not ok or not site then return nil, 'cannot attach location: no current fort site' end
+    local class = df[spec.class]
+    if not class then return nil, 'location class unavailable: ' .. spec.class end
+    local loc = class:new()
+    if spec.needs_profession then
+        local pname = args.profession and tostring(args.profession):upper() or nil
+        local prof = pname and df.profession[pname] or nil
+        if prof == nil then
+            return nil, 'guildhall location requires a valid profession (e.g. profession=Mason)'
+        end
+        pcall(function() loc.contents.profession = prof end)
+    end
+    loc.id = site.next_building_id
+    loc.site_id = site.id
+    pcall(function()
+        loc.pos.x, loc.pos.y, loc.pos.z = site.pos.x, site.pos.y, site.pos.z
+    end)
+    loc.site_owner_id = -1
+    pcall(function()
+        for _, link in ipairs(site.entity_links) do
+            local he = df.historical_entity.find(link.entity_id)
+            if he and he.type == df.historical_entity_type.SiteGovernment then
+                loc.site_owner_id = he.id
+                break
+            end
+        end
+    end)
+    pcall(function()
+        loc.name.has_name = true
+        loc.name.parts_of_speech.FirstAdjective = df.part_of_speech.Adjective
+        local wt = df.global.world.raws.language.word_table[0][35]
+        if wt and #wt.words.Adjectives > 0 and #wt.words.TheX > 0 then
+            loc.name.words.FirstAdjective = wt.words.Adjectives[math.random(0, #wt.words.Adjectives - 1)]
+            loc.name.words.TheX = wt.words.TheX[math.random(0, #wt.words.TheX - 1)]
+        end
+    end)
+    local function apply_flags(lb)
+        pcall(function()
+            lb.flags.VISITORS_ALLOWED = true
+            lb.flags.NON_CITIZENS_ALLOWED = true
+            lb.flags.MEMBERS_ONLY = false
+        end)
+    end
+    apply_flags(loc)
+    if spec.configure then spec.configure(loc) end
+    site.buildings:insert('#', loc)
+    site.next_building_id = site.next_building_id + 1
+    local stored = site.buildings[#site.buildings - 1]
+    apply_flags(stored)
+    if spec.configure then spec.configure(stored) end
+    stored.contents.building_ids:insert('#', zone.id)
+    zone.site_id = site.id
+    zone.location_id = loc.id
+    zone:uncategorize()
+    zone:categorize(true)
+    return loc.id
+end
+
+local function zone_brief(b)
+    local assigned = nil
+    if b.assigned_unit_id and b.assigned_unit_id >= 0 then
+        assigned = b.assigned_unit_id
+    end
+    local loc_id = nil
+    pcall(function()
+        if b.location_id and b.location_id >= 0 then loc_id = b.location_id end
+    end)
+    return {
+        id = b.id,
+        type = tostring(df.civzone_type[b:getSubtype()]),
+        subtype = b:getSubtype(),
+        name = (b.name and b.name ~= '') and b.name or nil,
+        pos = { x = b.x1, y = b.y1, z = b.z },
+        width = b.x2 - b.x1 + 1,
+        height = b.y2 - b.y1 + 1,
+        assigned_unit_id = assigned,
+        location_id = loc_id,
+        location_type = loc_id and location_type_name(loc_id) or nil,
+    }
+end
+
+local function find_zone(id)
+    for _, z in ipairs(all_zones()) do
+        if z.id == id then return z end
+    end
+    return nil
+end
+
+M["zone.create"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args)
+    if not pos then return nil, e end
+    local type_name = tostring(args.type or 'MeetingHall')
+    local subtype = df.civzone_type[type_name]
+    if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
+        return nil, 'unknown civzone type: ' .. type_name .. ' (examples: MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple)'
+    end
+    local width; width, e = util.integer(args.width, 'width', { min = 1, max = 60 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height, 'height', { min = 1, max = 60 }); if not height then return nil, e end
+    if width * height > 500 then return nil, 'zone too large (limit 500 tiles)' end
+    local okrect, rerr = util.require_rect(pos, width, height, 'zone')
+    if not okrect then return nil, rerr end
+    local assigned = args.assigned_unit_id
+    if assigned ~= nil then
+        assigned = util.integer(assigned, 'assigned_unit_id', { min = 0 })
+        if not assigned then return nil, 'assigned_unit_id must be a non-negative integer' end
+        local owner = util.unit_by_id(assigned)
+        if not owner then return nil, 'assigned_unit_id does not match a unit' end
+        if not dfhack.units.isCitizen(owner) then
+            return nil, 'assigned_unit_id ' .. assigned .. ' is not a citizen'
+        end
+    end
+    local loc_arg = args.location and tostring(args.location):lower() or nil
+    local location_type = loc_arg or AUTO_LOCATION[type_name]
+    if loc_arg and not LOCATION_SPECS[loc_arg] then
+        return nil, 'unknown location type: ' .. loc_arg
+            .. ' (choices: ' .. table.concat(util.sorted_keys(LOCATION_SPECS), ', ') .. ')'
+    end
+    if location_type == 'guildhall' then
+        local pname = args.profession and tostring(args.profession):upper() or nil
+        if not pname or df.profession[pname] == nil then
+            return nil, 'guildhall location requires a valid profession (e.g. profession=Mason)'
+        end
+    end
+    local extents = make_extents(width, height)
+    local fields = {
+        assigned_unit_id = assigned or -1,
+        room = { x = pos.x, y = pos.y, width = width, height = height, extents = extents },
+    }
+    if args.name then fields.name = tostring(args.name) end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Civzone, subtype = subtype, abstract = true,
+        pos = pos, width = width, height = height, fields = fields,
+    })
+    if not ok then return nil, 'construct zone failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place zone: ' .. tostring(berr) end
+    local found = find_zone(bld.id)
+    if not found then return nil, 'zone was not found after creation' end
+    if assigned then
+        found.assigned_unit_id = assigned
+    end
+    local location_id = nil
+    if location_type then
+        local loc_id, lerr = attach_location(found, location_type, args)
+        if not loc_id then
+            pcall(dfhack.buildings.deconstruct, found)
+            return nil, lerr
+        end
+        location_id = loc_id
+    end
+    local out = zone_brief(found)
+    if assigned then out.assigned_unit_id = assigned end
+    if location_id then
+        out.location_id = location_id
+        out.location_type = location_type_name(location_id) or location_type
+    end
+    out.revealed = util.auto_reveal(args, {
+        x = math.floor((pos.x + pos.x + width - 1) / 2),
+        y = math.floor((pos.y + pos.y + height - 1) / 2),
+        z = pos.z,
+    })
+    return out
+end
+
+M["zone.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = {}
+    for _, z in ipairs(all_zones()) do out[#out + 1] = zone_brief(z) end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return { count = #out, zones = out }
+end
+
+M["zone.assign_unit"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local z = find_zone(id)
+    if not z then return nil, 'no zone with id ' .. id end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen; only citizens can own zones' end
+    z.assigned_unit_id = uid
+    local found = find_zone(id)
+    return { id = id, assigned_unit_id = found and found.assigned_unit_id or uid }
+end
+
+M["zone.remove"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local z = find_zone(id)
+    if not z then return nil, 'no zone with id ' .. id end
+    local loc_id = nil
+    pcall(function()
+        if z.location_id and z.location_id >= 0 then loc_id = z.location_id end
+    end)
+    local ok, res = pcall(dfhack.buildings.deconstruct, z)
+    if not ok then return nil, 'remove failed: ' .. tostring(res) end
+    local removed_location = false
+    if loc_id then
+        pcall(function()
+            local site = dfhack.world.getCurrentSite()
+            local lb, idx = find_site_building(site, loc_id)
+            if lb then
+                local bidx = nil
+                for k = 0, #lb.contents.building_ids - 1 do
+                    if lb.contents.building_ids[k] == id then bidx = k; break end
+                end
+                if bidx and #lb.contents.building_ids > 1 then
+                    lb.contents.building_ids:erase(bidx)
+                else
+                    site.buildings:erase(idx)
+                    removed_location = true
+                end
+            else
+                removed_location = true
+            end
+        end)
+    end
+    return {
+        id = id, removed = find_zone(id) == nil,
+        location_id = loc_id, removed_location = loc_id and removed_location or nil,
+    }
+end
+
+-- Burrows -----------------------------------------------------------------
+local function burrow_list_raw()
+    local out = {}
+    for _, b in ipairs(df.global.plotinfo.burrows.list) do out[#out + 1] = b end
+    return out
+end
+
+M["burrow.create"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1, maxlen = 40 }); if not name then return nil, e end
+    for _, b in ipairs(burrow_list_raw()) do
+        if b.name == name then return nil, 'burrow already exists: ' .. name end
+    end
+    local ok, b = pcall(function()
+        local burrows = df.global.plotinfo.burrows
+        local nb = df.burrow:new()
+        nb.id = burrows.next_id
+        burrows.next_id = burrows.next_id + 1
+        nb.name = name
+        nb.symbol_index = 0
+        nb.texture_r, nb.texture_g, nb.texture_b = 255, 255, 255
+        nb.texture_br, nb.texture_bg, nb.texture_bb = 0, 0, 0
+        burrows.list:insert('#', nb)
+        return nb
+    end)
+    if not ok then return nil, 'create burrow failed: ' .. tostring(b) end
+    return { id = b.id, name = b.name }
+end
+
+M["burrow.add_rect"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1 }); if not name then return nil, e end
+    local b = dfhack.burrows.findByName(name)
+    if not b then return nil, 'no burrow named ' .. name end
+    local p1, err1 = util.pos({ x = args.x1, y = args.y1, z = args.z1 }); if not p1 then return nil, err1 end
+    local p2, err2 = util.pos({ x = args.x2, y = args.y2, z = args.z2 }); if not p2 then return nil, err2 end
+    if p2.x < p1.x then p1.x, p2.x = p2.x, p1.x end
+    if p2.y < p1.y then p1.y, p2.y = p2.y, p1.y end
+    if p2.z < p1.z then p1.z, p2.z = p2.z, p1.z end
+    local add, ae = util.bool_arg(args.add, 'add', true)
+    if add == nil then return nil, ae end
+    local okt1, te1 = util.require_tile(p1, 'burrow rectangle start')
+    if not okt1 then return nil, te1 end
+    local okt2, te2 = util.require_tile(p2, 'burrow rectangle end')
+    if not okt2 then return nil, te2 end
+    local total = (p2.x - p1.x + 1) * (p2.y - p1.y + 1) * (p2.z - p1.z + 1)
+    if total > 5000 then return nil, 'burrow rectangle too large (limit 5000)' end
+    local changed = 0
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                local pos = { x = x, y = y, z = z }
+                if dfhack.maps.isValidTilePos(pos) then
+                    dfhack.burrows.setAssignedTile(b, pos, add)
+                    changed = changed + 1
+                end
+            end
+        end
+    end
+    return { name = name, id = b.id, requested = total, changed = changed, add = add }
+end
+
+M["burrow.assign_unit"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1 }); if not name then return nil, e end
+    local b = dfhack.burrows.findByName(name)
+    if not b then return nil, 'no burrow named ' .. name end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    local enable = util.bool(args.enabled, true)
+    if enable == nil then return nil, 'enabled must be boolean' end
+    dfhack.burrows.setAssignedUnit(b, u, enable)
+    local assigned = dfhack.burrows.isAssignedUnit(b, u)
+    if enable and assigned then
+        ctx.warn('assigning a unit to burrow "' .. name .. '" restricts that unit to burrow tiles even without civilian alert; use burrow.civalert registration without assigned units unless confinement is intended')
+    end
+    return { burrow = name, unit_id = uid, assigned = assigned, enabled = enable,
+        warning = enable and assigned and 'burrow assignment restricts work/movement to burrow tiles' or nil }
+end
+
+M["burrow.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = {}
+    for _, b in ipairs(burrow_list_raw()) do
+        out[#out + 1] = {
+            id = b.id,
+            name = b.name,
+            assigned_units = (function()
+                local ids = {}
+                for _, u in ipairs(dfhack.units.getCitizens()) do
+                    if dfhack.burrows.isAssignedUnit(b, u) then ids[#ids + 1] = u.id end
+                end
+                return ids
+            end)(),
+            blocks = #dfhack.burrows.listBlocks(b),
+        }
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return { count = #out, burrows = out }
+end
+
+M["burrow.civalert"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local civ = reqscript('gui/civ-alert')
+    if not civ then return nil, 'cannot load gui/civ-alert module' end
+    local name = args.name and tostring(args.name) or nil
+    local enabled, ee = util.bool_arg(args.enabled, 'enabled', true)
+    if enabled == nil then return nil, ee end
+    local active = nil
+    if args.active ~= nil then
+        active, ee = util.bool_arg(args.active, 'active', true)
+        if active == nil then return nil, ee end
+    end
+    if name == nil and active == nil then
+        return nil, 'specify name (add/remove a civilian-alert burrow) and/or active=true/false'
+    end
+    if name then
+        local b = dfhack.burrows.findByName(name)
+        if not b then return nil, 'no burrow named ' .. name end
+        if enabled then civ.add_civalert_burrow(b.id) else civ.remove_civalert_burrow(b.id) end
+    end
+    if active == true then
+        if not civ.can_sound_alarm() then return nil, 'civilian alert has no burrows assigned; add one with burrow.civalert name=...' end
+        civ.sound_alarm()
+    elseif active == false then
+        civ.clear_alarm()
+    end
+    local out = { active = civ.can_clear_alarm(), can_sound = civ.can_sound_alarm(), burrows = {} }
+    pcall(function()
+        local list = df.global.plotinfo.alerts.list
+        local st = list[1]
+        if st then
+            for i = 0, #st.burrows - 1 do out.burrows[#out.burrows + 1] = st.burrows[i] end
+        end
+    end)
+    return out
+end
+
+M["burrow.remove"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1 }); if not name then return nil, e end
+    local b = dfhack.burrows.findByName(name)
+    if not b then return nil, 'no burrow named ' .. name end
+    local id = b.id
+    local cleared_units = 0
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if dfhack.burrows.isAssignedUnit(b, u) then
+            local ok = pcall(dfhack.burrows.setAssignedUnit, b, u, false)
+            if ok then cleared_units = cleared_units + 1 end
+        end
+    end
+    pcall(dfhack.burrows.clearUnits, b)
+    local block_count = 0
+    pcall(function() block_count = #dfhack.burrows.listBlocks(b) end)
+    pcall(dfhack.burrows.clearTiles, b)
+    pcall(function()
+        local civ = reqscript('gui/civ-alert')
+        if civ and civ.remove_civalert_burrow then civ.remove_civalert_burrow(id) end
+    end)
+    local list = df.global.plotinfo.burrows.list
+    local idx = nil
+    for i = 0, #list - 1 do
+        if list[i] == b then idx = i; break end
+    end
+    if idx == nil then return nil, 'burrow "' .. name .. '" found but not in burrow list' end
+    list:erase(idx)
+    return { id = id, name = name, removed = true,
+        cleared_units = cleared_units, cleared_blocks = block_count }
+end
+
+M._meta = {
+    ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession" } },
+    ["zone.list"] = { read = true, description = "List civzones" },
+    ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },
+    ["zone.remove"] = { read = false, description = "Remove a civzone by id", params = { "id" } },
+    ["burrow.create"] = { read = false, description = "Create a named burrow", params = { "name" } },
+    ["burrow.add_rect"] = { read = false, description = "Add/remove a rectangle of tiles to/from a burrow", params = { "name", "x1", "y1", "z1", "x2", "y2", "z2", "add" } },
+    ["burrow.assign_unit"] = { read = false, description = "Assign/unassign a citizen to a burrow", params = { "name", "unit_id", "enabled" } },
+    ["burrow.list"] = { read = true, description = "List burrows with assigned citizens and block count" },
+    ["burrow.remove"] = { read = false, description = "Remove a named burrow, clearing its unit assignments, tiles and civilian-alert registration", params = { "name" } },
+    ["burrow.civalert"] = { read = false, description = "Configure civilian alert: add/remove a burrow (name, enabled) and activate/clear alarm (active)", params = { "name", "enabled", "active" } },
+}
+
+return M

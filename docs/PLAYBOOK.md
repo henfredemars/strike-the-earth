@@ -1,0 +1,151 @@
+# Playbook: verified game mechanics and rules
+
+For Dwarf Fortress 53.18. Short rules that hold in any fort. Player preferences
+are in `STRATEGY.md`; DFHack and `dfctl` internals are in `DFHACK.md`. Notes about
+one particular fort belong in `notes/`, never here.
+
+Add a rule only once it has held up in play, and merge it with an existing one
+where possible.
+
+## Embark
+
+- Check biome, climate, water, soil, wood, ore and evil before committing: a flaw
+  such as a glacier can doom a fort months later.
+- Aquifers may always be drained with `world.aquifer` (see `AGENTS.md`). Damp
+  stone cancels digging: drain, designate again, and check the counts.
+
+## Start
+
+- Deconstruct the wagon early (`build.remove id=0`) for wood.
+- Farm plots start with no crop. Set every season (`build.farm_set_crop`) after
+  the plot is built, then read it back with `build.list type=FarmPlot`. Planting
+  needs seeds and time to pass.
+- Plump helmets and pig tails take about 25 days; cave wheat, sweet pods, quarry
+  bushes and dimple cups about 42. Harvests stay on the plot if food stockpiles
+  are full.
+- `build.farm_plot` is at most 10 high: split bigger farms into two plots.
+
+## Food and drink
+
+- **Cooking destroys seeds.** While stocks are thin, don't cook seeds or crop
+  plants, and keep a reserve of seeds for each crop.
+- Brewing needs an unrotten fermentable item and an empty barrel or pot. Many
+  wild leaves and fruits don't ferment. Plants and fruits are separate recipes.
+- Trust `fort.vitals.supplies` and `items.list owned_only=true`. Unsold caravan
+  goods left behind are flagged `trader` and are not yours. Counts can include
+  withered and rotten items.
+- Food emergency: several herbalists, large `designate.gather` batches, butcher
+  spare animals, stop cooking, keep brewing from proven crops.
+
+## Mining and materials
+
+- Priority 1 is most urgent, 7 least. Use about 3 for rooms, 7 for bulk stone.
+- A dig area needs a reachable neighbour. Include the doorway from the open
+  corridor in the rectangle, or solid columns are skipped.
+- Designations turn into Dig jobs on the next tick and the tile flags clear.
+  Check `jobs.list type=Dig` after time passes. Cancel stale jobs that repeat
+  "Inappropriate dig square".
+- Mined stone is `BOULDER`. Keep ore for metal; use plain stone for crafts.
+- Stone under workshops, walls or in stockpiles may be unusable to crafters.
+  "Needs non-economic hard stone boulders" means: mine a fresh room.
+- Judge wall or floor by tile shape, not tile type name: tree roots are walls.
+
+## Workshops and labors
+
+- A workshop is only built by a dwarf with **its own** labor;
+  `BUILD_CONSTRUCTION` covers walls and floors. `build.workshop` reports
+  `eligible_builders`, and `fort.vitals.warnings` flags blocked blueprints. The
+  table is in the skill's `reference/troubleshooting.md`.
+- Each workshop does one job at a time and queues at most 10. For more output,
+  add workshops.
+- Carpenters have `make barrel`. "make wooden barrel" is another recipe that
+  needs edged plant wood; don't use it.
+- Keep one or two general haulers (`HAUL_*`), or construction jobs sit unclaimed.
+- `units.apply_preset replace=true` wipes other labors. Keep
+  `BUILD_CONSTRUCTION` on civilians.
+- A dwarf may prefer another job type. If a job sits unclaimed, check for a
+  matching labor and a competing one.
+- Don't place a door, bed or chest before the item exists, or the blueprint is
+  removed.
+
+## Miners and tools
+
+- The Miners work detail is restricted by default. A miner needs a claim on a
+  pick, not just the labor. If idle with picks free, toggle them off and on in
+  `y` -> Work Details -> Miners, then re-check everyone's labors.
+- Don't turn `MINE` off on a working miner: they drop the pick. Keep spares in a
+  stockpile. Don't give your only miner craft labors.
+- Woodcutters hold an axe; that dwarf won't mine meanwhile.
+
+## Manager and work orders
+
+- The manager needs an assigned office with a built table and chair, a path to
+  it, free time, and a cooldown. `nobles.manager_status` lists what is missing.
+- Generic construct orders need `material_category` (such as `["wood"]`) or
+  `material`.
+- Use `AtMost` for low-stock conditions; `LessThan` did not trigger for drink.
+- Carpentry orders cancel with "Needs logs" if nobody is cutting wood.
+
+## Zones, temples and hospitals
+
+- A temple or library zone only counts with a location attached;
+  `zone.create` does this. A temple needs about 25 clear tiles.
+- A hospital is `zone.create type=MeetingHall location=hospital`. It wants beds,
+  a table, a traction bench, thread, cloth, soap, clean water and a chief
+  medical dwarf.
+- Traction bench: `construct traction bench` at a Mechanics workshop (table,
+  mechanism, chain), then `build.furniture type=TractionBench`.
+- Check which zone owns a piece of furniture before deconstructing it.
+
+## Burrows
+
+- A dwarf assigned to a burrow works and moves **only** inside it, alert or not.
+  Leave the civilian-alert burrow with nobody assigned, cover every safe room,
+  and use `burrow.civalert` to activate it.
+
+## Defense
+
+- Bridge width runs along x and height along y; the direction picks the edge it
+  raises to. Levers need a dwarf allowed to pull them, and bridges move about
+  100 ticks after the pull.
+- `build.link_lever` needs the lever and target fully built and 2 free mechanisms.
+- Before pulling, check nobody is on or beside the bridge.
+- After any reload, confirm bridges and levers in `fort.vitals.defense`. Never
+  trust old notes about building ids.
+- The trade depot is 5x5 on clear floor.
+
+## Military
+
+- Set a uniform with one weapon type (`military.set_uniform`), then assign the
+  actual items (`military.equip`). A template alone may only fetch the weapon.
+  Check `military.squads` for the assigned ids.
+- Worn clothing can block armor. As a last resort, disband and re-form the squad.
+
+## Fuel and metal
+
+- Forges and smelters burn only charcoal or coke, never raw coal boulders.
+  Charcoal: one log at a wood furnace (`BURN_WOOD`). Coke: smelt bituminous
+  coal or lignite, which needs some fuel first.
+- Keep charcoal on a conditional order (the material token is `COAL:CHARCOAL`).
+- Metal weapons and armor are made through manager orders, not the forge's own
+  job list. The forge itself needs an iron anvil.
+
+## Trade
+
+- Keep the expedition leader idle and reachable while a caravan or liaison is
+  present, and read notices after every resume. Don't stop for the day in the
+  middle of a diplomat's visit.
+- Flow: open the depot, request the broker, deliver goods with "Move goods
+  to/from depot", then Trade once the broker arrives.
+- A broker who keeps hauling: cancel the current hauling job. The Haulers work
+  detail overrides labor toggles.
+- Aim for at least 50% trader profit; lower offers have been refused.
+- Check weight as well as value ("cannot possibly haul such a load"). Container
+  contents add value. Light goods (crafts, gems) trade best.
+
+## Controls
+
+- An open panel makes the game effectively paused and blocks pulsing and saving:
+  `ui.press key=LEAVESCREEN`.
+- The announcement buffer is finite: clear what you have handled.
+- Check reachability and labor coverage before assuming a job will run.

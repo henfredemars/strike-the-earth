@@ -1,0 +1,6 @@
+*
+!Containerfile
+!container/
+!container/entrypoint.sh
+!vendor/df_53_18_linux.tar.bz2
+!vendor/dfhack-53.18-r1-Linux-64bit.tar.bz2

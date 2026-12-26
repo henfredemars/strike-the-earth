@@ -1,0 +1,117 @@
+-- Test/debug-only operations. The dispatcher rejects these unless DF_TEST_MODE=1
+-- (only the disposable test profile sets it).
+local util = require('dfctl.util')
+local M = {}
+
+local function requires_test(ctx)
+    if not ctx.test_mode then
+        return nil, 'test operation requires the disposable test profile (bin/df-up --test)'
+    end
+    return true
+end
+
+local ALLOWED_COMMANDS = {
+    createitem = true, growcrops = true, ['build-now'] = true,
+    spawnunit = true, teleport = true, fastdwarf = true, ['remove-stress'] = true,
+    ['full-heal'] = true, ['fillneeds'] = true, ['make-legendary'] = true,
+    ['remove-wear'] = true, clean = true, autodump = true, cleanowned = true,
+    stripcaged = true, tame = true, ['immortal-cravings'] = true,
+}
+
+M["test.create_item"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local item, e = util.str(args.item, 'item', { minlen = 1 }); if not item then return nil, e end
+    local material, e2 = util.str(args.material, 'material', { minlen = 1 }); if not material then return nil, e2 end
+    local count, ce = util.integer(args.count or 1, 'count', { min = 1, max = 1000 })
+    if not count then return nil, ce end
+    local before = #df.global.world.items.all
+    local out = ''
+    local itype = df.item_type[item:upper()]
+    local mi = dfhack.matinfo.find(material:upper())
+    local unit = dfhack.units.getCitizens()[1]
+    if itype and mi and unit then
+        for _ = 1, count do
+            pcall(dfhack.items.createItem, unit, itype, args.subtype or -1, mi.type, mi.index)
+        end
+    else
+        out = dfhack.run_command_silent('createitem', item, material, tostring(count))
+    end
+    local after = #df.global.world.items.all
+    return {
+        test_only = true, item = item, material = material, count = count,
+        items_before = before, items_after = after, created = after - before,
+        output = util.utf8(tostring(out or '')),
+    }
+end
+
+M["test.announce"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local text, e = util.str(args.text, 'text', { minlen = 1, maxlen = 200 }); if not text then return nil, e end
+    local ok2, res = pcall(dfhack.gui.showAnnouncement, text, COLOR_YELLOW, true)
+    if not ok2 then return nil, 'showAnnouncement failed: ' .. tostring(res) end
+    return { test_only = true, announced = true, text = text }
+end
+
+-- Finish one pending building at once: create its materials, attach them to the
+-- construction job, then run build-now on that tile only.
+M["test.finish_building"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local bld = df.building.find(id)
+    if not bld then return nil, 'no building with id ' .. id end
+    local job = bld.jobs[0]
+    if not job then return nil, 'building ' .. id .. ' has no pending job' end
+    local unit = dfhack.units.getCitizens()[1]
+    local stone = dfhack.matinfo.find('GRANITE')
+    for idx, filter in ipairs(job.job_items.elements) do
+        local itype = filter.item_type >= 0 and filter.item_type or df.item_type.BOULDER
+        for _ = 1, filter.quantity do
+            local items = dfhack.items.createItem(unit, itype, -1, stone.type, stone.index)
+            local item = items and items[1]
+            if not item or not dfhack.job.attachJobItem(job, item, df.job_role_type.Hauled, idx, -1) then
+                return nil, 'could not attach a ' .. tostring(df.item_type[itype]) .. ' to building ' .. id
+            end
+        end
+        filter.quantity = 0 -- build-now treats a positive quantity as items still pending
+    end
+    local pos = ('%d,%d,%d'):format(bld.x1, bld.y1, bld.z)
+    local out = dfhack.run_command_silent('build-now', pos, pos)
+    if bld:getBuildStage() < bld:getMaxBuildStage() then
+        return nil, 'building ' .. id .. ' is still unfinished: ' .. util.utf8(tostring(out or ''))
+    end
+    return { test_only = true, id = id, finished = true }
+end
+
+M["test.command"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local cmd, e = util.str(args.command, 'command', { minlen = 1 }); if not cmd then return nil, e end
+    if not ALLOWED_COMMANDS[cmd] then
+        return nil, 'command not in test allowlist: ' .. cmd .. '; allowed: ' .. table.concat(util.sorted_keys(ALLOWED_COMMANDS), ', ')
+    end
+    local cargs = args.args or {}
+    if type(cargs) ~= 'table' then return nil, 'args must be an array of command arguments' end
+    local call = {}
+    for i, v in ipairs(cargs) do call[i] = tostring(v) end
+    local ok2, out = pcall(dfhack.run_command_silent, cmd, table.unpack(call))
+    if not ok2 then return nil, 'command failed: ' .. tostring(out) end
+    return { test_only = true, command = cmd, args = call, output = util.utf8(tostring(out or '')) }
+end
+
+M._meta = {
+    ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
+    ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
+    ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },
+    ["test.announce"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: emit a notice/report to test notice-bail behavior", params = { "text" } },
+}
+
+return M

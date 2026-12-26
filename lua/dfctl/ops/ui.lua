@@ -1,0 +1,120 @@
+-- Scripted UI input through DFHack's own viewscreen input simulator.
+-- This is a fallback for screens/menus; normal play uses domain operations.
+local util = require('dfctl.util')
+local gui = require('gui')
+
+local M = {}
+
+local function cur_screen()
+    local ok, scr = pcall(dfhack.gui.getCurViewscreen)
+    if ok and scr then return scr end
+    return nil
+end
+
+local function screen_type()
+    local s = cur_screen()
+    return s and tostring(s._type) or nil
+end
+
+local function send(keys)
+    local scr = cur_screen()
+    if not scr then return nil, 'cannot access current viewscreen' end
+    local ok, err = pcall(gui.simulateInput, scr, keys)
+    if not ok then return nil, 'simulateInput failed: ' .. tostring(err) end
+    return true
+end
+
+M["ui.click"] = function(args, ctx)
+    local x, e = util.integer(args.x, 'x', { min = 0 })
+    if not x then return nil, e end
+    local y
+    y, e = util.integer(args.y, 'y', { min = 0 })
+    if not y then return nil, e end
+    local button = args.button or 'left'
+    local map = { left = '_MOUSE_L', right = '_MOUSE_R', middle = '_MOUSE_M' }
+    local key = map[button]
+    if not key then return nil, 'button must be left, right, or middle' end
+    local sw, sh = dfhack.screen.getWindowSize()
+    if x >= sw or y >= sh then
+        return nil, ('click (%d,%d) is outside the %dx%d DF screen'):format(x, y, sw, sh)
+    end
+    local oldx, oldy = df.global.gps.mouse_x, df.global.gps.mouse_y
+    df.global.gps.mouse_x, df.global.gps.mouse_y = x, y
+    local ok, err = send(key)
+    if not ok then
+        df.global.gps.mouse_x, df.global.gps.mouse_y = oldx, oldy
+        return nil, err
+    end
+    return { clicked = true, x = x, y = y, button = button, screen = screen_type() }
+end
+
+-- Click using virtual-display pixel coordinates (window is 1200x800 at 0,0).
+M["ui.press"] = function(args, ctx)
+    local key = args.key
+    if type(key) ~= 'string' or #key == 0 then return nil, 'key must be an interface_key name or table' end
+    local ok, err = send(key)
+    if not ok then return nil, err end
+    return { sent = key, screen = screen_type() }
+end
+
+
+-- Read the current DF screen text buffer (no OCR, no X11). This is used by
+-- host-side wait/click helpers to react to actual UI state instead of sleeps.
+M["ui.reveal"] = function(args, ctx)
+    if not dfhack.isMapLoaded() then return nil, 'no map loaded' end
+    local p, e = util.pos(args)
+    if not p then return nil, e end
+    local center, ce = util.bool_arg(args.center, 'center', true)
+    if center == nil then return nil, ce end
+    local highlight, he = util.bool_arg(args.highlight, 'highlight', false)
+    if highlight == nil then return nil, he end
+    local ok, err = pcall(dfhack.gui.revealInDwarfmodeMap, p, center, highlight)
+    if not ok then return nil, 'reveal failed: ' .. tostring(err) end
+    local scr = cur_screen()
+    local focus = nil
+    pcall(function()
+        local f = dfhack.gui.getCurFocus(true)
+        if type(f) == 'table' then focus = table.concat(f, '/') else focus = tostring(f) end
+    end)
+    return {
+        target = { x = p.x, y = p.y, z = p.z },
+        center = center,
+        highlight = highlight,
+        view = { x = df.global.window_x, y = df.global.window_y, z = df.global.window_z },
+        screen = scr and tostring(scr._type) or nil,
+        focus = focus,
+    }
+end
+
+M["ui.text"] = function(args, ctx)
+    local w, h = dfhack.screen.getWindowSize()
+    local lines = {}
+    for y = 0, h - 1 do
+        local chars = {}
+        for x = 0, w - 1 do
+            local ok, pen = pcall(dfhack.screen.readTile, x, y)
+            local ch = ' '
+            if ok and pen then
+                local c = pen.ch
+                if type(c) == 'number' then
+                    if c >= 1 and c <= 255 then ch = string.char(c) end
+                elseif type(c) == 'string' and #c > 0 then
+                    ch = c:sub(1, 1)
+                end
+            end
+            chars[#chars + 1] = ch
+        end
+        local row = table.concat(chars):gsub('%s+$', '')
+        lines[#lines + 1] = util.utf8(row)
+    end
+    return { width = w, height = h, screen = screen_type(), lines = lines, text = table.concat(lines, '\n') }
+end
+
+M._meta = {
+    ["ui.click"] = { read = false, description = "Click a DF viewscreen at grid x,y (fallback UI input)", params = { "x", "y", "button" } },
+    ["ui.press"] = { read = false, description = "Press a DF interface key on the current viewscreen", params = { "key" } },
+    ["ui.reveal"] = { read = false, description = "Center/scroll the fortress map view on x,y,z (moves the visible Z level); optional highlight", params = { "x", "y", "z", "center=true", "highlight=false" } },
+    ["ui.text"] = { read = true, description = "Read the current DF screen text buffer (no OCR/X11)" },
+}
+
+return M

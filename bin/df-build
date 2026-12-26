@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+bin/df-fetch
+(cd vendor && sha256sum -c SHA256SUMS)
+podman build -t localhost/dfhack:53.18-r1 -f Containerfile .

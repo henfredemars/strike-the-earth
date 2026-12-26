@@ -1,0 +1,128 @@
+# Strategy: the player's standing guidance
+
+How the human player wants any fort played. It wins over everything except the
+fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
+
+## Goals and judgement
+
+- Grow the population, raise median happiness, and keep dwarves alive. Merely
+  not being wiped out is not enough.
+- **Failure:** losing more than half of peak population. Abandon the fort, write
+  a postmortem, and start again, preferably at a new site in the same world.
+- Postmortems look back over the whole history, including the embark choice: the
+  fatal flaw may be far older than the final blow.
+- Any death, injury, mental break, stress rise, critical shortage, wasted migrant
+  or bad plan is worth learning from, even if the fort survives.
+- Forts decline slowly. Watch trends (stress, crowding, unmet needs and noble
+  demands, food, drink, beds, labor gaps, weak defenses), not only notices.
+
+## Pace and care
+
+- In doubt: pause, think, read the wiki. Pausing costs nothing.
+- Pause again on any surprise. When waiting on a condition, stop early on anything
+  that might need a reaction.
+- A routine job cancellation is not an emergency, but it will not fix itself.
+  Clear notices only once you have dealt with them.
+
+## Layout
+
+- Move everything underground: living, dining, workshops, stockpiles, farms and
+  military. Leave only the defended entrance on the surface.
+- A general stockpile dug early, away from the entrance, gets goods inside fast.
+- Keep workshops near the stockpiles that feed them.
+- Entrance, from outside in: drawbridge (raises to block), at least 20 tiles of
+  3-wide hallway (a turn helps), a second "airlock" drawbridge, large barracks,
+  trade depot, then a 3x3 central stairwell. If the terrain won't allow it, dig a
+  second entrance and wall off the old one.
+- Wagons need the route to the depot 3 wide with ramps, never stairs.
+- Optional later: a 1-wide winding side exit full of stonefall traps, with its
+  own bridge.
+- Name every lever. Keep levers inside, reachable while the fort is sealed.
+
+## Living space
+
+- Start with an 8-bed dormitory and room to grow. Then build 1x3 bedrooms (door,
+  chest, bed) in rows along a corridor, one per adult plus a spare.
+- Dining halls grow with the fort and can eventually exceed 50x50, since value
+  improves moods. Every chair needs a table and every table a chair. Rows that
+  expand well:
+
+  ```
+  S C T T C S
+  S C T T C S      S = space, C = chair, T = table
+  S C T T C S
+  ```
+
+- Always keep at least one temple dedicated to no particular god; more and
+  dedicated temples help further.
+- Always keep a refuse area, or remains rot and foul the air. Outdoors, away from
+  doors and food, is usually best: no miasma, and losing access in a siege is
+  survivable.
+
+## Economy
+
+- Economy first. Rock crafts are the first industry: stone is nearly free, and
+  crafts and mugs trade well. Start metal once you find suitable ore.
+- Exports and wealth attract migrants. Treat steady trade goods (crafts,
+  mechanisms, spare cloth) as a top goal, especially while short-handed.
+- Workshops are cheap; skill and time are not. In year one build up to five of
+  each crafting workshop, about one more than you have workers, so nobody waits.
+- Prefer manager work orders for repeated or generic items: the manager spreads
+  them across workshops. Use direct workshop jobs for one-offs.
+- Conditional orders reduce micromanagement but still need upkeep. An
+  unconditional order can be useful: "Needs logs" warns of a shortage.
+- Keep fuel on a conditional order, and watch the wood it consumes.
+- Keep one large lowest-priority dig running for a steady supply of stone and ore.
+- Mining is effectively a lifetime job: keep dedicated miners and spare picks.
+- When affordable, match labors to each dwarf's preferences.
+- Nobles gain room and item demands as the fort grows; meet them.
+
+## Farming, food, drink and clothing
+
+- Farm indoors. A 3x3 plot is only a starter; plan 3x12 or more.
+- Stone pots save wood when trees are scarce; wooden barrels are faster.
+- When trees run low, ration wood. Beds usually come first.
+- Clothes wear out, so home-made clothing matters by year three. Grow pig tails
+  in season and keep seeds. Decide what to make from stocks and the wear on what
+  dwarves are wearing. Export cloth only once clothes and spares are covered.
+
+## Trade
+
+- Ask for what you need and tell the liaison, so later caravans bring more.
+- Good early buys: meat, metal bars, logs, basic clothing, instruments and toys.
+  Skip early weapons and armor (cheaper from bars), jewelry and decorations.
+
+## Military
+
+- Start with one recruit. Add more only when the economy can spare them: military
+  trades productivity for safety.
+- Judge candidates by their profile. Avoid artistic, sickly or peace-loving
+  dwarves; stress-prone ones only if willpower makes up for it. Don't recruit
+  nobles, your only miner, or workers you depend on. Ask the player when unsure.
+- Soldiers do no civilian work, and never choose their own weapons.
+- At first: no uniform, no weapon, a barracks, constant training, always ready.
+  Let them sleep and eat as they like.
+- Once you can, forge your own gear. One weapon type per squad. Swords and battle
+  axes are good all-rounders; use the best metal for edges. War hammers are the
+  fallback when no good edge metal exists, since their mass is what counts.
+- Keep exploring by digging for ore and flux before invasions start.
+
+## Defense and emergencies
+
+- Drawbridges are nearly unbreakable but kill anyone near them when moved. Doors
+  only delay.
+- Test the seal about once a year, with nobody on or beside the bridges.
+- Get everyone inside before sealing if you can. In a real threat, sealing early
+  and losing a few can be the right choice.
+- Keep automatic web collection off: it sends civilians into danger.
+- A dig can open into a cavern or cave, and things climb up. Check seals and open
+  routes after mining.
+
+## Fair information
+
+- Use only what the player could see. Don't consult item or terrain listings from
+  areas that have not been revealed.
+- Cheap automation is welcome, but long multi-step sequences must stop at the
+  first failure and report what changed.
+- Camera following must be easy to turn off for someone watching.
+- Don't push pending questions at the player; wait until asked.

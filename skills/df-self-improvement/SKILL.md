@@ -1,0 +1,164 @@
+---
+name: df-self-improvement
+description: Play the real Dwarf Fortress game in this project (usually ~/games/dwarf-fortress) through bin/dfctl and get better at it over time. Use when asked to play, continue, check on, or improve at Dwarf Fortress, or to improve its dfctl tools. Gives a one-call turn loop that batches commands, a priority list, and a short lesson habit.
+---
+
+# Dwarf Fortress: play, learn, repeat
+
+Goal: a fort that **grows, stays happy, and survives**, played better each session.
+Work in `~/games/dwarf-fortress`. The game stays paused except during a pulse.
+
+## Hard rules
+
+1. **Play fair on the real fort (`main`).** Only do what a normal player could.
+   No spawning, teleporting, revealing the map, or editing stats. Only exception,
+   in every fort: draining aquifers with `world.aquifer`. Cheats are for the `test` fort only.
+   Never run `reveal hell` anywhere.
+2. **Let time pass only with `turn.py` (below).**
+3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, then the wiki.
+4. **Keep playing until the user says stop or hold.** Saving or reporting is not a
+   reason to stop. If you need a decision, make a safe, reversible choice, write
+   it in `notes/QUESTIONS.md`, and continue. On "hold": check `paused: true`, then
+   change nothing.
+
+## Start of session
+
+1. `bin/df-up && bin/df-open` (loads the latest save, paused).
+2. `mkdir -p notes && cp -n docs/templates/* notes/`, then `head -60 notes/EXPANSION_PLAN.md` for where the fort stands and what is next.
+   Notes go stale: if they disagree with the game, trust the game.
+3. `bin/dfctl fort.status` for the full picture (long; once per session or season).
+4. Open `reference/curriculum.md` and read **only your current stage**.
+5. Keep `reference/commands.md` handy: copy commands from it, don't guess them.
+
+## The turn loop: one call per turn
+
+Commands are instant; stopping to think between them is what costs time. So plan a
+whole turn, then send it as **one call** to `turn.py`. It does the steps, lets time
+pass, and reports what changed and what needs attention.
+
+```bash
+T=skills/df-self-improvement/scripts/turn.py
+python3 $T --days 2 <<'EOF'
+designate.trees count=5
+spot = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
+shop = build.workshop type=Craftsdwarfs at=$spot
+wait days=2 for="Construct Building"
+workshop.add_job building_id=$shop job="make rock crafts" count=5
+EOF
+```
+
+- A step is any line from `commands.md` without `bin/dfctl`.
+- `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
+- `wait days=2 for="Dig"` waits until no jobs of that type are left.
+
+**1. PICK** from the last report (first turn: run it with `--days 0` and no steps).
+Take the first line that is true, then add work for the lines below it too:
+
+| # | If you see | Do |
+| --- | --- | --- |
+| 1 | Attack, death, injury, flooding, someone going berserk | Emergency: see below |
+| 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
+| 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
+| 4 | Food is low | Plant, gather, or butcher. Don't cook seeds or crops. |
+| 5 | More beds needed | Make and place beds |
+| 6 | Worst mood is unhappy | Check `fort.vitals` and fix the top need |
+| 7 | Dwarves are idle | Queue crafts, digging or hauling |
+| 8 | None of the above | Next unfinished items in your curriculum stage |
+
+**2. PREDICT** in one sentence: "When this returns, ___ will be done."
+
+**3. SEND** the turn. If it says `STOPPED`, time has stopped too. Deal with the
+reason first, then resend the `NOT DONE` lines that still make sense.
+
+**4. COMPARE** with your prediction. Wrong: find out why and write a lesson (below).
+Clear notices you have fixed, by id, with `core.clear_announcements`.
+
+**How big should a turn be?** Start with about 5 steps and `--days 2`. Two correct
+predictions in a row: go bigger, up to 20 steps and `--days 6`. A wrong prediction
+or a stop: halve it. Unrelated jobs belong in the same turn.
+
+**Emergency.** Any notice that isn't routine stops the clock at once, so you can
+react. Stay paused and think. Then use small turns, 1-3 steps with `--days 0.1`,
+until it is over. Do the same whenever you raise a bridge or open a cavern.
+
+**Stuck?** If the same fix fails twice, stop repeating it. Use
+`reference/troubleshooting.md`, then the wiki, then try something different.
+
+## Let the fort run itself
+
+Work queued inside the game costs you no turns:
+
+- **Standing orders** for drink and barrels, once the manager is ready
+  (`commands.md`, "Standing order"). Do this early.
+- **Deep queues:** 5-10 jobs per workshop, and several workshops of a kind.
+- **One big low-priority dig** (`priority=7`), so miners always have work.
+- **Whole areas at once:** designate every room of a plan in one turn, no preview.
+
+Check materials before a deep queue: ten jobs with no wood is ten cancellations.
+
+## Learning: how you get better
+
+**Before anything new** (first bridge, first squad, first trade...), spend a minute:
+
+```bash
+grep -n -i -A6 "bridge" docs/*.md notes/*.md   # what we already know
+```
+
+If that isn't enough, read the page on `https://dwarffortresswiki.org/`. Then ask:
+"How could this kill the fort?" `docs/STRATEGY.md` holds the user's own rules, and
+they win over everything except the hard rules above.
+
+**After a surprise**, add this to the top of `notes/LESSONS.md`:
+
+```
+## YYYY-MM-DD - short title
+- Expected / got:
+- Cause:
+- Rule: WHEN <situation>, DO <action>, CHECK <what proves it worked>
+```
+
+- Log surprises only, not routine progress.
+- If the rule will hold in any fort, put its one line in `docs/PLAYBOOK.md` too,
+  without names, ids or coordinates. Search first: improve an existing rule rather
+  than adding a second one.
+- **Made a mistake the playbook already covers?** The rule is too vague. Rewrite it.
+- If the user corrects you, record it in `docs/STRATEGY.md` right away.
+
+## Every season, and after each migrant wave
+
+1. Run `fort.status`. Compare population, median happiness, food, drink and beds
+   with last season's line. Is anything sliding?
+2. Answer: **"What will kill this fort next season?"** Make that your next goal.
+3. Save: `bin/dfctl --wait core.save`, check `paused: true`, then `bin/df-save`.
+4. Replace the checkpoint at the top of `notes/EXPANSION_PLAN.md` (25 lines at most):
+   date, one line of vitals, what changed, next 3 goals.
+5. **Improve one thing.** What cost the most turns or stops this season? Sharpen or
+   merge its rule in `docs/PLAYBOOK.md`, delete rules that proved wrong, or add a
+   ready-made turn that worked to `reference/commands.md`.
+6. Keep playing. This loop runs by itself; don't wait for approval between seasons.
+
+To end a session: do steps 3 and 4, then `bin/df-down`.
+
+## If the fort fails
+
+Fewer than half of peak population alive means the fort has **failed**. Pause and
+write its postmortem in `notes/FORT_POSTMORTEMS.md` (template inside), looking for
+early causes as well as the final blow. Put the top 1-3 rules in the playbook. Then
+start a new fort, in the same world if possible. Losing is fine; losing the same
+way twice is not.
+
+## Missing a tool?
+
+Add one line to the Friction Queue in `notes/EXPANSION_PLAN.md` and play on. Only
+stop to build tools when play is blocked, or the queue has 3 or more items that
+keep costing you time. Then follow `reference/tool-building.md`.
+
+## Reference files (open only when needed)
+
+| File | Open it when |
+| --- | --- |
+| `reference/commands.md` | You need a command |
+| `reference/troubleshooting.md` | Something isn't happening, or a job was cancelled |
+| `reference/curriculum.md` | You need the next goal (read one stage) |
+| `reference/tool-building.md` | You are changing `dfctl` itself |
+| `docs/DFHACK.md` (in the project) | DFHack internals; search it with grep |

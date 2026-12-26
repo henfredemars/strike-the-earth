@@ -1,0 +1,8 @@
+#!/bin/bash
+# Send key(s) to the virtual display, e.g. bin/df-key Return Escape ctrl+l
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+if [ $# -eq 0 ]; then echo "usage: bin/df-key <key> [key...]" >&2; exit 2; fi
+podman exec "$CONTAINER" sh -lc 'DISPLAY=:99 xdotool key --clearmodifiers --delay 80 "$@"' _ "$@"

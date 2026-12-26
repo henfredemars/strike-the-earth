@@ -1,0 +1,8 @@
+#!/bin/bash
+# Type literal text into the virtual display. Use for fallback UI input only.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+if [ $# -eq 0 ]; then echo "usage: bin/df-type <text>" >&2; exit 2; fi
+podman exec "$CONTAINER" sh -lc 'DISPLAY=:99 xdotool type --clearmodifiers --delay 60 -- "$1"' _ "$*"

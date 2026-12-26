@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Host-side client for DFHack Lua operations.
+
+Usage:
+  bin/dfctl <operation> [JSON object | key=value ...]
+  bin/dfctl --stdin <operation> < args.json
+  bin/dfctl --file args.json <operation>
+  bin/dfctl catalog
+  bin/dfctl --profile test <operation> ...
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import secrets
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RUN_DIR = ROOT / "run"
+LOG_DIR = ROOT / "logs"
+
+
+def profile_name(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    if os.environ.get("DF_PROFILE"):
+        return os.environ["DF_PROFILE"]
+    active = RUN_DIR / "active-profile"
+    if active.exists():
+        value = active.read_text().strip()
+        if value:
+            return value
+    return "main"
+
+
+def parse_value(text: str):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def write_atomic(path: pathlib.Path, data: str) -> None:
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    tmp.write_text(data)
+    tmp.replace(path)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--profile", choices=["main", "test"])
+    parser.add_argument("--stdin", action="store_true", help="read JSON args from stdin")
+    parser.add_argument("--file", help="read JSON args from file")
+    parser.add_argument("--timeout", type=float, default=30.0)
+    parser.add_argument("--no-log", action="store_true")
+    parser.add_argument("--wait", action="store_true", help="for core.pulse/core.save, block until auto-pause and include final state")
+    parser.add_argument("--wait-timeout", type=float, default=320.0, help="seconds to wait with --wait (default 320)")
+    parser.add_argument("--no-auto-reveal", action="store_true", help="disable automatic camera following for this call (also DFCTL_NO_AUTO_REVEAL=1)")
+    parser.add_argument("operation", nargs="?", help="operation name (e.g. core.status), or 'catalog'")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="JSON object or key=value pairs")
+    ns = parser.parse_args()
+
+    op = ns.operation
+    if not op:
+        parser.error("operation is required")
+    if op == "catalog" and not ns.args and not ns.stdin and not ns.file:
+        op = "core.catalog"
+
+    profile = profile_name(ns.profile)
+    container = "df" if profile == "main" else "df-test"
+    RUN_DIR.mkdir(exist_ok=True)
+    LOG_DIR.mkdir(exist_ok=True)
+
+    if ns.stdin:
+        raw = sys.stdin.read()
+        args = json.loads(raw) if raw.strip() else {}
+    elif ns.file:
+        args = json.loads(pathlib.Path(ns.file).read_text())
+    elif ns.args:
+        if len(ns.args) == 1 and ns.args[0].lstrip().startswith("{"):
+            args = json.loads(ns.args[0])
+        else:
+            args = {}
+            for item in ns.args:
+                if "=" not in item:
+                    parser.error(f"argument must be JSON or key=value: {item}")
+                k, v = item.split("=", 1)
+                args[k] = parse_value(v)
+    else:
+        args = {}
+    if not isinstance(args, dict):
+        parser.error("operation arguments must be a JSON object")
+    if (ns.no_auto_reveal or os.environ.get("DFCTL_NO_AUTO_REVEAL") == "1") and "auto_reveal" not in args:
+        args["auto_reveal"] = False
+
+    # Fail early with a clear message if the container is not running.
+    state = subprocess.run(
+        ["podman", "inspect", "-f", "{{.State.Running}}", container],
+        capture_output=True, text=True,
+    )
+    if state.returncode != 0 or state.stdout.strip() != "true":
+        print(
+            json.dumps({"ok": False, "error": f"container {container} is not running (start with bin/df-up"
+                       + (" --test)" if profile == "test" else ")")}, indent=2),
+            file=sys.stderr,
+        )
+        return 2
+
+    req_id = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
+    req_path = RUN_DIR / f"req-{req_id}.json"
+    res_path = RUN_DIR / f"res-{req_id}.json"
+    write_atomic(req_path, json.dumps({"op": op, "args": args}))
+
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            ["podman", "exec", container, "/opt/df/dfhack-run", "dfctl", req_id],
+            capture_output=True, text=True, timeout=ns.timeout,
+        )
+    except subprocess.TimeoutExpired:
+        response = {"ok": False, "op": op, "error": f"dfhack-run timed out after {ns.timeout}s"}
+    else:
+        if res_path.exists():
+            try:
+                response = json.loads(res_path.read_text(encoding='utf-8'))
+            except UnicodeDecodeError:
+                response = json.loads(res_path.read_text(encoding='utf-8', errors='replace'))
+        else:
+            response = {
+                "ok": False,
+                "op": op,
+                "error": "no response file produced",
+                "returncode": proc.returncode,
+                "stdout": proc.stdout[-2000:],
+                "stderr": proc.stderr[-2000:],
+            }
+    response.setdefault("ok", False)
+
+    def rpc_quiet(opname: str, opargs: dict, timeout: float = 5.0):
+        rid = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
+        rp = RUN_DIR / f"req-{rid}.json"
+        sp = RUN_DIR / f"res-{rid}.json"
+        write_atomic(rp, json.dumps({"op": opname, "args": opargs}))
+        try:
+            subprocess.run(
+                ["podman", "exec", container, "/opt/df/dfhack-run", "dfctl", rid],
+                capture_output=True, text=True, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "poll timed out"}
+        if sp.exists():
+            try:
+                return json.loads(sp.read_text())
+            except Exception:
+                return {"ok": False, "error": "bad poll response"}
+        return {"ok": False, "error": "no poll response"}
+
+    if ns.wait and response.get("ok") and op in ("core.pulse", "core.save"):
+        deadline = time.monotonic() + ns.wait_timeout
+        final_state = None
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            if op == "core.pulse":
+                st = rpc_quiet("core.pulse_state", {})
+                if st.get("ok") and not st.get("data", {}).get("active"):
+                    final_state = st["data"]
+                    break
+            else:
+                st = rpc_quiet("core.status", {})
+                if st.get("ok") and st.get("data", {}).get("paused") and st.get("data", {}).get("raw_paused"):
+                    final_state = st["data"]
+                    break
+        response["wait_result"] = final_state or {"error": "timed out waiting for pause"}
+
+    if not ns.no_log:
+        entry = {
+            "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "profile": profile,
+            "id": req_id,
+            "op": op,
+            "args": args,
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+            "ok": response.get("ok"),
+            "error": response.get("error"),
+            "data": response.get("data") if response.get("ok") else None,
+        }
+        with (LOG_DIR / "actions.jsonl").open("a") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    print(json.dumps(response, indent=2, ensure_ascii=False))
+    return 0 if response.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

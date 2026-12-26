@@ -1,0 +1,514 @@
+local util = require('dfctl.util')
+local M = {}
+
+local function labor_list()
+    local out = {}
+    local e = df.unit_labor
+    for i = e._first_item, e._last_item do
+        local name = tostring(e[i])
+        if name and not name:match('^UNUSED') and name ~= 'NONE' then
+            out[#out + 1] = { id = i, name = name }
+        end
+    end
+    return out
+end
+
+local function labor_value(name)
+    if type(name) == 'number' then return name, tostring(df.unit_labor[name]) end
+    if type(name) ~= 'string' then return nil, 'labor must be a string or number' end
+    local v = df.unit_labor[name]
+    if v == nil then return nil, 'unknown labor: ' .. name end
+    return v, name
+end
+
+M["units.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local only_citizens, ce = util.bool_arg(args.citizens, 'citizens', true)
+    if only_citizens == nil then return nil, ce end
+    local only_alive, ae = util.bool_arg(args.alive, 'alive', true)
+    if only_alive == nil then return nil, ae end
+    local labor, labor_name
+    if args.labor then
+        local e
+        labor, e = labor_value(args.labor)
+        if not labor then return nil, e end
+        labor_name = e
+    end
+    local name_filter = args.name and tostring(args.name):lower() or nil
+    local limit, e = util.integer(args.limit or 200, 'limit', { min = 1, max = 2000 })
+    if not limit then return nil, e end
+    local out = {}
+    local source = only_citizens and dfhack.units.getCitizens() or util.all_units()
+    for _, u in ipairs(source) do
+        if not only_alive or dfhack.units.isAlive(u) then
+            local b = util.unit_brief(u)
+            local keep = true
+            if labor and not (u.status.labors[labor] == true) then keep = false end
+            if keep and name_filter and not tostring(b.name or ''):lower():find(name_filter, 1, true) then keep = false end
+            if keep and args.profession and tostring(b.profession or ''):lower() ~= tostring(args.profession):lower() then keep = false end
+            if keep then out[#out + 1] = b end
+        end
+    end
+    table.sort(out, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    local total = #out
+    if total > limit then
+        for i = total, limit + 1, -1 do out[i] = nil end
+    end
+    return { count = total, returned = #out, filter = { citizens = only_citizens, alive = only_alive, labor = labor_name, name = args.name }, units = out }
+end
+
+M["units.detail"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 })
+    if not id then return nil, e end
+    local u = util.unit_by_id(id)
+    if not u then return nil, 'no unit with id ' .. id end
+    local out = util.unit_brief(u)
+    out.race_readable = (function() local ok, v = pcall(dfhack.units.getRaceReadableName, u); return ok and v or nil end)()
+    out.profession_name = (function() local ok, v = pcall(dfhack.units.getProfessionName, u); return ok and v or nil end)()
+    out.custom_profession = u.custom_profession ~= '' and u.custom_profession or nil
+    out.age = (function() local ok, v = pcall(dfhack.units.getAge, u); return ok and v or nil end)()
+    out.stress_category = (function() local ok, v = pcall(dfhack.units.getStressCategory, u); return ok and v or nil end)()
+    out.job_available = (function() local ok, v = pcall(dfhack.units.isJobAvailable, u); return ok and v or nil end)()
+    out.noble_positions = {}
+    pcall(function()
+        for _, np in ipairs(dfhack.units.getNoblePositions(u) or {}) do
+            local pname = nil
+            pcall(function() pname = dfhack.translation.translateName(np.position.name, true) end)
+            out.noble_positions[#out.noble_positions + 1] = {
+                position = pname,
+                assignment_id = np.assignment and np.assignment.id or nil,
+                entity_id = np.entity and np.entity.id or nil,
+            }
+        end
+    end)
+    out.equipment_count = (function() local ok, v = pcall(function() return #u.inventory end); return ok and v or nil end)()
+    out.burrows = {}
+    for _, bid in ipairs(u.burrows or {}) do out.burrows[#out.burrows + 1] = bid end
+    out.labors = {}
+    local labors = labor_list()
+    for _, l in ipairs(labors) do
+        if u.status.labors[l.id] == true then out.labors[#out.labors + 1] = l.name end
+    end
+    return out
+end
+
+local function set_one(u, lv, on)
+    u.status.labors[lv] = on and true or false
+end
+
+M["units.set_labor"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 })
+    if not id then return nil, e end
+    local u = util.unit_by_id(id)
+    if not u then return nil, 'no unit with id ' .. id end
+    local on, oe = util.bool_arg(args.enabled, 'enabled', true)
+    if on == nil then return nil, oe end
+    local labors = args.labors
+    local all, ale = util.bool_arg(args.all, 'all', false)
+    if all == nil then return nil, ale end
+    if all or labors == 'all' or labors == '*' then
+        if args.labors ~= nil and args.labors ~= 'all' and args.labors ~= '*' then
+            ctx.warn('all=true overrides the provided labors list; toggling every labor')
+        end
+        labors = {}
+        for _, l in ipairs(labor_list()) do labors[#labors + 1] = l.name end
+    elseif type(labors) == 'string' then
+        labors = { labors }
+    elseif type(labors) ~= 'table' then
+        return nil, 'labors must be an array of labor names, or "all"/all=true to target every labor'
+    end
+    if #labors == 0 then
+        return nil, 'labors must not be empty; pass labor names or all=true'
+    end
+    local changed = {}
+    for _, name in ipairs(labors) do
+        local lv, lname = labor_value(name)
+        if not lv then return nil, lname end
+        if u.status.labors[lv] ~= on then
+            set_one(u, lv, on)
+            changed[#changed + 1] = { labor = lname, enabled = on }
+        end
+    end
+    return { unit_id = id, name = util.unit_name(u), changed = changed }
+end
+
+local PRESETS = {
+    miner = { 'MINE' },
+    woodcutter = { 'CUTWOOD' },
+    carpenter = { 'CARPENTER', 'WOOD_CRAFT' },
+    mason = { 'MASON', 'STONECUTTER' },
+    stonecrafter = { 'STONE_CRAFT', 'STONE_CARVER' },
+    engraver = { 'ENGRAVER', 'STONE_CARVER' },
+    farmer = { 'PLANT', 'PROCESS_PLANT', 'HERBALIST' },
+    brewer = { 'BREWER', 'PLANT' },
+    cook = { 'COOK' },
+    fisher = { 'FISH', 'CLEAN_FISH' },
+    hunter = { 'HUNT', 'BUTCHER', 'TRAPPER', 'DISSECT_VERMIN' },
+    smith = { 'SMELT', 'FORGE_WEAPON', 'FORGE_ARMOR', 'FORGE_FURNITURE', 'METAL_CRAFT' },
+    mechanic = { 'MECHANIC', 'SIEGECRAFT', 'SIEGEOPERATE' },
+    clothier = { 'CLOTHESMAKER', 'WEAVER', 'DYER', 'SPINNER' },
+    leatherworker = { 'LEATHER', 'TANNER' },
+    craftsdwarf = { 'WOOD_CRAFT', 'STONE_CRAFT', 'BONE_CARVE' },
+    doctor = { 'DIAGNOSE', 'SURGERY', 'BONE_SETTING', 'SUTURING', 'DRESSING_WOUNDS', 'FEED_WATER_CIVILIANS', 'RECOVER_WOUNDED' },
+    hauler = { 'HAUL_STONE', 'HAUL_WOOD', 'HAUL_BODY', 'HAUL_FOOD', 'HAUL_REFUSE', 'HAUL_ITEM', 'HAUL_FURNITURE', 'HAUL_ANIMALS' },
+    broker = { 'HAUL_TRADE' },
+}
+
+M["units.apply_preset"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local preset_name = tostring(args.preset or '')
+    local preset = PRESETS[preset_name]
+    if not preset then
+        local names = util.sorted_keys(PRESETS)
+        return nil, 'unknown preset; choices: ' .. table.concat(names, ', ')
+    end
+    -- Keep construction workable: only the 'military' preset (if one is added)
+    -- should strip BUILD_CONSTRUCTION. Clearing it on civilians caused
+    -- Construct/Destroy Building jobs to sit unclaimed indefinitely.
+    local effective = {}
+    local has_build = false
+    for _, name in ipairs(preset) do
+        effective[#effective + 1] = name
+        if name == 'BUILD_CONSTRUCTION' then has_build = true end
+    end
+    if not has_build and preset_name ~= 'military' then
+        effective[#effective + 1] = 'BUILD_CONSTRUCTION'
+    end
+    local replace, re = util.bool_arg(args.replace, 'replace', false)
+    if replace == nil then return nil, re end
+    local units = {}
+    if args.unit_ids ~= nil then
+        if type(args.unit_ids) ~= 'table' then
+            return nil, 'unit_ids must be an array of unit ids (omit it to target all citizens)'
+        end
+        if #args.unit_ids == 0 then
+            return nil, 'unit_ids must not be empty; omit it to target all citizens'
+        end
+        for i, raw_id in ipairs(args.unit_ids) do
+            local id, ide = util.integer(raw_id, ('unit_ids[%d]'):format(i), { min = 0 })
+            if not id then return nil, ide end
+            local u = util.unit_by_id(id)
+            if not u then return nil, 'no unit with id ' .. tostring(id) end
+            units[#units + 1] = u
+        end
+    else
+        units = dfhack.units.getCitizens()
+    end
+    if replace then
+        ctx.warn('replace mode clears all other labors on the selected units')
+    end
+    local changed = {}
+    for _, u in ipairs(units) do
+        local c = {}
+        if replace then
+            for _, l in ipairs(labor_list()) do
+                if u.status.labors[l.id] == true and not (function()
+                    for _, p in ipairs(effective) do if p == l.name then return true end end
+                    return false
+                end)() then
+                    set_one(u, l.id, false)
+                    c[#c + 1] = { labor = l.name, enabled = false }
+                end
+            end
+        end
+        for _, name in ipairs(effective) do
+            local lv = df.unit_labor[name]
+            if lv and u.status.labors[lv] ~= true then
+                set_one(u, lv, true)
+                c[#c + 1] = { labor = name, enabled = true }
+            end
+        end
+        if #c > 0 then changed[#changed + 1] = { unit_id = u.id, name = util.unit_name(u), changes = c } end
+    end
+    return { preset = args.preset, replace = replace, units_affected = #changed, changed = changed }
+end
+
+M["units.profile"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local u = util.unit_by_id(id)
+    if not u then return nil, 'no unit with id ' .. id end
+    local out = {
+        id = id,
+        name = util.unit_name(u),
+        position = (function() local ok, x, y, z = pcall(dfhack.units.getPosition, u); if ok and x then return { x = x, y = y, z = z } end end)(),
+        profession = util.unit_brief(u).profession,
+        stress_category = (function() local ok, v = pcall(dfhack.units.getStressCategory, u); return ok and v or nil end)(),
+        job_available = (function() local ok, v = pcall(dfhack.units.isJobAvailable, u); return ok and v or nil end)(),
+        alive = dfhack.units.isAlive(u),
+        traits = {},
+        values = {},
+        needs = {},
+        preferences = {},
+        mental_attributes = {},
+        physical_attributes = {},
+    }
+    local soul = u.status and u.status.current_soul or nil
+    if soul then
+        local pers = soul.personality
+        if pers then
+            out.stress = pers.stress
+            out.longterm_stress = pers.longterm_stress
+            out.current_focus = pers.current_focus
+            out.combat_hardened = pers.combat_hardened
+            out.likes_outdoors = pers.likes_outdoors
+            pcall(function()
+                for k, v in pairs(pers.traits) do
+                    if type(v) == 'number' then out.traits[tostring(k)] = v end
+                end
+            end)
+            pcall(function()
+                for i = 0, #pers.values - 1 do
+                    local v = pers.values[i]
+                    local tname = nil
+                    pcall(function() tname = tostring(df.value_type[v.type] or v.type) end)
+                    out.values[#out.values + 1] = { type = tname, strength = v.strength }
+                end
+            end)
+            pcall(function()
+                for i = 0, #pers.needs - 1 do
+                    local nd = pers.needs[i]
+                    local nname = nil
+                    pcall(function() nname = tostring(df.need_type[nd.id] or nd.id) end)
+                    out.needs[#out.needs + 1] = {
+                        need = nname, id = nd.id,
+                        need_level = nd.need_level, focus_level = nd.focus_level,
+                        deity_id = nd.deity_id ~= nil and nd.deity_id or nil,
+                    }
+                end
+            end)
+        end
+        pcall(function()
+            for i = 0, #soul.preferences - 1 do
+                local pr = soul.preferences[i]
+                local p_out = {}
+                for k, v in pairs(pr) do
+                    local kn = tostring(k)
+                    if type(v) == 'number' then
+                        if kn == 'item_type' then p_out.item_type = tostring(df.item_type[v] or v)
+                        elseif kn == 'mattype' then
+                            p_out.mat_type = v
+                        elseif kn == 'matindex' or kn == 'mat_index' then
+                            p_out.mat_index = v
+                        else p_out[kn] = v end
+                    elseif type(v) == 'string' and v ~= '' then
+                        p_out[kn] = tostring(v)
+                    end
+                end
+                out.preferences[#out.preferences + 1] = p_out
+            end
+        end)
+        pcall(function()
+            local e = df.mental_attribute_type
+            for k = e._first_item, e._last_item do
+                local nm = tostring(e[k])
+                if not nm:match('^UNUSED') then
+                    local ok, val = pcall(dfhack.units.getMentalAttrValue, u, k)
+                    if ok then out.mental_attributes[nm] = val end
+                end
+            end
+        end)
+        pcall(function()
+            local e = df.physical_attribute_type
+            for k = e._first_item, e._last_item do
+                local nm = tostring(e[k])
+                if not nm:match('^UNUSED') then
+                    local ok, val = pcall(dfhack.units.getPhysicalAttrValue, u, k)
+                    if ok then out.physical_attributes[nm] = val end
+                end
+            end
+        end)
+    end
+    out.enabled_labors = {}
+    for _, l in ipairs(labor_list()) do
+        if u.status.labors[l.id] == true then out.enabled_labors[#out.enabled_labors + 1] = l.name end
+    end
+    return out
+end
+
+local function work_details_vec()
+    local ok, vec = pcall(function() return df.global.plotinfo.labor_info.work_details end)
+    if not ok or not vec then return nil end
+    return vec
+end
+
+local function find_work_detail(detail_arg)
+    local vec = work_details_vec()
+    if not vec then return nil, 'work details unavailable' end
+    local as_num = tonumber(detail_arg)
+    if as_num and as_num == math.floor(as_num) and as_num >= 0 and as_num < #vec then
+        return vec[as_num], as_num
+    end
+    local want = tostring(detail_arg or ''):lower()
+    for i = 0, #vec - 1 do
+        local nm = vec[i].name and util.utf8(tostring(vec[i].name)):lower() or ''
+        if nm == want then return vec[i], i end
+    end
+    return nil, 'no work detail named/indexed ' .. tostring(detail_arg)
+end
+
+M["units.set_work_detail_mode"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local detail_arg = args.detail or args.work_detail or args.name
+    if detail_arg == nil then return nil, 'detail (work detail name or index) is required' end
+    local wd, wd_index = find_work_detail(detail_arg)
+    if not wd then return nil, wd_index end
+    local mode_arg = tostring(args.mode or ''):lower()
+    local mode_val, choices = nil, {}
+    for i = 0, 12 do
+        local nm = df.work_detail_mode[i]
+        if nm ~= nil then
+            nm = tostring(nm)
+            choices[#choices + 1] = nm
+            if nm:lower() == mode_arg then mode_val = i end
+        end
+    end
+    if mode_val == nil then
+        return nil, 'unknown work detail mode: ' .. tostring(args.mode) .. ' (choices: ' .. table.concat(choices, ', ') .. ')'
+    end
+    local before = tostring(df.work_detail_mode[wd.flags.mode] or wd.flags.mode)
+    wd.flags.mode = mode_val
+    local after = tostring(df.work_detail_mode[wd.flags.mode] or wd.flags.mode)
+    -- Do NOT call dfhack.units.setAutomaticProfessions here: in DF 53.18 it
+    -- enables every labor on the unit. Work detail mode changes only alter who
+    -- is allowed to perform the detail's allowed labors.
+    return { detail = wd.name and util.utf8(tostring(wd.name)) or nil, index = wd_index, before = before, after = after }
+end
+
+local function work_detail_brief(wd)
+    local allowed = {}
+    pcall(function()
+        for k, v in pairs(wd.allowed_labors) do
+            if v == true then allowed[#allowed + 1] = tostring(k) end
+        end
+    end)
+    table.sort(allowed)
+    local units = {}
+    for i = 0, #wd.assigned_units - 1 do units[#units + 1] = wd.assigned_units[i] end
+    local mode = nil
+    pcall(function() mode = tostring(df.work_detail_mode[wd.flags.mode] or wd.flags.mode) end)
+    return {
+        name = wd.name and util.utf8(tostring(wd.name)) or nil,
+        mode = mode,
+        assigned_units = units,
+        allowed_labors = allowed,
+    }
+end
+
+M["units.work_details"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local vec = work_details_vec()
+    if not vec then return nil, 'work details unavailable' end
+    local out = {}
+    for i = 0, #vec - 1 do
+        local b = work_detail_brief(vec[i])
+        b.index = i
+        out[#out + 1] = b
+    end
+    return { count = #out, work_details = out }
+end
+
+M["units.assign_work_detail"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local vec = work_details_vec()
+    if not vec then return nil, 'work details unavailable' end
+    local detail_arg = args.detail or args.work_detail or args.name
+    if detail_arg == nil then return nil, 'detail (work detail name or index) is required' end
+    local wd, wd_index = nil, nil
+    local as_num = tonumber(detail_arg)
+    if as_num and as_num == math.floor(as_num) and as_num >= 0 and as_num < #vec then
+        wd_index = as_num
+        wd = vec[as_num]
+    else
+        local want = tostring(detail_arg):lower()
+        for i = 0, #vec - 1 do
+            local nm = vec[i].name and util.utf8(tostring(vec[i].name)):lower() or ''
+            if nm == want then wd = vec[i]; wd_index = i; break end
+        end
+    end
+    if not wd then return nil, 'no work detail named/indexed ' .. tostring(detail_arg) end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    if not dfhack.units.isCitizen(u) then
+        return nil, 'unit ' .. uid .. ' is not a citizen; only citizens can be assigned to work details'
+    end
+    local enable, ene = util.bool_arg(args.enabled, 'enabled', true)
+    if enable == nil then return nil, ene end
+    local before = {}
+    local seen, ids = {}, {}
+    for i = 0, #wd.assigned_units - 1 do
+        local v = wd.assigned_units[i]
+        before[#before + 1] = v
+        if not seen[v] and (enable or v ~= uid) then
+            seen[v] = true
+            ids[#ids + 1] = v
+        end
+    end
+    if enable and not seen[uid] then
+        seen[uid] = true
+        ids[#ids + 1] = uid
+    end
+    -- DF uses binary search on work_detail.assigned_units; must remain strictly sorted.
+    table.sort(ids)
+    wd.assigned_units:resize(#ids)
+    for i = 1, #ids do wd.assigned_units[i - 1] = ids[i] end
+    local labors_changed = {}
+    if enable then
+        for k, v in pairs(wd.allowed_labors) do
+            if v == true and u.status.labors[k] ~= true then
+                u.status.labors[k] = true
+                labors_changed[#labors_changed + 1] = tostring(k)
+            end
+        end
+    end
+    local after = {}
+    for i = 0, #wd.assigned_units - 1 do after[#after + 1] = wd.assigned_units[i] end
+    local tool_labors = {}
+    for _, name in ipairs({ 'MINE', 'CUTWOOD', 'HUNT' }) do
+        local lv = df.unit_labor[name]
+        if lv and wd.allowed_labors[lv] == true then tool_labors[#tool_labors + 1] = name end
+    end
+    local tool_note = nil
+    if enable and #tool_labors > 0 then
+        tool_note = 'DF 53 equips work tools for tool-detail members through the in-game Work Details screen; '
+            .. 'direct membership edits do not trigger tool equipping. If this unit stays idle without a tool claim, '
+            .. 'open y -> Work Details, select this detail, and toggle the dwarf off/on.'
+        ctx.warn(tool_note)
+    end
+    return {
+        detail = wd.name and util.utf8(tostring(wd.name)) or nil,
+        index = wd_index,
+        mode = (function() local m; pcall(function() m = tostring(df.work_detail_mode[wd.flags.mode] or wd.flags.mode) end); return m end)(),
+        unit_id = uid,
+        enabled = enable,
+        before = before,
+        after = after,
+        labors_enabled = labors_changed,
+        tool_labors = #tool_labors > 0 and tool_labors or nil,
+        tool_equip_note = tool_note,
+    }
+end
+
+M._meta = {
+    ["units.list"] = { read = true, description = "List citizens or all units with filters", params = { "citizens", "alive", "labor", "name", "profession", "limit" } },
+    ["units.detail"] = { read = true, description = "Unit details, enabled labors, position, mood, squad", params = { "id" } },
+    ["units.set_labor"] = { read = false, description = "Enable/disable labors on one unit; pass labors=\"all\" or all=true to toggle every labor (e.g. clear a manager's labors). NOTE: labors governed by work details with mode OnlySelectedDoesThis (e.g. Mining/Miners) also require membership in that work detail.", params = { "id", "labors", "enabled", "all" } },
+    ["units.work_details"] = { read = true, description = "List work details (e.g. Miners, Woodcutters, Haulers) with mode, assigned unit ids, and allowed labors", params = {} },
+    ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a dedicated miner to Miners) and enable the detail's labors on them when adding. NOTE: direct membership edits do not trigger DF 53 tool equipping for Miners/Woodcutters/Hunters; toggle the dwarf off/on in the in-game Work Details screen to equip a tool if needed", params = { "detail", "work_detail", "unit_id", "enabled" } },
+    ["units.set_work_detail_mode"] = { read = false, description = "Change a work detail's mode (EverybodyDoesThis/OnlySelectedDoesThis/NobodyDoesThis) like the labor-screen pickaxe icon; does not enable all unmanaged labors (does not call setAutomaticProfessions)", params = { "detail", "work_detail", "mode" } },
+    ["units.apply_preset"] = { read = false, description = "Apply a labor preset to citizens (add or replace mode). Non-military presets keep BUILD_CONSTRUCTION enabled so construction/deconstruction jobs do not stall.", params = { "preset", "unit_ids", "replace" } },
+    ["units.profile"] = { read = true, description = "Inspect a unit's personality traits, values/beliefs, needs, preferences, stress and attributes (for military/labor fit judgment)", params = { "id" } },
+}
+
+return M

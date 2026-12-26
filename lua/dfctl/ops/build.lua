@@ -1,0 +1,694 @@
+local util = require('dfctl.util')
+local M = {}
+
+local FURNITURE = {
+    Chair = true, Bed = true, Table = true, Coffin = true, Box = true, Cabinet = true,
+    Statue = true, Weaponrack = true, Armorstand = true, Door = true, Floodgate = true,
+    Hatch = true, GrateWall = true, GrateFloor = true, WindowGlass = true, WindowGem = true,
+    Cage = true, Chain = true, AnimalTrap = true, NestBox = true, OfferingPlace = true,
+    Bookcase = true, DisplayFurniture = true, Instrument = true, Slab = true,
+    TractionBench = true,
+}
+
+local function eligible_builder_count(required_labors)
+    local n = 0
+    local ok, citizens = pcall(dfhack.units.getCitizens)
+    if not ok or not citizens then return 0 end
+    for _, u in ipairs(citizens) do
+        local adult = false
+        pcall(function() adult = dfhack.units.isAdult(u) end)
+        if adult then
+            for _, name in ipairs(required_labors) do
+                local lv = df.unit_labor[name]
+                if lv and u.status.labors[lv] == true then
+                    n = n + 1
+                    break
+                end
+            end
+        end
+    end
+    return n
+end
+
+local function make_extents(width, height)
+    local area = width * height
+    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
+    for i = 0, area - 1 do extents[i] = 1 end
+    return extents
+end
+
+local function plant_name(index)
+    if not index or index < 0 then return nil end
+    local plants = df.global.world.raws.plants.all
+    local p = plants[index]
+    if not p then return nil end
+    local n = p.name_plural or p.name or p.id
+    return n and util.utf8(tostring(n)) or tostring(p.id or index)
+end
+
+local function farm_crops(b)
+    local crops, ids = {}, {}
+    pcall(function()
+        for season = 0, 3 do
+            local id = b.plant_id[season]
+            ids[season + 1] = id
+            crops[season + 1] = plant_name(id)
+        end
+    end)
+    return crops, ids
+end
+
+local function find_plant(name)
+    local plants = df.global.world.raws.plants.all
+    local want = tostring(name or ''):lower():gsub('_', ' ')
+    if want == '' then return nil, 'crop name is required' end
+    for i = 0, #plants - 1 do
+        local p = plants[i]
+        local fields = {
+            tostring(p.id or ''):lower():gsub('_', ' '),
+            tostring(p.name or ''):lower(),
+            tostring(p.name_plural or ''):lower(),
+        }
+        for _, f in ipairs(fields) do
+            if f == want then return i, p end
+        end
+    end
+    local matches = {}
+    for i = 0, #plants - 1 do
+        local p = plants[i]
+        local id = tostring(p.id or ''):lower()
+        local nm = tostring(p.name or ''):lower()
+        if id:find(want, 1, true) or nm:find(want, 1, true) then
+            matches[#matches + 1] = string.format('%s (#%d)', tostring(p.name or p.id), i)
+            if #matches >= 8 then break end
+        end
+    end
+    if #matches > 0 then
+        return nil, 'crop name ambiguous or not exact: ' .. tostring(name) .. '; matches: ' .. table.concat(matches, ', ')
+    end
+    return nil, 'unknown crop/plant: ' .. tostring(name)
+end
+
+local function building_brief(b)
+    local name = nil
+    pcall(function() name = b:getName() end)
+    if name == '' then name = nil else name = util.utf8(name) end
+    local jobs = 0
+    pcall(function() jobs = #b.jobs end)
+    local btype = tostring(df.building_type[b:getType()])
+    local out = {
+        id = b.id,
+        type = btype,
+        subtype = b:getSubtype(),
+        custom = b:getCustomType(),
+        name = name,
+        pos = { x = b.x1, y = b.y1, z = b.z },
+        width = b.x2 - b.x1 + 1,
+        height = b.y2 - b.y1 + 1,
+        jobs = jobs,
+        build_stage = (function() local ok, v = pcall(function() return b.build_stage end); return ok and v or nil end)(),
+        max_build_stage = (function() local ok, v = pcall(function() return b.max_build_stage end); return ok and v or nil end)(),
+    }
+    if btype == 'FarmPlot' then
+        local crops, ids = farm_crops(b)
+        out.crops = crops
+        out.plant_ids = ids
+    elseif btype == 'Door' or btype == 'Hatch' then
+        pcall(function()
+            out.locked = b.door_flags.forbidden == true
+            out.closed = b.door_flags.closed == true
+            out.operated_by_mechanisms = b.door_flags.operated_by_mechanisms == true
+        end)
+    elseif btype == 'Trap' then
+        pcall(function()
+            out.trap_type = tostring(df.trap_type[b.trap_type] or b.trap_type)
+            out.state = b.state
+            out.mechanism_count = #b.contained_items
+            out.linked_targets = {}
+            for i = 0, #b.linked_mechanisms - 1 do
+                local m = b.linked_mechanisms[i]
+                local tref = dfhack.items.getGeneralRef(m, df.general_ref_type.BUILDING_HOLDER)
+                if tref then
+                    local tg = tref:getBuilding()
+                    if tg then out.linked_targets[#out.linked_targets + 1] = { id = tg.id, type = tostring(df.building_type[tg:getType()]) } end
+                end
+            end
+        end)
+    elseif btype == 'Bridge' then
+        pcall(function()
+            out.direction = tostring(b.direction)
+            out.gate_flags = {}
+            for k, v in pairs(b.gate_flags) do
+                if type(v) == 'boolean' then out.gate_flags[tostring(k)] = v end
+            end
+        end)
+    end
+    return out
+end
+
+local function find_building(id)
+    local all = df.global.world.buildings.all
+    for i = 0, #all - 1 do
+        if all[i] and all[i].id == id then return all[i] end
+    end
+    return nil
+end
+
+local function check_placement(args, ctx, pos, width, height)
+    local okrect, rerr = util.require_rect(pos, width or 1, height or 1, 'placement footprint')
+    if not okrect then return nil, rerr end
+    local allow, ae = util.bool_arg(args.allow_unreachable, 'allow_unreachable', false)
+    if allow == nil then return nil, ae end
+    local reachable = util.placement_reachable(pos, width or 1, height or 1)
+    if not reachable then
+        if not allow then
+            return nil, 'placement is not reachable by citizens; job would never be fulfilled (use allow_unreachable=true to override)'
+        end
+        ctx.warn('placement is not reachable by citizens; it may never be built')
+    end
+    return true, reachable
+end
+
+local function reveal_building(args, bld, out)
+    if bld and out then
+        pcall(function()
+            out.reachable = util.placement_reachable(
+                { x = bld.x1, y = bld.y1, z = bld.z },
+                bld.x2 - bld.x1 + 1, bld.y2 - bld.y1 + 1)
+        end)
+        local cx, cy
+        pcall(function() cx, cy = bld.centerx, bld.centery end)
+        if not cx then pcall(function() cx, cy = bld.x1, bld.y1 end) end
+        if cx then
+            out.revealed = util.auto_reveal(args, { x = cx, y = cy, z = bld.z })
+        end
+    end
+    return out
+end
+
+local function place_furnace(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args); if not pos then return nil, e end
+    local type_name = tostring(args.type or '')
+    local subtype = df.furnace_type[type_name]
+    if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
+        local names = {}
+        for i = df.furnace_type._first_item, df.furnace_type._last_item do
+            local n = tostring(df.furnace_type[i])
+            if n ~= 'NONE' and not n:match('^UNUSED') then names[#names + 1] = n end
+        end
+        return nil, 'unknown furnace type: ' .. type_name .. '; choices: ' .. table.concat(names, ', ')
+    end
+    local width; width, e = util.integer(args.width or 3, 'width', { min = 3, max = 3 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height or 3, 'height', { min = 3, max = 3 }); if not height then return nil, e end
+    local okreach, rerr = check_placement(args, ctx, pos, width, height)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Furnace, subtype = subtype,
+        pos = pos, width = width, height = height,
+    })
+    if not ok then return nil, 'construct furnace failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place furnace: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = type_name
+    out.furnace_type = type_name
+    out.subtype = subtype
+    out.reachable = true
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.workshop"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args)
+    if not pos then return nil, e end
+    local type_name = tostring(args.type or '')
+    local subtype = df.workshop_type[type_name]
+    if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
+        local furnace = df.furnace_type[type_name]
+        if type(furnace) == 'number' and furnace >= 0 then return place_furnace(args, ctx) end
+        local names = {}
+        for _, enum in ipairs({ df.workshop_type, df.furnace_type }) do
+            for i = enum._first_item, enum._last_item do
+                local n = tostring(enum[i])
+                if n ~= 'NONE' and n ~= 'nil' and not n:match('^UNUSED') then names[#names + 1] = n end
+            end
+        end
+        return nil, 'unknown workshop or furnace type: ' .. type_name .. '; choices: ' .. table.concat(names, ', ')
+    end
+    local width; width, e = util.integer(args.width or 3, 'width', { min = 1, max = 9 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height or 3, 'height', { min = 1, max = 9 }); if not height then return nil, e end
+    local okreach, rerr = check_placement(args, ctx, pos, width, height)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Workshop, subtype = subtype,
+        pos = pos, width = width, height = height,
+    })
+    if not ok then return nil, 'construct workshop failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place workshop: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = type_name
+    out.reachable = true
+    local req_labors = util.workshop_builder_labors(type_name)
+    if req_labors then
+        local eligible = eligible_builder_count(req_labors)
+        out.builder_labors = req_labors
+        out.eligible_builders = eligible
+        if eligible == 0 then
+            ctx.warn('no adult citizen has any required builder labor enabled for ' .. type_name
+                .. ' (' .. table.concat(req_labors, '/') .. '); this workshop blueprint will wait until one is enabled')
+        end
+    end
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.trade_depot"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args); if not pos then return nil, e end
+    local width; width, e = util.integer(args.width or 5, 'width', { min = 5, max = 5 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height or 5, 'height', { min = 5, max = 5 }); if not height then return nil, e end
+    local okreach, rerr = check_placement(args, ctx, pos, width, height)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.TradeDepot, pos = pos, width = width, height = height,
+    })
+    if not ok then return nil, 'construct trade depot failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place trade depot: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = 'TradeDepot'
+    out.reachable = true
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.farm_plot"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args)
+    if not pos then return nil, e end
+    local width; width, e = util.integer(args.width or 3, 'width', { min = 1, max = 10 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height or 3, 'height', { min = 1, max = 10 }); if not height then return nil, e end
+    local okreach, rerr = check_placement(args, ctx, pos, width, height)
+    if not okreach then return nil, rerr end
+    local fields = {
+        room = { x = pos.x, y = pos.y, width = width, height = height, extents = make_extents(width, height) },
+    }
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.FarmPlot,
+        pos = pos, width = width, height = height, fields = fields,
+    })
+    if not ok then return nil, 'construct farm plot failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place farm plot: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    if args.crop then
+        local idx, perr = find_plant(args.crop)
+        if not idx then
+            pcall(dfhack.buildings.deconstruct, bld)
+            return nil, perr
+        end
+        for season = 0, 3 do pcall(function() bld.plant_id[season] = idx end) end
+        out = building_brief(bld)
+    end
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.furniture"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args)
+    if not pos then return nil, e end
+    local type_name = tostring(args.type or '')
+    if not FURNITURE[type_name] then
+        return nil, 'unknown/unsupported furniture type: ' .. type_name .. '; choices: ' .. table.concat(util.sorted_keys(FURNITURE), ', ')
+    end
+    local btype = df.building_type[type_name]
+    if btype == nil then return nil, 'building type not available: ' .. type_name end
+    local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = btype, pos = pos, width = 1, height = 1,
+    })
+    if not ok then return nil, 'construct furniture failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place furniture: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = type_name
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.construction"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args)
+    if not pos then return nil, e end
+    local type_name = tostring(args.type or args.kind or '')
+    local subtype = df.construction_type[type_name]
+    if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
+        return nil, 'unknown construction type: ' .. type_name .. '; choices: Wall, Floor, Ramp, UpStair, DownStair, UpDownStair, Fortification, ReinforcedWall'
+    end
+    local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Construction, subtype = subtype,
+        pos = pos, width = 1, height = 1,
+    })
+    if not ok then return nil, 'construct construction failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place construction: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = type_name
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.rename"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local name, ne = util.str(args.name, 'name', { minlen = 1, maxlen = 80 }); if not name then return nil, ne end
+    local b = find_building(id)
+    if not b then return nil, 'no building with id ' .. id end
+    local before = b.name ~= '' and util.utf8(tostring(b.name)) or nil
+    b.name = name
+    return { id = id, type = tostring(df.building_type[b:getType()]), before = before, after = util.utf8(tostring(b.name)) }
+end
+
+M["build.bridge"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args); if not pos then return nil, e end
+    local width; width, e = util.integer(args.width or 3, 'width', { min = 1, max = 31 }); if not width then return nil, e end
+    local height; height, e = util.integer(args.height or 1, 'height', { min = 1, max = 31 }); if not height then return nil, e end
+    local dir_arg = tostring(args.direction or 'up'):lower()
+    local dirmap = {
+        up = 'Up', north = 'Up', n = 'Up',
+        right = 'Right', east = 'Right', e = 'Right',
+        down = 'Down', south = 'Down', s = 'Down',
+        left = 'Left', west = 'Left', w = 'Left',
+        retracting = 'Retracting', retract = 'Retracting',
+    }
+    local dname = dirmap[dir_arg]
+    if not dname then return nil, 'direction must be up/north, right/east, down/south, left/west, or retracting' end
+    local direction = df.building_bridgest.T_direction[dname]
+    if direction == nil then return nil, 'bridge direction enum unavailable: ' .. dname end
+    local okreach, rerr = check_placement(args, ctx, pos, width, height)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Bridge, pos = pos, width = width, height = height, direction = direction,
+    })
+    if not ok then return nil, 'construct bridge failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place bridge: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = 'Bridge'
+    out.direction_name = dname
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.trap"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args); if not pos then return nil, e end
+    local tname = tostring(args.type or 'Lever')
+    local subtype = df.trap_type[tname]
+    if subtype == nil or type(subtype) ~= 'number' then
+        return nil, 'unknown trap type: ' .. tname .. ' (choices: Lever, StoneFallTrap, WeaponTrap, PressurePlate, CageTrap)'
+    end
+    if tname == 'WeaponTrap' then
+        return nil, 'WeaponTrap placement not implemented yet (needs weapon filter selection)'
+    end
+    local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
+    if not okreach then return nil, rerr end
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+        type = df.building_type.Trap, subtype = subtype, pos = pos, width = 1, height = 1,
+    })
+    if not ok then return nil, 'construct trap failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place trap: ' .. tostring(berr) end
+    local out = building_brief(bld)
+    out.type_name = tname
+    if tname == 'Lever' and args.name then
+        bld.name = tostring(args.name)
+        out.name = util.utf8(tostring(bld.name))
+    end
+    reveal_building(args, bld, out)
+    return out
+end
+
+M["build.pull_lever"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_building(id)
+    if not b then return nil, 'no building with id ' .. id end
+    if b:getType() ~= df.building_type.Trap or b.trap_type ~= df.trap_type.Lever then
+        return nil, 'building is not a lever'
+    end
+    local now = util.bool(args.now, false)
+    if now == nil then return nil, 'now must be boolean' end
+    local ref = df.general_ref_building_holderst:new()
+    ref.building_id = b.id
+    local job = df.job:new()
+    job.job_type = df.job_type.PullLever
+    job.pos = { x = b.centerx, y = b.centery, z = b.z }
+    job.flags.do_now = now
+    job.general_refs:insert('#', ref)
+    b.jobs:insert('#', job)
+    dfhack.job.linkIntoWorld(job, true)
+    dfhack.job.checkBuildingsNow()
+    local out = {
+        lever_id = id,
+        name = b.name ~= '' and util.utf8(tostring(b.name)) or nil,
+        state = b.state,
+        now = now,
+        job_id = job.id,
+        queued = job.id ~= nil and job.id ~= -1,
+    }
+    pcall(function() out.revealed = util.auto_reveal(args, { x = b.centerx, y = b.centery, z = b.z }) end)
+    return out
+end
+
+M["build.link_lever"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local lever_id, e = util.integer(args.lever_id or args.lever, 'lever_id', { min = 0 }); if not lever_id then return nil, e end
+    local target_id, e2 = util.integer(args.target_id or args.target, 'target_id', { min = 0 }); if not target_id then return nil, e2 end
+    if lever_id == target_id then return nil, 'lever and target must be different buildings' end
+    local lever = find_building(lever_id)
+    if not lever then return nil, 'no building with id ' .. lever_id end
+    if lever:getType() ~= df.building_type.Trap or lever.trap_type ~= df.trap_type.Lever then
+        return nil, 'building ' .. lever_id .. ' is not a lever'
+    end
+    local target = find_building(target_id)
+    if not target then return nil, 'no building with id ' .. target_id end
+    local ttype = target:getType()
+    local linkable = { Bridge = true, Door = true, Hatch = true, Floodgate = true, GrateWall = true, GrateFloor = true, Cage = true }
+    local tname = tostring(df.building_type[ttype])
+    if not linkable[tname] then
+        return nil, 'target building type is not linkable: ' .. tname
+    end
+    local function is_built(b)
+        local jobs = 0
+        pcall(function() jobs = #b.jobs end)
+        return jobs == 0
+    end
+    if not is_built(lever) then return nil, 'lever must be fully built before linking (has pending jobs)' end
+    if not is_built(target) then return nil, 'target must be fully built before linking (has pending jobs)' end
+    local mechanisms = {}
+    local all = df.global.world.items.all
+    for i = 0, #all - 1 do
+        local it = all[i]
+        if it and it:getType() == df.item_type.TRAPPARTS
+            and not it.flags.forbid and not it.flags.in_job
+            and not it.flags.dump and not it.flags.construction
+        then
+            local held = false
+            pcall(function() held = dfhack.items.getHolderBuilding(it) ~= nil end)
+            if not held then mechanisms[#mechanisms + 1] = it end
+        end
+    end
+    if #mechanisms < 2 then
+        return nil, ('linking needs 2 available mechanisms; found %d (craft mechanisms at a Mechanic\'s workshop)'):format(#mechanisms)
+    end
+    local m_lever, m_target = mechanisms[1], mechanisms[2]
+    if not dfhack.items.moveToBuilding(m_lever, lever, 2) then
+        return nil, 'could not move first mechanism into lever'
+    end
+    if not dfhack.items.moveToBuilding(m_target, target, 2) then
+        pcall(function()
+            local tref = dfhack.items.getGeneralRef(m_lever, df.general_ref_type.BUILDING_HOLDER)
+            -- best-effort: leave mechanism in lever; report failure
+        end)
+        return nil, 'could not move second mechanism into target building'
+    end
+    m_target.general_refs:insert('#', { new = df.general_ref_building_triggerst, building_id = lever.id })
+    m_lever.general_refs:insert('#', { new = df.general_ref_building_triggertargetst, building_id = target.id })
+    lever.linked_mechanisms:insert('#', m_target)
+    pcall(function() target.door_flags.operated_by_mechanisms = true end)
+    local out = {
+        lever_id = lever.id,
+        lever_name = lever.name ~= '' and util.utf8(tostring(lever.name)) or nil,
+        target_id = target.id,
+        target_type = tname,
+        mechanisms_used = { m_lever.id, m_target.id },
+    }
+    pcall(function() out.revealed = util.auto_reveal(args, { x = lever.centerx, y = lever.centery, z = lever.z }) end)
+    return out
+end
+
+M["build.lock_door"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_building(id)
+    if not b then return nil, 'no building with id ' .. id end
+    local t = b:getType()
+    if t ~= df.building_type.Door and t ~= df.building_type.Hatch then
+        return nil, 'building is not a door or hatch: ' .. tostring(df.building_type[t])
+    end
+    local want = util.bool(args.locked, true)
+    if want == nil then return nil, 'locked must be boolean' end
+    local before = {
+        locked = b.door_flags.forbidden == true,
+        closed = b.door_flags.closed == true,
+    }
+    b.door_flags.forbidden = want
+    if want then b.door_flags.closed = true end
+    df.global.world.reindex_pathfinding = true
+    local out = {
+        id = id,
+        type = tostring(df.building_type[t]),
+        locked = b.door_flags.forbidden == true,
+        closed = b.door_flags.closed == true,
+        before = before,
+    }
+    pcall(function()
+        out.revealed = util.auto_reveal(args, { x = b.centerx, y = b.centery, z = b.z })
+    end)
+    return out
+end
+
+M["build.farm_set_crop"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_building(id)
+    if not b then return nil, 'no building with id ' .. id end
+    if b:getType() ~= df.building_type.FarmPlot then
+        return nil, 'building is not a farm plot: ' .. tostring(df.building_type[b:getType()])
+    end
+    local season_arg = args.season
+    local seasons = {}
+    if season_arg == nil or tostring(season_arg):lower() == 'all' then
+        seasons = { 0, 1, 2, 3 }
+    else
+        local map = { spring = 0, summer = 1, autumn = 2, fall = 2, winter = 3 }
+        if type(season_arg) == 'string' and map[season_arg:lower()] then
+            seasons = { map[season_arg:lower()] }
+        else
+            local n = tonumber(season_arg)
+            if not n or n < 0 or n > 3 or n ~= math.floor(n) then
+                return nil, 'season must be 0..3, spring/summer/autumn/winter, or all'
+            end
+            seasons = { n }
+        end
+    end
+    local plant_idx = nil
+    if args.crop == nil then
+        return nil, 'crop is required (plant id/name, or "none" to clear)'
+    end
+    if tostring(args.crop):lower() == 'none' or tostring(args.crop):lower() == 'clear' then
+        plant_idx = -1
+    else
+        local perr
+        plant_idx, perr = find_plant(args.crop)
+        if not plant_idx then return nil, perr end
+    end
+    for _, season in ipairs(seasons) do
+        b.plant_id[season] = plant_idx
+    end
+    local crops, ids = farm_crops(b)
+    local names = { 'spring', 'summer', 'autumn', 'winter' }
+    local out = {
+        id = id, crop = plant_idx >= 0 and plant_name(plant_idx) or nil,
+        seasons = seasons, season_names = (function()
+            local out = {}
+            for _, s in ipairs(seasons) do out[#out + 1] = names[s + 1] end
+            return out
+        end)(),
+        crops_by_season = { spring = crops[1], summer = crops[2], autumn = crops[3], winter = crops[4] },
+        plant_ids = ids,
+    }
+    reveal_building(args, b, out)
+    return out
+end
+
+M["build.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local filter = args.type
+    if filter ~= nil and df.building_type[tostring(filter)] == nil then
+        return nil, 'unknown building type filter: ' .. tostring(filter)
+    end
+    local limit, le = util.integer(args.limit or 200, 'limit', { min = 1, max = 1000 })
+    if not limit then return nil, le end
+    local out = {}
+    local all = df.global.world.buildings.all
+    for i = 0, #all - 1 do
+        local b = all[i]
+        if b then
+            local brief = building_brief(b)
+            if not filter or brief.type == filter then
+                out[#out + 1] = brief
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    local total = #out
+    if total > limit then for i = total, limit + 1, -1 do out[i] = nil end end
+    return { count = total, returned = #out, buildings = out }
+end
+
+M["build.remove"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_building(id)
+    if not b then return nil, 'no building with id ' .. id end
+    local btype = b:getType()
+    local ok, destroyed = pcall(dfhack.buildings.deconstruct, b)
+    if not ok then return nil, 'remove failed: ' .. tostring(destroyed) end
+    local still = find_building(id)
+    local marked = false
+    if still then pcall(function() marked = dfhack.buildings.markedForRemoval(still) end) end
+    return {
+        id = id,
+        type = tostring(df.building_type[btype]),
+        removed = still == nil,
+        queued = still ~= nil and destroyed ~= false,
+        marked_for_removal = marked,
+        mode = still == nil and 'deconstructed' or 'deconstruction_job',
+    }
+end
+
+M._meta = {
+    ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing materials and a builder", params = { "type", "x", "y", "z", "width=3", "height=3" } },
+    ["build.farm_plot"] = { read = false, description = "Place a farm plot rectangle; optional crop sets all seasons (e.g. \"plump helmet\")", params = { "x", "y", "z", "width=3", "height=3", "crop" } },
+    ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5" } },
+    ["build.farm_set_crop"] = { read = false, description = "Set a farm plot's crop for all seasons or one season (spring/summer/autumn/winter; crop=\"none\" clears)", params = { "id", "crop", "season=all" } },
+    ["build.lock_door"] = { read = false, description = "Instantly lock/unlock a door or hatch (no dwarf needed); lock closes the door; returns before/after lock state", params = { "id", "locked=true" } },
+    ["build.rename"] = { read = false, description = "Rename a building (e.g. name levers and drawbridges clearly)", params = { "id", "name" } },
+    ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up" } },
+    ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name" } },
+    ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
+    ["build.link_lever"] = { read = false, description = "Link a lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage) using 2 available mechanisms (player-equivalent link)", params = { "lever_id", "target_id" } },
+    ["build.furniture"] = { read = false, description = "Place furniture/doors/traps (player construction job requiring the item)", params = { "type", "x", "y", "z" } },
+    ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z" } },
+    ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
+    ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },
+}
+
+return M

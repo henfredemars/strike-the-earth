@@ -1,0 +1,7 @@
+#!/bin/bash
+# OCR the latest screen. Lossy fallback only; prefer Lua state.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+podman exec "$CONTAINER" sh -lc 'test -s /opt/df-run/screen.png || DISPLAY=:99 import -window root /opt/df-run/screen.png; tesseract /opt/df-run/screen.png stdout -l eng --psm 6 2>/dev/null'

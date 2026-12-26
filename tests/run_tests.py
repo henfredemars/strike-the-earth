@@ -1,0 +1,1303 @@
+#!/usr/bin/env python3
+"""Integration tests for dfctl against the disposable test profile.
+
+Run after `bin/df-up --test` and with a test fortress loaded and paused.
+The test world is disposable; these tests freely use player actions and may
+leave harmless fixtures behind. They never target the main profile.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DFCTL = str(ROOT / "bin" / "dfctl")
+PROFILE = "test"
+
+passed = 0
+failed = 0
+failures: list[str] = []
+succeeded: set[str] = set()  # ops with at least one successful call (coverage guard)
+
+
+def call(op: str, args: dict | None = None, expect_ok: bool = True, timeout: float = 40):
+    cmd = [DFCTL, "--profile", PROFILE, "--timeout", str(timeout), op]
+    if args:
+        cmd.append(json.dumps(args))
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        resp = json.loads(proc.stdout)
+    except Exception:
+        resp = {"ok": False, "error": f"non-JSON output rc={proc.returncode}: {proc.stdout[-500:]} {proc.stderr[-500:]}"}
+    if expect_ok and not resp.get("ok"):
+        raise AssertionError(f"{op} failed: {resp.get('error')}\n{resp.get('trace','')[:800]}")
+    if not expect_ok and resp.get("ok"):
+        raise AssertionError(f"{op} unexpectedly succeeded: {resp.get('data')}")
+    if resp.get("ok"):
+        succeeded.add(op)
+    return resp
+
+
+def check(name: str, fn):
+    global passed, failed
+    try:
+        fn()
+        passed += 1
+        print(f"PASS  {name}")
+    except Exception as e:  # noqa: BLE001
+        failed += 1
+        failures.append(f"{name}: {e}")
+        print(f"FAIL  {name}: {e}")
+
+
+def test_core_status():
+    r = call("core.status")["data"]
+    assert r["world_loaded"] and r["map_loaded"] and r["fortress_mode"], r
+    assert r["fort"], "no fort loaded"
+    assert r["paused"] is True, f"test fort must start paused, got {r['paused']}"
+    call("core.pause")
+    assert call("core.status")["data"]["paused"] is True
+
+
+def test_catalog():
+    ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
+    required = {
+        "core.status", "core.pulse", "world.tile", "world.scan", "units.list",
+        "units.set_labor", "designate.rect", "designate.list", "stockpile.create",
+        "zone.create", "build.workshop", "build.farm_plot", "build.furniture",
+        "build.construction", "jobs.list", "jobs.cancel", "workorder.add",
+        "items.list", "items.set_flag", "military.squads", "military.assign",
+        "burrow.create", "burrow.remove", "ui.click", "ui.text", "test.create_item",
+        "core.announcements", "stockpile.contents",
+        "nobles.list", "nobles.assign", "nobles.vacate", "nobles.manager_status",
+        "workshop.list_jobs", "workshop.add_job", "workshop.preflight", "jobs.detail",
+        "world.reachable", "world.find_spot", "build.farm_set_crop",
+        "stockpile.set_categories", "designate.trees", "designate.gather",
+        "ui.reveal", "build.lock_door", "core.clear_announcements",
+        "units.profile", "burrow.civalert", "build.rename", "build.bridge",
+        "build.trap", "build.pull_lever", "build.link_lever",
+        "build.trade_depot", "world.aquifer", "fort.vitals",
+        "fort.status",
+        "military.assign_barracks", "military.set_routine",
+    }
+    missing = required - ops
+    assert not missing, f"missing operations: {sorted(missing)}"
+    retired = {"core.batch", "core.screen", "core.unpause", "world.info", "world.overview",
+               "designate.room", "ui.click_px", "items.bulk_set_flag", "workorder.clear",
+               "units.labors", "military.rename_squad", "test.teleport", "build.furnace"}
+    assert not retired & ops, f"retired operations are back: {sorted(retired & ops)}"
+    # Test-only ops are present because this is the test profile.
+    assert "test.command" in ops
+
+
+def test_world():
+    info = call("core.status")["data"]
+    assert info["world"] and info["map_size"], info
+    scan = call("world.scan", {"x": 20, "y": 20, "z": ov_z(), "radius": 5})["data"]
+    assert scan["scanned"] == 121 and scan["counts"], scan
+    t = call("world.tile", {"x": 20, "y": 20, "z": ov_z()})["data"]
+    assert t["shape"] and t["type"], t
+    u0 = call("units.list", {"limit": 1})["data"]["units"][0]
+    up = u0["position"]
+    r = call("world.reachable", up)["data"]
+    assert r["reachable"] is True, r
+    fs = call("world.find_spot", {"x": up["x"], "y": up["y"], "z": up["z"], "radius": 6,
+                                  "width": 2, "height": 2})["data"]
+    assert "found" in fs and "scanned" in fs, fs
+    if fs.get("found"):
+        assert fs.get("reachability_checked") is True and fs.get("reachable") is True, fs
+        assert call("world.reachable", {"x": fs["x"], "y": fs["y"], "z": fs["z"]})["data"]["reachable"] is True, fs
+    aq = call("world.aquifer", {"action": "list", "x1": 10, "y1": 10, "z1": ov_z(),
+                                 "x2": 20, "y2": 20, "z2": ov_z()})["data"]
+    assert "aquifer_tiles_before" in aq and aq["dry_run"] is False, aq
+    bad_aq = call("world.aquifer", {"action": "bogus"}, expect_ok=False)
+    assert "action" in (bad_aq.get("error") or ""), bad_aq
+    rev = call("ui.reveal", {"x": 20, "y": 20, "z": ov_z(), "center": True})["data"]
+    assert rev["view"]["z"] == ov_z(), rev
+    assert call("core.status")["data"]["map_view"]["z"] == ov_z(), rev
+
+
+_SURFACE_Z = None
+
+
+def ov_z():
+    global _SURFACE_Z
+    if _SURFACE_Z is None:
+        us = call("units.list", {"limit": 1})["data"]["units"]
+        assert us and us[0]["position"], "no citizen position"
+        _SURFACE_Z = us[0]["position"]["z"]
+    return _SURFACE_Z
+
+
+def labors(uid: int) -> set[str]:
+    return set(call("units.detail", {"id": uid})["data"]["labors"])
+
+
+def test_units():
+    units = call("units.list", {"limit": 3})["data"]["units"]
+    assert units and units[0]["id"], units
+    uid = units[0]["id"]
+    d = call("units.detail", {"id": uid})["data"]
+    assert d["name"] and isinstance(d["labors"], list)
+    was_on = "MINE" in labors(uid)
+    call("units.set_labor", {"id": uid, "labors": ["MINE"], "enabled": not was_on})
+    assert ("MINE" in labors(uid)) == (not was_on), "labor toggle did not take effect"
+    call("units.set_labor", {"id": uid, "labors": ["MINE"], "enabled": was_on})
+    call("units.apply_preset", {"preset": "miner", "unit_ids": [uid]})
+    assert "MINE" in labors(uid)
+    # Replace mode must not strip BUILD_CONSTRUCTION (stalled builds/deconstructs).
+    call("units.apply_preset", {"preset": "miner", "unit_ids": [uid], "replace": True})
+    enabled_after = labors(uid)
+    assert {"MINE", "BUILD_CONSTRUCTION"} <= enabled_after, enabled_after
+    # Work-detail membership/mode edits must only affect the detail's allowed
+    # labors; they must never reset the unit's labor matrix (setAutomaticProfessions
+    # used to enable all unmanaged labors).
+    wds = call("units.work_details")["data"]["work_details"]
+    wd = next(w for w in wds if w["name"] == "Hunters")
+    uid2 = next(u["id"] for u in call("units.list", {"limit": 50})["data"]["units"]
+                if u["id"] not in wd["assigned_units"])
+    before_l = labors(uid2)
+    before_m = list(wd["assigned_units"])
+    wr = call("units.assign_work_detail", {"detail": "Hunters", "unit_id": uid2, "enabled": True})["data"]
+    assert wr["after"] == sorted(before_m + [uid2]), wr
+    after_l = labors(uid2)
+    allowed = set(wd["allowed_labors"])
+    assert after_l - before_l <= allowed, (after_l - before_l, allowed)
+    assert before_l - after_l == set(), (before_l - after_l)
+    call("units.set_work_detail_mode", {"detail": "Hunters", "mode": "OnlySelectedDoesThis"})
+    assert labors(uid2) == after_l
+    call("units.assign_work_detail", {"detail": "Hunters", "unit_id": uid2, "enabled": False})
+    added = sorted(after_l - before_l)
+    if added:
+        call("units.set_labor", {"id": uid2, "labors": added, "enabled": False})
+    assert labors(uid2) == before_l
+    # Bulk labor toggle (e.g. clearing a manager's labors).
+    enabled_before = sorted(labors(uid))
+    call("units.set_labor", {"id": uid, "all": True, "enabled": False})
+    assert not labors(uid)
+    if enabled_before:
+        call("units.set_labor", {"id": uid, "labors": enabled_before, "enabled": True})
+        assert labors(uid) == set(enabled_before)
+    prof = call("units.profile", {"id": uid})["data"]
+    assert len(prof.get("traits", {})) > 10 and prof.get("needs") is not None, prof
+    assert prof.get("physical_attributes") and prof.get("mental_attributes"), prof
+    assert not call("units.detail", {"id": 9999999}, expect_ok=False)["ok"]
+
+
+def floor_grid():
+    z = ov_z()
+    info = call("core.status")["data"]["map_size"]
+    scan = call("world.scan", {"x1": 0, "y1": 0, "z1": z, "x2": info["x"] - 1, "y2": info["y"] - 1, "z2": z,
+                               "find": "floor", "sample_limit": 20000})["data"]
+    pts = {(p["x"], p["y"]) for p in scan["samples"].get("floor", [])}
+    blocked = set()
+    for b in call("build.list", {"limit": 1000})["data"]["buildings"]:
+        p = b["pos"]
+        if p["z"] == z:
+            for dx in range(-1, b["width"] + 1):
+                for dy in range(-1, b["height"] + 1):
+                    blocked.add((p["x"] + dx, p["y"] + dy))
+    for sp in call("stockpile.list")["data"]["stockpiles"]:
+        p = sp["pos"]
+        if p["z"] == z:
+            for dx in range(-1, sp["width"] + 1):
+                for dy in range(-1, sp["height"] + 1):
+                    blocked.add((p["x"] + dx, p["y"] + dy))
+    return pts, blocked, info
+
+
+def find_spot(w, h, pts=None, blocked=None, info=None):
+    if info is None:
+        info = call("core.status")["data"]["map_size"]
+    z = ov_z()
+    res = call("world.find_spot", {"x1": 3, "y1": 3, "z1": z,
+                                   "x2": info["x"] - 4, "y2": info["y"] - 4, "z2": z,
+                                   "width": w, "height": h, "check_reachability": True})["data"]
+    if not res.get("found"):
+        raise AssertionError(f"no free {w}x{h} floor spot found: {res}")
+    if blocked is not None:
+        for i in range(w):
+            for j in range(h):
+                blocked.add((res["x"] + i, res["y"] + j))
+    return res["x"], res["y"]
+
+
+def find_diggable_wall(info):
+    """A wall the designator accepts, at or below the citizens' level (flat
+    embarks have none on the surface). Halves the area to avoid probing tile by tile."""
+    def count(x1, y1, x2, y2, z):
+        return call("designate.rect", {"mode": "mine", "x1": x1, "y1": y1, "z1": z,
+                                       "x2": x2, "y2": y2, "z2": z, "dry_run": True})["data"]["changed"]
+    step = 64  # designate.rect is limited to 5000 tiles per call
+    for z in range(ov_z(), max(ov_z() - 12, -1), -1):
+        for bx in range(2, info["x"] - 2, step):
+            for by in range(2, info["y"] - 2, step):
+                x1, y1 = bx, by
+                x2, y2 = min(bx + step - 1, info["x"] - 3), min(by + step - 1, info["y"] - 3)
+                if not count(x1, y1, x2, y2, z):
+                    continue
+                while x1 < x2 or y1 < y2:
+                    if x2 - x1 >= y2 - y1:
+                        mid = (x1 + x2) // 2
+                        x1, x2 = (x1, mid) if count(x1, y1, mid, y2, z) else (mid + 1, x2)
+                    else:
+                        mid = (y1 + y2) // 2
+                        y1, y2 = (y1, mid) if count(x1, y1, x2, mid, z) else (mid + 1, y2)
+                return x1, y1, z
+    raise AssertionError("no reachable wall tile found for designation test")
+
+
+def test_designations():
+    info = call("core.status")["data"]["map_size"]
+    x, y, z = find_diggable_wall(info)
+    rect = {"mode": "mine", "x1": x, "y1": y, "z1": z, "x2": x, "y2": y, "z2": z}
+    dry = call("designate.rect", {**rect, "dry_run": True})["data"]
+    assert dry["dry_run"] and dry["changed"] == 1 and dry.get("reachability_checked"), dry
+    assert call("world.tile", {"x": x, "y": y, "z": z})["data"]["dig"] == "No", "dry run changed the tile"
+    res = call("designate.rect", rect)["data"]
+    assert res["changed"] == 1, res
+    assert res.get("priority") == 3 and res.get("preflight"), res
+    assert "miners_with_mine_labor" in res["preflight"] and "pickaxes" in res["preflight"], res["preflight"]
+    assert res.get("revealed") is True, res
+    t_after = call("world.tile", {"x": x, "y": y, "z": z})["data"]
+    assert t_after["dig"] == "Default" and t_after.get("block_designated") is True, t_after
+    assert t_after.get("dig_priority") == 3, t_after
+    badp = call("designate.rect", {**rect, "priority": 8, "dry_run": True}, expect_ok=False)
+    assert "priority" in (badp.get("error") or ""), badp
+    listed = call("designate.list", {"x1": x, "y1": y, "z1": z, "x2": x, "y2": y, "z2": z})["data"]
+    assert listed["counts"].get("dig") == 1, listed
+    call("ui.reveal", {"x": 0, "y": 0, "z": z, "center": True})
+    view_before = call("core.status")["data"]["map_view"]
+    cleared = call("designate.rect", {**rect, "mode": "clear", "auto_reveal": False})["data"]
+    assert cleared["changed"] == 1 and cleared.get("revealed") is None, cleared
+    assert isinstance(cleared.get("canceled_jobs"), int), cleared
+    # Mining an already-open floor tile must be skipped, never designated.
+    ufloor = call("units.list", {"limit": 1})["data"]["units"][0]["position"]
+    fskip = call("designate.rect", {"mode": "mine", "x1": ufloor["x"], "y1": ufloor["y"], "z1": ufloor["z"],
+                                    "x2": ufloor["x"], "y2": ufloor["y"], "z2": ufloor["z"],
+                                    "dry_run": True, "check_reachability": False})["data"]
+    assert fskip["changed"] == 0 and fskip["skip_reasons"].get("not a solid wall") == 1, fskip
+    view_after = call("core.status")["data"]["map_view"]
+    assert view_after == view_before, (view_before, view_after)
+    assert call("world.tile", {"x": x, "y": y, "z": z})["data"]["dig"] == "No"
+    # Clear must cancel any Dig job for the tile, and re-designating afterwards
+    # must not leave duplicate Dig jobs behind.
+    def dig_jobs_at(tx, ty, tz, zz):
+        return [j for j in call("jobs.list", {"limit": 800})["data"]["jobs"]
+                if j["name"] == "Dig" and j["pos"] == {"x": tx, "y": ty, "z": tz}]
+    assert call("designate.rect", rect)["data"]["changed"] == 1
+    jobs1 = dig_jobs_at(x, y, z, z)
+    cleared2 = call("designate.rect", {**rect, "mode": "clear"})["data"]
+    assert cleared2["changed"] == 1, cleared2
+    if jobs1:
+        assert cleared2["canceled_jobs"] >= len(jobs1), (jobs1, cleared2)
+    assert len(dig_jobs_at(x, y, z, z)) == 0, "clear left a Dig job behind"
+    assert call("designate.rect", rect)["data"]["changed"] == 1
+    jobs2 = dig_jobs_at(x, y, z, z)
+    assert len(jobs2) <= 1, f"duplicate Dig jobs after re-designation: {jobs2}"
+    call("designate.rect", {**rect, "mode": "clear"})
+    # High-level tree chopping picks reachable trunks (or reports none on treeless embarks).
+    u0 = call("units.list", {"limit": 1})["data"]["units"][0]
+    up = u0["position"]
+    tr = call("designate.trees", {"count": 2, "x": up["x"], "y": up["y"], "z": up["z"],
+                                  "radius": 25, "dry_run": True})["data"]
+    assert "tree_trunks_scanned" in tr and "designated" in tr, tr
+    assert "remaining_unmarked_reachable" in tr and "low_tree_warning" in tr, tr
+    low = call("designate.trees", {"count": 1, "x": up["x"], "y": up["y"], "z": up["z"],
+                                   "radius": 25, "dry_run": True, "warn_remaining": 9999})
+    assert low["data"]["low_tree_warning"] is True or low["data"]["tree_trunks_scanned"] == 0, low
+    if low["data"]["tree_trunks_scanned"] > 0:
+        assert any("rationing" in w for w in low.get("warnings", [])), low
+    if tr["tree_trunks_scanned"] > 0 and tr["designated"] > 0:
+        applied = call("designate.trees", {"count": 2, "x": up["x"], "y": up["y"], "z": up["z"], "radius": 25})["data"]
+        assert applied["designated"] >= 1 and applied["trees"], applied
+        for t in applied["trees"]:
+            call("designate.rect", {"mode": "clear", "x1": t["x"], "y1": t["y"], "z1": t["z"],
+                                    "x2": t["x"], "y2": t["y"], "z2": t["z"]})
+    gr = call("designate.gather", {"count": 1, "x": up["x"], "y": up["y"], "z": up["z"],
+                                   "radius": 25, "dry_run": True})["data"]
+    assert "shrubs_scanned" in gr and "designated" in gr, gr
+    if gr["shrubs_scanned"] > 0 and gr["designated"] > 0:
+        gapp = call("designate.gather", {"count": 1, "x": up["x"], "y": up["y"], "z": up["z"], "radius": 25})["data"]
+        assert gapp["designated"] >= 1 and gapp["plants"], gapp
+        for t in gapp["plants"]:
+            call("designate.rect", {"mode": "clear", "x1": t["x"], "y1": t["y"], "z1": t["z"],
+                                    "x2": t["x"], "y2": t["y"], "z2": t["z"]})
+
+
+def test_stockpile_and_zone():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    x, y = find_spot(2, 2, pts, blocked, info)
+    name = "test-stock-" + uuid.uuid4().hex[:6]
+    sp = call("stockpile.create", {"x": x, "y": y, "z": z, "width": 2, "height": 2,
+                                   "categories": ["food", "wood"], "name": name})["data"]
+    assert sp["id"] <= 0 or isinstance(sp["id"], int)
+    listed_sp = next(s for s in call("stockpile.list")["data"]["stockpiles"] if s["id"] == sp["id"])
+    assert "food" in listed_sp.get("categories", []) and "wood" in listed_sp.get("categories", []), listed_sp
+    sc = call("stockpile.set_categories", {"id": sp["id"], "categories": ["wood"], "mode": "disable"})["data"]
+    assert "wood" not in sc["categories_after"] and "food" in sc["categories_after"], sc
+    t = call("world.tile", {"x": x, "y": y, "z": z})["data"]
+    assert t.get("building", {}).get("type") == "Stockpile", t
+    rm = call("stockpile.remove", {"id": sp["id"]})["data"]
+    assert rm["removed"], rm
+    assert not any(s["id"] == sp["id"] for s in call("stockpile.list")["data"]["stockpiles"])
+    # General/all preset works for an underground general stockpile pit.
+    pts, blocked, info = floor_grid()
+    x, y = find_spot(1, 1, pts, blocked, info)
+    sp_all = call("stockpile.create", {"x": x, "y": y, "z": z, "width": 1, "height": 1,
+                                       "categories": ["all"], "name": "test-general-" + uuid.uuid4().hex[:6]})["data"]
+    listed_all = next(s for s in call("stockpile.list")["data"]["stockpiles"] if s["id"] == sp_all["id"])
+    assert len(listed_all.get("categories", [])) >= 2, listed_all
+    assert call("stockpile.remove", {"id": sp_all["id"]})["data"]["removed"] is True
+
+    pts, blocked, info = floor_grid()
+    x, y = find_spot(2, 2, pts, blocked, info)
+    zname = "test-bedroom-" + uuid.uuid4().hex[:6]
+    uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+    zone = call("zone.create", {"type": "Bedroom", "x": x, "y": y, "z": z, "width": 2, "height": 2,
+                                "name": zname, "assigned_unit_id": uid})["data"]
+    assert zone["type"] == "Bedroom" and zone["assigned_unit_id"] == uid, zone
+    assert any(zz["id"] == zone["id"] for zz in call("zone.list")["data"]["zones"])
+    rmz = call("zone.remove", {"id": zone["id"]})["data"]
+    assert rmz["removed"], rmz
+    # Temple zone auto-attaches a generic no-deity location abstract building;
+    # removing the zone removes the location too.
+    pts, blocked, info = floor_grid()
+    tx, ty = find_spot(3, 3, pts, blocked, info)
+    tzone = call("zone.create", {"type": "Temple", "x": tx, "y": ty, "z": z, "width": 3, "height": 3,
+                                 "name": "test-temple-" + uuid.uuid4().hex[:6]})["data"]
+    assert tzone.get("location_id") is not None, tzone
+    assert "temple" in (tzone.get("location_type") or "").lower(), tzone
+    zl = next(zz for zz in call("zone.list")["data"]["zones"] if zz["id"] == tzone["id"])
+    assert zl.get("location_id") == tzone["location_id"], zl
+    trm = call("zone.remove", {"id": tzone["id"]})["data"]
+    assert trm["removed"] and trm.get("removed_location") is True, trm
+    bad_loc = call("zone.create", {"type": "Temple", "x": tx, "y": ty, "z": z, "width": 3, "height": 3,
+                                   "location": "bogus"}, expect_ok=False)
+    assert "location" in (bad_loc.get("error") or "").lower(), bad_loc
+    bad_guild = call("zone.create", {"type": "MeetingHall", "x": tx, "y": ty, "z": z, "width": 3, "height": 3,
+                                     "location": "guildhall"}, expect_ok=False)
+    assert "profession" in (bad_guild.get("error") or "").lower(), bad_guild
+
+    bname = "testburrow" + uuid.uuid4().hex[:6]
+    b = call("burrow.create", {"name": bname})["data"]
+    assert b["name"] == bname
+    add = call("burrow.add_rect", {"name": bname, "x1": x, "y1": y, "z1": z, "x2": x, "y2": y, "z2": z})["data"]
+    assert add["changed"] == 1, add
+    assert any(bb["name"] == bname for bb in call("burrow.list")["data"]["burrows"])
+    a = call("burrow.assign_unit", {"name": bname, "unit_id": uid})["data"]
+    assert a["assigned"] is True, a
+    ca = call("burrow.civalert", {"name": bname, "enabled": True, "active": True})["data"]
+    assert ca["active"] is True and b["id"] in ca.get("burrows", []), ca
+    ca2 = call("burrow.civalert", {"name": bname, "enabled": False, "active": False})["data"]
+    assert ca2["active"] is False, ca2
+    # Burrow cleanup: leftover test burrows confine assigned units and silently
+    # block out-of-burrow work (e.g. mining). Verify removal clears the unit.
+    rm = call("burrow.remove", {"name": bname})["data"]
+    assert rm["removed"] is True and rm["cleared_units"] >= 1, rm
+    assert not any(bb["name"] == bname for bb in call("burrow.list")["data"]["burrows"])
+    assert not any(bid == b["id"] for bid in call("units.detail", {"id": uid})["data"].get("burrows", []))
+    badrm = call("burrow.remove", {"name": bname}, expect_ok=False)
+    assert "no burrow" in (badrm.get("error") or ""), badrm
+
+
+def test_build_and_jobs():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    x, y = find_spot(3, 3, pts, blocked, info)
+    w = call("build.workshop", {"type": "Carpenters", "x": x, "y": y, "z": z})["data"]
+    assert w["type"] == "Workshop" and w["jobs"] >= 1, w
+    assert w["id"] in {b["id"] for b in call("build.list", {"type": "Workshop"})["data"]["buildings"]}
+    jobs = call("jobs.list", {"building_id": w["id"]})["data"]["jobs"]
+    assert jobs and jobs[0]["id"], jobs
+    jd = call("jobs.detail", {"id": jobs[0]["id"]})["data"]
+    assert jd["id"] == jobs[0]["id"]
+    canc = call("jobs.cancel", {"id": jobs[0]["id"]})["data"]
+    assert canc["cancelled"], canc
+    assert not any(j["id"] == jobs[0]["id"] for j in call("jobs.list", {"building_id": w["id"]})["data"]["jobs"])
+
+    # Direct workshop task queueing uses DFHack recipe filters.
+    wdefs = call("workshop.list_jobs", {"building_id": w["id"], "filter": "barrel"})["data"]
+    assert wdefs["count"] > 0 and any(j["name"] == "make barrel" for j in wdefs["jobs"]), wdefs
+    pf = call("workshop.preflight", {"building_id": w["id"], "job": "make barrel"})["data"]
+    assert pf["job_type"] == "MakeBarrel" and pf["filters"] and "ready" in pf, pf
+    # Flag-aware preflight: custom-reaction lookalike requires plant+edged logs
+    # and must not falsely report ready just because plain wood exists.
+    pf_look = call("workshop.preflight", {"building_id": w["id"], "job": "make wooden barrel"})["data"]
+    if pf_look.get("job_type") == "CustomReaction":
+        assert pf_look["ready"] is False and pf_look.get("warnings"), pf_look
+    assert pf.get("exclude_trader") is True and isinstance(pf.get("trader_items_excluded"), int), pf
+    pf_all = call("workshop.preflight", {"building_id": w["id"], "job": "make barrel",
+                                         "exclude_trader": False})["data"]
+    assert pf_all.get("exclude_trader") is False, pf_all
+    add = call("workshop.add_job", {"building_id": w["id"], "job": "make barrel"})["data"]
+    assert add["added"] == 1 and add["job_type"] == "MakeBarrel", add
+    assert add.get("preflight") and "ready" in add["preflight"], add
+    made_id = add["jobs"][0]["id"]
+    assert made_id in {j["id"] for j in call("jobs.list", {"building_id": w["id"]})["data"]["jobs"]}
+    mdetail = call("jobs.detail", {"id": made_id})["data"]
+    assert mdetail["required_items"], mdetail
+    assert any("WOOD" == (it.get("item_type") or "") for it in mdetail["required_items"]), mdetail
+    call("jobs.cancel", {"id": made_id})
+
+    # Farm plot, furniture, and construction placement create building jobs.
+    x, y = find_spot(2, 2, pts, blocked, info)
+    fp = call("build.farm_plot", {"x": x, "y": y, "z": z, "width": 2, "height": 2, "crop": "plump helmet"})["data"]
+    assert fp["type"] == "FarmPlot" and fp.get("crops") and fp["crops"][0], fp
+    fc = call("build.farm_set_crop", {"id": fp["id"], "crop": "plump helmet", "season": "winter"})["data"]
+    assert fc["crops_by_season"]["winter"] and fc["plant_ids"][3] >= 0, fc
+    fp_list = call("build.list", {"type": "FarmPlot"})["data"]["buildings"]
+    fp_b = next(b for b in fp_list if b["id"] == fp["id"])
+    assert fp_b.get("crops") and fp_b["crops"][1], fp_b
+    x, y = find_spot(1, 1, pts, blocked, info)
+    bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
+    assert bed["type"] == "Bed" and bed["jobs"] >= 1, bed
+    x, y = find_spot(1, 1, pts, blocked, info)
+    door = call("build.furniture", {"type": "Door", "x": x, "y": y, "z": z})["data"]
+    assert door["type"] == "Door", door
+    locked = call("build.lock_door", {"id": door["id"], "locked": True})["data"]
+    assert locked["locked"] is True and locked["closed"] is True, locked
+    dl = next(b for b in call("build.list", {"type": "Door"})["data"]["buildings"] if b["id"] == door["id"])
+    assert dl.get("locked") is True, dl
+    unlocked = call("build.lock_door", {"id": door["id"], "locked": False})["data"]
+    assert unlocked["locked"] is False, unlocked
+    rn = call("build.rename", {"id": door["id"], "name": "Test Door Name"})["data"]
+    assert rn["after"] == "Test Door Name", rn
+    call("build.remove", {"id": door["id"]})
+    # Lever/trap, bridge, lever pull job.
+    x, y = find_spot(1, 1, pts, blocked, info)
+    lev = call("build.trap", {"type": "Lever", "x": x, "y": y, "z": z, "name": "Test Lever"})["data"]
+    assert lev["trap_type"] == "Lever" and lev["name"] == "Test Lever", lev
+    pull = call("build.pull_lever", {"id": lev["id"], "now": True})["data"]
+    assert pull["queued"] is True and pull["job_id"], pull
+    call("jobs.cancel", {"id": pull["job_id"]})
+    call("build.remove", {"id": lev["id"]})
+    x, y = find_spot(3, 1, pts, blocked, info)
+    br = call("build.bridge", {"x": x, "y": y, "z": z, "width": 3, "height": 1, "direction": "up"})["data"]
+    assert br["type"] == "Bridge" and br["width"] == 3 and br.get("direction_name") == "Up", br
+    call("build.remove", {"id": br["id"]})
+    x, y = find_spot(1, 1, pts, blocked, info)
+    # A constructed floor needs a floor/ramp tile; if this spot rejects it, try another.
+    placed = None
+    for _ in range(8):
+        try:
+            placed = call("build.construction", {"type": "Floor", "x": x, "y": y, "z": z})["data"]
+            break
+        except AssertionError:
+            x, y = find_spot(1, 1, pts, blocked, info)
+    assert placed and placed["type"] == "Construction", placed
+    # Trade Depot is 5x5 (3x3 rejected), furnace placement, rock-crafts recipe.
+    bad_dep = call("build.trade_depot", {"x": x, "y": y, "z": z, "width": 3, "height": 3}, expect_ok=False)
+    assert "width" in (bad_dep.get("error") or ""), bad_dep
+    x, y = find_spot(5, 5, pts, blocked, info)
+    dep = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
+    assert dep["type"] == "TradeDepot" and dep["width"] == 5 and dep["height"] == 5 and dep["jobs"] >= 1, dep
+    call("build.remove", {"id": dep["id"]})
+    x, y = find_spot(3, 3, pts, blocked, info)
+    fur = call("build.workshop", {"type": "WoodFurnace", "x": x, "y": y, "z": z})["data"]
+    assert fur["type"] == "Furnace" and fur["furnace_type"] == "WoodFurnace" and fur["jobs"] >= 1, fur
+    bad_fur = call("build.workshop", {"type": "NotAFurnace", "x": x, "y": y, "z": z}, expect_ok=False)
+    assert "furnace type" in (bad_fur.get("error") or ""), bad_fur
+    call("build.remove", {"id": fur["id"]})
+    x, y = find_spot(3, 3, pts, blocked, info)
+    cw = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": z})["data"]
+    cdefs = call("workshop.list_jobs", {"building_id": cw["id"], "filter": "rock"})["data"]
+    assert any(j["name"] == "make rock crafts" and j["job_type"] == "MakeCrafts" for j in cdefs["jobs"]), cdefs
+    cpf = call("workshop.preflight", {"building_id": cw["id"], "job": "make rock crafts"})["data"]
+    assert cpf["job_type"] == "MakeCrafts" and len(cpf["filters"]) == 1, cpf
+    call("build.remove", {"id": cw["id"]})
+
+    # Mechanics: construct traction bench preflight must not crash on
+    # material-less items and must enforce the mechanism (TRAPPARTS) filter.
+    x, y = find_spot(3, 3, pts, blocked, info)
+    mech = call("build.workshop", {"type": "Mechanics", "x": x, "y": y, "z": z})["data"]
+    mdefs = call("workshop.list_jobs", {"building_id": mech["id"], "filter": "traction"})["data"]
+    tb = next((j for j in mdefs["jobs"] if j["name"] == "construct traction bench"), None)
+    assert tb and any("TRAPPARTS" in it for it in tb["items"]), mdefs
+    tpf = call("workshop.preflight", {"building_id": mech["id"], "job": "construct traction bench"})["data"]
+    assert tpf["job_type"] == "ConstructTractionBench" and len(tpf["filters"]) == 3, tpf
+    reqs = [f["required"] for f in tpf["filters"]]
+    assert any("TABLE" in r for r in reqs) and any("TRAPPARTS" in r for r in reqs) and any("CHAIN" in r for r in reqs), reqs
+    tadd = call("workshop.add_job", {"building_id": mech["id"], "job": "construct traction bench"})["data"]
+    tdetail = call("jobs.detail", {"id": tadd["jobs"][0]["id"]})["data"]
+    assert any(it.get("item_type") == "TRAPPARTS" for it in tdetail["required_items"]), tdetail
+    call("jobs.cancel", {"id": tadd["jobs"][0]["id"]})
+    call("build.remove", {"id": mech["id"]})
+    x, y = find_spot(1, 1, pts, blocked, info)
+    tbench = call("build.furniture", {"type": "TractionBench", "x": x, "y": y, "z": z})["data"]
+    assert tbench["type"] == "TractionBench" and tbench["jobs"] >= 1, tbench
+    call("build.remove", {"id": tbench["id"]})
+
+    # Specialized workshops need a dwarf with the workshop labor enabled;
+    # placement and fort.vitals must warn loudly when nobody qualifies.
+    off_units = []
+    try:
+        for u in call("units.list", {"limit": 50})["data"]["units"]:
+            ud = call("units.detail", {"id": u["id"]})["data"]
+            if "CLOTHESMAKER" in ud["labors"]:
+                call("units.set_labor", {"id": u["id"], "labors": ["CLOTHESMAKER"], "enabled": False})
+                off_units.append(u["id"])
+        x, y = find_spot(3, 3, pts, blocked, info)
+        bw = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": z})
+        assert bw["data"]["eligible_builders"] == 0, bw
+        assert any("CLOTHESMAKER" in w for w in (bw.get("warnings") or [])), bw
+        clid = bw["data"]["id"]
+        v = call("fort.vitals")["data"]
+        pend = next((p for p in v.get("workshop_construction", []) if p["building_id"] == clid), None)
+        assert pend and pend["workshop_type"] == "Clothiers" and pend["eligible_builders"] == 0, v.get("workshop_construction")
+        assert any("Clothiers" in w and "CLOTHESMAKER" in w for w in v["warnings"]), v["warnings"]
+        call("build.remove", {"id": clid})
+    finally:
+        for uid in off_units:
+            call("units.set_labor", {"id": uid, "labors": ["CLOTHESMAKER"], "enabled": True})
+
+    rem = call("build.remove", {"id": w["id"]})["data"]
+    assert rem["removed"] or rem["queued"], rem
+
+    # Work order happy path (manager assignment is not required to enqueue).
+    before = call("workorder.list")["data"]["count"]
+    # Generic construct orders without material are malformed and must be rejected.
+    malformed = call("workorder.add", {"job": "ConstructTable", "amount_total": 1}, expect_ok=False)
+    assert "material_category" in (malformed.get("error") or ""), malformed
+    assert call("workorder.list")["data"]["count"] == before, "malformed order was left behind"
+    wo = call("workorder.add", {"job": "MakeBarrel", "amount_total": 1, "material_category": ["wood"]})["data"]
+    assert wo["created"]["job"] == "MakeBarrel" and wo["order_count"] == before + 1, wo
+    assert "wooden barrel" in (wo["created"].get("display_name") or "").lower(), wo
+    oid = wo["created"]["id"]
+    assert any(o["id"] == oid for o in call("workorder.list")["data"]["orders"])
+    cwo = call("workorder.cancel", {"id": oid})["data"]
+    assert cwo["cancelled"] and cwo["remaining"] == before, cwo
+    # Conditional order (e.g. make barrels only when empty barrels are low).
+    cond = call("workorder.add", {"job": "MakeBarrel", "amount_total": 1, "frequency": "Daily",
+                                  "material_category": ["wood"],
+                                  "item_conditions": [{"condition": "lessthan", "value": 2,
+                                                       "item_type": "BARREL", "flags": ["empty"]}]})["data"]
+    cid = cond["created"]["id"]
+    assert cond["created"].get("item_conditions"), cond
+    ic = cond["created"]["item_conditions"][0]
+    assert ic["condition"] == "LessThan" and ic["value"] == 2 and ic["item_type"] == "BARREL"
+    assert "empty" in (ic.get("flags") or []), ic
+    listed = next(o for o in call("workorder.list")["data"]["orders"] if o["id"] == cid)
+    assert listed.get("item_conditions") and listed["frequency"] == "Daily", listed
+    call("workorder.cancel", {"id": cid})
+    badcond = call("workorder.add", {"job": "MakeBarrel", "amount_total": 1, "material_category": ["wood"],
+                                     "item_conditions": [{"condition": "Bogus", "value": 1}]}, expect_ok=False)
+    assert "condition" in (badcond.get("error") or "").lower(), badcond
+    assert call("workorder.list")["data"]["count"] == before
+    bad = call("workorder.add", {"job": "NotARealJob"}, expect_ok=False)
+    assert not bad["ok"]
+
+
+def test_workshop_brew_and_nobles():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    x, y = find_spot(3, 3, pts, blocked, info)
+    still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": z})["data"]
+    defs = call("workshop.list_jobs", {"building_id": still["id"]})["data"]
+    brew = next((j for j in defs["jobs"] if j["name"] == "brew drink from plant"), None)
+    assert brew and brew["job_type"] == "CustomReaction", defs
+    pf = call("workshop.preflight", {"building_id": still["id"], "job": "brew drink from plant"})["data"]
+    assert len(pf["filters"]) == 2 and isinstance(pf.get("warnings"), list), pf
+    add = call("workshop.add_job", {"building_id": still["id"], "job": "brew drink from plant"})["data"]
+    assert add["added"] == 1 and add.get("preflight"), add
+    bid = add["jobs"][0]["id"]
+    detail = call("jobs.detail", {"id": bid})["data"]
+    items = detail["required_items"]
+    assert len(items) == 2, detail
+    assert any("unrotten" in (it.get("flags") or []) for it in items), items
+    assert any("empty" in (it.get("flags") or []) and "food_storage" in (it.get("flags") or []) for it in items), items
+    assert all(it.get("reaction_id") is not None for it in items), items
+    call("jobs.cancel", {"id": bid})
+    call("build.remove", {"id": still["id"]})
+
+    # Noble assignment: assign an available position idempotently, then vacate.
+    units = call("units.list", {"limit": 10})["data"]["units"]
+    assert units, "no units"
+    uid = units[0]["id"]
+    nl = call("nobles.list")["data"]
+    assert nl["assignments"], nl
+    ms = call("nobles.manager_status")["data"]
+    assert "manager_assigned" in ms and isinstance(ms.get("issues"), list), ms
+    pos = next((a for a in nl["assignments"] if a.get("vacant") and a.get("position")), None)
+    if pos:
+        r = call("nobles.assign", {"position": pos["position"], "unit_id": uid})["data"]
+        assert r["assigned"] is True, r
+        r2 = call("nobles.assign", {"position": pos["position"], "unit_id": uid})["data"]
+        assert r2["already_assigned"] is True, r2
+        v = call("nobles.vacate", {"position": pos["position"]})["data"]
+        assert v["vacated"] is True, v
+
+
+def test_items():
+    stocks = call("items.stocks")["data"]
+    assert stocks["total_items"] > 0 and stocks["categories"], stocks
+    items = call("items.list", {"source": "in_play", "limit": 5})["data"]["items"]
+    if not items:
+        items = call("items.list", {"limit": 5})["data"]["items"]
+    assert items, "no items found"
+    iid = items[0]["id"]
+    d = call("items.detail", {"id": iid})["data"]
+    assert d["id"] == iid and isinstance(d["flags"], list), d
+    barrels = call("items.list", {"type": "BARREL", "limit": 10})["data"]
+    if barrels["items"]:
+        b0 = barrels["items"][0]
+        assert b0.get("container") is True and "empty" in b0, b0
+        bd = call("items.detail", {"id": b0["id"]})["data"]
+        assert isinstance(bd.get("contained_items"), list), bd
+        emptyb = call("items.list", {"type": "BARREL", "empty": True, "limit": 10})["data"]
+        assert emptyb["count"] <= barrels["count"], emptyb
+    before = any(f == "forbid" for f in d["flags"])
+    r = call("items.set_flag", {"id": iid, "flag": "forbid", "enabled": not before})["data"]
+    assert r["after"] == (not before), r
+    d2 = call("items.detail", {"id": iid})["data"]
+    assert ("forbid" in d2["flags"]) == (not before)
+    call("items.set_flag", {"id": iid, "flag": "forbid", "enabled": before})
+    assert not call("items.detail", {"id": 999999999}, expect_ok=False)["ok"]
+    # Owned-only filtering flags and excludes trader-flagged caravan leftovers.
+    owned = call("items.list", {"owned_only": True, "limit": 50})["data"]
+    assert owned.get("owned_only") is True and isinstance(owned.get("trader_excluded"), int), owned
+    assert all(not it.get("trader") for it in owned["items"]), owned["items"][:3]
+    alias = call("items.list", {"exclude_trader": True, "limit": 10})["data"]
+    assert alias.get("owned_only") is True, alias
+
+
+def test_military():
+    squads = call("military.squads")["data"]["squads"]
+    if not squads:
+        created = call("military.squad_create", {"name": "Test Guard"})
+        squads = call("military.squads")["data"]["squads"]
+        assert squads, f"no squad after create: {created}"
+    sid = squads[0]["id"]
+    members = {m["unit_id"] for m in squads[0]["members"]}
+    citizens = call("units.list", {"limit": 20})["data"]["units"]
+    candidate = next((u["id"] for u in citizens if u["id"] not in members), None)
+    if candidate is None:
+        return
+    a = call("military.assign", {"unit_id": candidate, "squad_id": sid})["data"]
+    assert a["added"] is True, a
+    squad = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    assert candidate in {m["unit_id"] for m in squad["members"]}, squad
+    # Barracks assignment and routine controls.
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    bx, by = find_spot(3, 3, pts, blocked, info)
+    bz = call("zone.create", {"type": "Barracks", "x": bx, "y": by, "z": z, "width": 3, "height": 3,
+                              "name": "Test Mil Barracks"})["data"]
+    ab = call("military.assign_barracks", {"squad_id": sid, "building_id": bz["id"],
+                                           "sleep": False, "train": True})["data"]
+    assert ab["assigned"] is True and ab["barracks"], ab
+    room = next(b for b in ab["barracks"] if b["building_id"] == bz["id"])
+    assert room["train"] is True and room["sleep"] is False, room
+    sq2 = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    assert any(b["building_id"] == bz["id"] and b["train"] for b in sq2["barracks"]), sq2
+    assert call("military.set_routine", {"squad_id": sid, "routine": "constant_training"})["data"]["after_index"] == 2
+    sq3 = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    assert sq3["routine_index"] == 2 and "Constant" in (sq3["routine"] or ""), sq3
+    assert call("military.set_routine", {"squad_id": sid, "routine": "ready"})["data"]["after_index"] == 3
+    assert call("military.set_routine", {"squad_id": sid, "routine": "off_duty"})["data"]["after_index"] == 0
+    assert call("military.set_routine", {"squad_id": sid, "routine": "bogus"}, expect_ok=False)["ok"] is False
+    # Clear barracks flags and remove test zone.
+    ab2 = call("military.assign_barracks", {"squad_id": sid, "building_id": bz["id"],
+                                            "sleep": False, "train": False,
+                                            "indiv_eq": False, "squad_eq": False})["data"]
+    assert ab2["assigned"] is False and ab2["barracks"] == [], ab2
+    call("zone.remove", {"id": bz["id"]})
+    u = call("military.unassign", {"unit_id": candidate})["data"]
+    assert u["removed"] is True, u
+
+
+
+def test_military_uniform_and_equip():
+    squads = call("military.squads")["data"]["squads"]
+    if not squads:
+        call("military.squad_create", {"name": "Test Guard"})
+        squads = call("military.squads")["data"]["squads"]
+    assert squads, "no squad available for uniform test"
+    sid = squads[0]["id"]
+    members = {m["unit_id"] for m in squads[0]["members"]}
+    added = None
+    if not members:
+        citizens = call("units.list", {"limit": 20})["data"]["units"]
+        candidate = next((u["id"] for u in citizens if u["id"] not in members), None)
+        assert candidate is not None, "no citizen to assign"
+        call("military.assign", {"unit_id": candidate, "squad_id": sid})
+        added = candidate
+    squad = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    assert squad["members"], squad
+    mid = squad["members"][0]["unit_id"]
+    # Create one armor piece for the equip test.
+    call("test.create_item", {"item": "ARMOR", "material": "IRON", "subtype": 1, "count": 1})
+    armors = call("items.list", {"type": "ARMOR", "name": "iron mail shirt", "limit": 500})["data"]["items"]
+    assert armors, "test armor item not found"
+    armor_id = max(i["id"] for i in armors)
+    # Bad input is loud.
+    assert call("military.set_uniform", {"squad_id": sid, "template": "No Such Template"}, expect_ok=False)["ok"] is False
+    assert call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "spoon"}, expect_ok=False)["ok"] is False
+    assert call("military.set_uniform", {"squad_id": sid}, expect_ok=False)["ok"] is False
+    # Assign the metal-armor template, locking the squad weapon to battle axe.
+    r = call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})["data"]
+    assert r["positions_updated"] >= 1 and r["weapon_subtype"] == 1, r
+    sq = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    mem = next(m for m in sq["members"] if m["unit_id"] == mid)
+    assert mem.get("uniform"), mem
+    slots = {s["slot"]: s for s in mem["uniform"]["slots"]}
+    assert 0 in slots and 6 in slots, slots
+    weapon_spec = slots[6]["specs"][0]
+    assert weapon_spec["item_type"] == "WEAPON" and weapon_spec["item_subtype"] == 1, weapon_spec
+    assert weapon_spec["indiv_choice"] == {"any": False, "melee": False, "ranged": False}, weapon_spec
+    # Assign the specific armor item.
+    e = call("military.equip", {"unit_id": mid, "item_id": armor_id})["data"]
+    assert e["equipped"] is True and e["slot"] == 0 and armor_id in e["assigned"], e
+    sq2 = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    mem2 = next(m for m in sq2["members"] if m["unit_id"] == mid)
+    slots2 = {s["slot"]: s for s in mem2["uniform"]["slots"]}
+    assert armor_id in slots2[0]["specs"][0]["assigned"], slots2[0]
+    assert armor_id in mem2["uniform"]["assigned_items"], mem2["uniform"]
+    # Re-assigning the same item is idempotent; bad targets fail loudly.
+    e2 = call("military.equip", {"unit_id": mid, "item_id": armor_id})["data"]
+    assert e2.get("already") is True, e2
+    assert call("military.equip", {"unit_id": mid, "item_id": 999999999}, expect_ok=False)["ok"] is False
+    assert call("military.equip", {"unit_id": 999999999, "item_id": armor_id}, expect_ok=False)["ok"] is False
+    # Gear upgrade: replace=true swaps the slot's assigned items.
+    call("test.create_item", {"item": "ARMOR", "material": "IRON", "subtype": 1, "count": 1})
+    armors2 = call("items.list", {"type": "ARMOR", "name": "iron mail shirt", "limit": 500})["data"]["items"]
+    armor2_id = max(i["id"] for i in armors2)
+    assert armor2_id != armor_id, (armor_id, armor2_id)
+    er = call("military.equip", {"unit_id": mid, "item_id": armor2_id, "replace": True})["data"]
+    assert er["assigned"] == [armor2_id] and armor_id in er["removed"], er
+    assert call("military.equip", {"unit_id": mid, "item_id": armor_id, "replace": "maybe"}, expect_ok=False)["ok"] is False
+    # Clear the uniform and confirm the assigned items are gone.
+    c = call("military.set_uniform", {"squad_id": sid, "clear": True})["data"]
+    assert c["cleared"] >= 1, c
+    sq3 = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+    mem3 = next(m for m in sq3["members"] if m["unit_id"] == mid)
+    assert mem3["uniform"]["slots"] == [] and mem3["uniform"]["assigned_items"] == [], mem3["uniform"]
+    assert call("military.equip", {"unit_id": mid, "item_id": armor_id}, expect_ok=False)["ok"] is False
+    if added is not None:
+        call("military.unassign", {"unit_id": added})
+
+def test_fort_vitals():
+    v = call("fort.vitals")["data"]
+    assert v["fort"] and v["date"] and v["population"]["alive"] > 0, v
+    assert "median_category" in v["happiness"] and isinstance(v["happiness"]["categories"], dict), v["happiness"]
+    assert "built" in v["beds"] and "shortfall" in v["beds"], v["beds"]
+    for k in ("drinks_items", "drinks_units", "plants_units", "empty_food_containers",
+              "wood", "boulders", "mechanisms", "finished_goods", "meals_units",
+              "food_units_total", "trader_items_excluded"):
+        assert k in v["supplies"] and isinstance(v["supplies"][k], (int, float)), (k, v["supplies"])
+    assert v["supplies"].get("own_only") is True, v["supplies"]
+    assert "jobs_total" in v["operations"] and "idle_citizens" in v["operations"], v["operations"]
+    assert "plots" in v.get("farms", {}) and "planting_jobs" in v["farms"], v.get("farms")
+    assert isinstance(v.get("labor_coverage"), dict) and "BUILD_CONSTRUCTION" in v["labor_coverage"], v.get("labor_coverage")
+    assert isinstance(v.get("warnings"), list), v.get("warnings")
+    we = v.get("work_equipment")
+    assert isinstance(we, dict) and isinstance(we.get("claims"), list), we
+    assert isinstance(we.get("burrowed_units"), list), we
+    assert "bridges" in v["defense"] and "levers" in v["defense"], v["defense"]
+    tr = v.get("trade")
+    assert isinstance(tr, dict), tr
+    for k in ("depots", "depot_count", "trader_requested", "trade_at_depot_jobs",
+              "trade_at_depot_unassigned", "broker", "caravans", "warnings"):
+        assert k in tr, (k, tr)
+    v2 = call("fort.vitals")["data"]
+    assert v2["population"]["peak"] >= v["population"]["peak"], (v, v2)
+
+
+def test_pulse():
+    call("core.pause")
+    bad = call("core.pulse", {"seconds": 1, "until": "bogus:1"}, expect_ok=False)
+    assert "unknown until condition" in (bad.get("error") or ""), bad
+    before = call("core.status")["data"]
+    assert before["paused"] is True
+    r = call("core.pulse", {"seconds": 0.4})["data"]
+    assert r["started"] is True, r
+    time.sleep(1.3)
+    after = call("core.status")["data"]
+    assert after["paused"] is True, f"pulse did not auto-pause: {after['paused']}"
+    ps = call("core.pulse_state")["data"]
+    assert ps["active"] is False and ps["reason"] == "wall_clock", ps
+    delta = after["frame_counter"] - before["frame_counter"]
+    assert 0 < delta < 120, f"pulse advanced an unexpected number of frames: {delta}"
+    # --wait + until condition: stops as soon as the condition is met.
+    src = json.dumps({"seconds": 5, "until": "jobs_empty:999999"})
+    proc = subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", src],
+                          capture_output=True, text=True, timeout=25)
+    resp = json.loads(proc.stdout)
+    assert resp.get("ok"), resp
+    assert resp.get("wait_result", {}).get("reason") == "condition", resp
+    assert resp["wait_result"].get("until_spec") == "jobs_empty:999999", resp
+    assert call("core.status")["data"]["paused"] is True
+    # A new notice bails a waiting pulse early (default bail_on_notice for until).
+    r = call("core.pulse", {"seconds": 10, "until": "job_present:999999"})["data"]
+    assert r.get("bail_on_notice") is True, r
+    call("test.announce", {"text": "EMERGENCY: someone found dead"})
+    time.sleep(0.6)
+    ps = call("core.pulse_state")["data"]
+    assert ps["active"] is False and ps["reason"] == "notice", ps
+    assert ps.get("notice") and "found dead" in ps["notice"]["text"], ps
+    assert call("core.status")["data"]["paused"] is True
+    # Clear addressed announcements by id and verify they leave the buffer.
+    call("test.announce", {"text": "CLEARME-announcement-test"})
+    anns = call("core.announcements", {"limit": 100})["data"]["announcements"]
+    hit = next((a for a in anns if "CLEARME-announcement-test" in a["text"]), None)
+    assert hit and hit.get("id") is not None, anns
+    clr = call("core.clear_announcements", {"ids": [hit["id"]], "dry_run": True})["data"]
+    assert clr["removed"] >= 1 and clr["dry_run"] is True, clr
+    clr = call("core.clear_announcements", {"text": "CLEARME-announcement-test"})["data"]
+    assert clr["removed"] >= 1 and clr["dry_run"] is False, clr
+    anns2 = call("core.announcements", {"limit": 100})["data"]["announcements"]
+    assert not any("CLEARME-announcement-test" in a["text"] for a in anns2), anns2
+    # Default non-emergency blacklist ignores routine job failures like Needs bed.
+    call("core.pulse", {"seconds": 0.5, "until": "job_present:999999"})
+    call("test.announce", {"text": "Urist cancels Construct building: Needs bed."})
+    time.sleep(1.4)
+    ps = call("core.pulse_state")["data"]
+    assert ps["active"] is False and ps["reason"] == "wall_clock", ps
+    assert call("core.status")["data"]["paused"] is True
+    # ignore_notices adds custom routine substrings.
+    call("core.pulse", {"seconds": 0.5, "until": "job_present:999999",
+                        "ignore_notices": ["found dead"]})
+    call("test.announce", {"text": "Routine notice: someone was found dead (ignored)"})
+    time.sleep(1.4)
+    ps = call("core.pulse_state")["data"]
+    assert ps["active"] is False and ps["reason"] == "wall_clock", ps
+    assert call("core.status")["data"]["paused"] is True
+
+
+def test_composite_and_loud_validation():
+    st = call("fort.status", {"limit": 3, "jobs_limit": 5})["data"]
+    for key in ("status", "vitals", "notices", "jobs", "nobles", "zones"):
+        assert key in st, (key, st.keys())
+    assert st["status"]["fort"] and "by_name" in st["jobs"], st["status"]
+    assert "active" in st["nobles"] and "vacant_active" in st["nobles"], st["nobles"]
+    # Notices include reports, and clearing removes matching entries from both.
+    call("test.announce", {"text": "REPORT-CLEAR-TEST"})
+    an = call("core.announcements", {"limit": 200, "reports_limit": 200})["data"]
+    assert any("REPORT-CLEAR-TEST" in x["text"] for x in an["announcements"]), an
+    assert any("REPORT-CLEAR-TEST" in x["text"] for x in an["reports"]), an
+    cl = call("core.clear_announcements", {"text": "REPORT-CLEAR-TEST"})["data"]
+    assert cl["removed_announcements"] >= 1 and cl["removed_reports"] >= 1, cl
+    an2 = call("core.announcements", {"limit": 200, "reports_limit": 200})["data"]
+    assert not any("REPORT-CLEAR-TEST" in x["text"] for x in an2["announcements"] + an2["reports"])
+    # all=true clears both finite buffers completely (and warns if combined).
+    call("test.announce", {"text": "ALL-CLEAR-TEST"})
+    cl_all = call("core.clear_announcements", {"all": True, "text": "ignored"})["data"]
+    assert cl_all["remaining_announcements"] == 0 and cl_all["remaining_reports"] == 0, cl_all
+    an3 = call("core.announcements", {"limit": 10, "reports_limit": 10})["data"]
+    assert an3["visible_total"] == 0 and an3["report_total"] == 0, an3
+    # Exact item type filtering; unknown types fail loudly instead of substring matching.
+    pl = call("items.list", {"type": "PLANT", "limit": 100})["data"]
+    assert all(i["type"] == "PLANT" for i in pl["items"]), pl["items"][:3]
+    pg = call("items.list", {"type": "PLANT_GROWTH", "limit": 100})["data"]
+    assert all(i["type"] == "PLANT_GROWTH" for i in pg["items"]), pg["items"][:3]
+    badt = call("items.list", {"type": "BOGUS"}, expect_ok=False)
+    assert "unknown item type" in (badt.get("error") or ""), badt
+    # Burrow assignment warns loudly about confinement side effect.
+    uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+    bname = "WarnBurrowTest" + uuid.uuid4().hex[:6]
+    call("burrow.create", {"name": bname})
+    resp = call("burrow.assign_unit", {"name": bname, "unit_id": uid})
+    assert resp.get("warnings") and "restricts" in resp["warnings"][0], resp
+    off = call("burrow.assign_unit", {"name": bname, "unit_id": uid, "enabled": False})
+    assert not off.get("warnings"), off
+    rmw = call("burrow.remove", {"name": bname})["data"]
+    assert rmw["removed"] is True, rmw
+
+
+def test_clothiers_and_trade_telemetry():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    # Clothiers definitions are supplied locally (DFHack 53.18-r1 omits the
+    # workshop from its recipe table); verify menu-like definitions and add_job.
+    x, y = find_spot(3, 3, pts, blocked, info)
+    w = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": z})["data"]
+    cid = w["id"]
+    try:
+        defs = call("workshop.list_jobs", {"building_id": cid, "filter": "silk"})["data"]
+        assert defs["count"] >= 18, defs
+        by_name = {j["name"]: j for j in defs["jobs"]}
+        assert by_name["Make silk shirt"]["job_type"] == "MakeArmor", by_name
+        assert by_name["Make silk bag"]["job_type"] == "ConstructBag", by_name
+        assert by_name["Make silk rope"]["job_type"] == "MakeChain", by_name
+        assert len(by_name["Sew silk image"]["items"]) == 2, by_name
+        pf = call("workshop.preflight", {"building_id": cid, "job": "Make silk shirt"})["data"]
+        assert pf["job_type"] == "MakeArmor" and pf["filters"], pf
+        assert pf["filters"][0]["required"].startswith("CLOTH"), pf
+        add = call("workshop.add_job", {"building_id": cid, "job": "Make silk shirt"})["data"]
+        assert add["added"] == 1 and add["job_type"] == "MakeArmor", add
+        jid = add["jobs"][0]["id"]
+        jd = call("jobs.detail", {"id": jid})["data"]
+        assert jd["job_type"] == 100 and jd.get("item_subtype") == 4, jd
+        assert any(it.get("item_type") == "CLOTH" for it in jd["required_items"]), jd
+        call("jobs.cancel", {"id": jid})
+    finally:
+        call("build.remove", {"id": cid})
+
+    # Trade depot + broker telemetry is present in vitals and fort.status.
+    x, y = find_spot(5, 5, pts, blocked, info)
+    dep = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
+    try:
+        v = call("fort.vitals")["data"]
+        tr = v["trade"]
+        assert tr["depot_count"] >= 1 and any(d["id"] == dep["id"] for d in tr["depots"]), tr
+        assert isinstance(tr["trader_requested"], bool), tr
+        assert isinstance(tr["trade_at_depot_jobs"], list), tr
+        assert isinstance(tr["trade_at_depot_unassigned"], int), tr
+        assert isinstance(tr["caravans"], list), tr
+        st = call("fort.status", {"limit": 1, "jobs_limit": 1})["data"]
+        assert "trade" in st["vitals"], st
+    finally:
+        call("build.remove", {"id": dep["id"]})
+
+    # Rock-crafts preflight must not false-negative on real non-economic stone
+    # (DFHack's isSuitableItem misfires on material flags such as hard).
+    ci = call("test.create_item", {"item": "BOULDER", "material": "MICROCLINE", "count": 1})["data"]
+    assert ci.get("created", 0) >= 1, ci
+    x, y = find_spot(3, 3, pts, blocked, info)
+    cw = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": z})["data"]
+    try:
+        pf = call("workshop.preflight", {"building_id": cw["id"], "job": "make rock crafts"})["data"]
+        assert pf["ready"] is True and pf["filters"][0]["matching_items"] >= 1, pf
+    finally:
+        call("build.remove", {"id": cw["id"]})
+
+
+def test_invalid_usage_safety():
+    """Invalid argument types, missing identifiers, and impossible targets must
+    fail loudly instead of being silently ignored or coerced into a different
+    action (safety checks for agent/human callers)."""
+    def bad(op, args, needle):
+        r = call(op, args, expect_ok=False)
+        err = (r.get("error") or "").lower()
+        assert needle.lower() in err, f"{op} args={args}: expected {needle!r}, got {err!r}"
+        return r
+
+    z = ov_z()
+    units = call("units.list", {"limit": 3})["data"]["units"]
+    assert units, "no units for invalid-usage tests"
+    uid = units[0]["id"]
+
+    # Boolean and count validation on listing/labor operations.
+    bad("units.list", {"citizens": "maybe"}, "citizens must be boolean")
+    bad("units.list", {"alive": "maybe"}, "alive must be boolean")
+    bad("units.list", {"limit": 0}, "limit must be >=")
+    bad("units.set_labor", {"id": uid, "labors": ["MINE"], "all": "maybe"}, "all must be boolean")
+    bad("units.set_labor", {"id": uid, "labors": []}, "labors must not be empty")
+    bad("units.set_labor", {"id": uid, "labors": ["NOT_A_LABOR"]}, "unknown labor")
+    bad("units.apply_preset", {"preset": "miner", "replace": "maybe"}, "replace must be boolean")
+    bad("units.apply_preset", {"preset": "miner", "unit_ids": []}, "unit_ids must not be empty")
+    bad("units.apply_preset", {"preset": "miner", "unit_ids": "1"}, "unit_ids must be an array")
+    bad("units.apply_preset", {"preset": "not_a_preset"}, "unknown preset")
+
+    # Destructive/ambiguous job and work-order operations must require a target.
+    before_orders = call("workorder.list")["data"]["count"]
+    bad("workorder.cancel", {}, "id is required")
+    bad("workorder.cancel", {"id": 9999999}, "no manager order with id")
+    assert call("workorder.list")["data"]["count"] == before_orders
+    jobs = call("jobs.list", {"limit": 5})["data"]["jobs"]
+    if jobs:
+        bad("jobs.suspend", {"id": jobs[0]["id"], "suspended": "maybe"}, "suspended must be boolean")
+    bad("jobs.list", {"limit": "bogus"}, "limit must be a number")
+    bad("jobs.list", {"manager_only": "maybe"}, "manager_only must be boolean")
+    bad("jobs.list", {"worker_id": "abc"}, "worker_id must be a number")
+
+    # Item filters/listings reject unknown enums and non-boolean switches.
+    bad("items.list", {"source": "magic"}, "source must be")
+    bad("items.list", {"category": "bogus"}, "unknown item category")
+    bad("items.list", {"forbid": "maybe"}, "forbid must be boolean")
+    bad("items.list", {"empty": "maybe"}, "empty must be boolean")
+    bad("items.list", {"in_job": "maybe"}, "in_job must be boolean")
+    bad("items.list", {"owned_only": "maybe"}, "owned_only")
+    bad("items.list", {"flag": 123}, "flag must be a string")
+    bad("items.list", {"limit": 0}, "limit must be >=")
+    bad("items.set_flag", {"id": 1, "flag": "bogus", "enabled": True}, "flag must be one of")
+    bad("items.set_flag", {"flag": "forbid"}, "exactly one of id or ids")
+    bad("workorder.cancel", {"all": True, "id": 1}, "not both")
+    bad("designate.rect", {"x": 1, "y": 1, "z": 1, "x1": 1, "width": 2, "height": 2}, "not both")
+    bad("designate.rect", {"x": 1, "y": 1, "z": 1, "width": 2}, "height")
+    bad("build.workshop", {"type": "Nope", "x": 1, "y": 1, "z": 1}, "Smelter")
+    bad("items.set_flag", {"ids": [], "flag": "forbid", "enabled": True}, "ids must not be empty")
+    bad("items.set_flag", {"ids": [1, "bad"], "flag": "forbid", "enabled": True}, "ids[2] must be a number")
+
+    # Designation/tile bounds and switches.
+    bad("designate.rect", {"mode": "bogus", "x1": 1, "y1": 1, "z1": z, "x2": 1, "y2": 1, "z2": z},
+        "unknown mode")
+    bad("designate.rect", {"mode": "mine", "x1": 1, "y1": 1, "z1": z, "x2": 1, "y2": 1, "z2": z,
+                           "dry_run": "maybe"}, "dry_run must be boolean")
+    bad("designate.rect", {"mode": "mine", "x1": 1, "y1": 1, "z1": z, "x2": 1, "y2": 1, "z2": z,
+                           "check_reachability": "maybe"}, "check_reachability must be boolean")
+    bad("designate.rect", {"mode": "mine", "x1": 1, "y1": 1, "z1": z, "x2": 1, "y2": 1, "z2": z,
+                           "priority": 0}, "priority must be >=")
+    bad("designate.list", {"x1": "bad"}, "x1 must be a number")
+    bad("designate.list", {"x1": 999999}, "x1 must be <=")
+    bad("designate.list", {"sample_limit": "bad"}, "sample_limit must be a number")
+    bad("designate.gather", {"count": 1, "dry_run": "maybe"}, "dry_run must be boolean")
+    bad("designate.gather", {"count": 1, "check_reachability": "maybe"}, "check_reachability must be boolean")
+    bad("designate.trees", {"count": 1, "dry_run": "maybe"}, "dry_run must be boolean")
+    bad("designate.trees", {"count": 1, "check_reachability": "maybe"}, "check_reachability must be boolean")
+
+    bad("world.scan", {"x1": 0, "y1": 0, "z1": z, "x2": 1, "y2": 1, "z2": z, "find": "bogus"},
+        "unknown find category")
+    bad("world.scan", {"x1": 0, "y1": 0, "z1": z, "x2": 1, "y2": 1, "z2": z, "sample_limit": -1},
+        "sample_limit must be >=")
+    bad("world.scan", {"x1": 0, "y1": 0, "z1": z, "x2": 999999, "y2": 1, "z2": z},
+        "outside the map")
+    bad("world.scan", {"x": 999999, "y": 0, "z": z, "radius": 2}, "outside the map")
+    bad("world.find_spot", {"x1": 0, "y1": 0, "z1": z, "x2": 10, "y2": 10, "z2": z,
+                            "check_reachability": "maybe"}, "check_reachability must be boolean")
+    bad("world.find_spot", {"x1": 0, "y1": 0, "z1": z, "x2": 10, "y2": 10, "z2": z, "x": "bad"},
+        "x must be a number")
+    bad("world.aquifer", {"action": "list", "x1": 0, "y1": 0, "z1": z, "x2": 999999, "y2": 1, "z2": z},
+        "outside the map")
+
+    # UI and notice wrappers.
+    bad("ui.click", {"x": 99999, "y": 99999}, "outside")
+    bad("ui.reveal", {"x": 20, "y": 20, "z": z, "center": "maybe"}, "center must be boolean")
+    bad("core.announcements", {"limit": "bogus"}, "limit must be a number")
+    bad("core.clear_announcements", {"all": "maybe"}, "all must be boolean")
+    bad("fort.status", {"limit": "bogus"}, "limit must be a number")
+    bad("fort.status", {"jobs_limit": 0}, "jobs_limit must be >=")
+    bad("core.pulse", {"default_ignore_notices": "maybe"}, "default_ignore_notices must be boolean")
+    bad("core.pulse", {"ignore_notices": [123]}, "ignore_notices[1] must be a string")
+    bad("core.pulse", {"ignore_notices": 123}, "ignore_notices must be a string or an array")
+
+    # Placement helpers must reject footprints outside the map and bad switches.
+    bad("stockpile.create", {"x": 99999, "y": 99999, "z": z, "width": 2, "height": 2,
+                             "categories": ["food"]}, "outside the map")
+    bad("stockpile.create", {"x": 0, "y": 0, "z": z, "width": 2, "height": 2,
+                             "categories": ["bogus"]}, "unknown stockpile category")
+    sps = call("stockpile.list")["data"]["stockpiles"]
+    if sps:
+        bad("stockpile.set_categories", {"id": sps[0]["id"], "categories": ["all"], "mode": "disable"},
+            "no single disable flag")
+    bad("zone.create", {"type": "Bedroom", "x": 99999, "y": 99999, "z": z, "width": 2, "height": 2},
+        "outside the map")
+    bad("zone.create", {"type": "NotAZone", "x": 0, "y": 0, "z": z, "width": 2, "height": 2},
+        "unknown civzone type")
+    bad("build.workshop", {"type": "Masons", "x": 99999, "y": 99999, "z": z}, "outside the map")
+    bad("build.list", {"type": "NotABuilding"}, "unknown building type")
+    bad("build.list", {"limit": 0}, "limit must be >=")
+    pts, blocked, info = floor_grid()
+    fx, fy = find_spot(1, 1, pts, blocked, info)
+    bad("build.workshop", {"type": "Masons", "x": fx, "y": fy, "z": z,
+                           "allow_unreachable": "maybe"}, "allow_unreachable must be boolean")
+
+    # Burrows and nobles.
+    bad("burrow.civalert", {}, "specify name")
+    bname = "SafetyTest" + uuid.uuid4().hex[:6]
+    call("burrow.create", {"name": bname})
+    try:
+        bad("burrow.add_rect", {"name": bname, "x1": 0, "y1": 0, "z1": z, "x2": 1, "y2": 1, "z2": z,
+                                "add": "maybe"}, "add must be boolean")
+        bad("burrow.add_rect", {"name": bname, "x1": 99999, "y1": 0, "z1": z, "x2": 99999, "y2": 1,
+                                "z2": z}, "outside the map")
+    finally:
+        call("burrow.remove", {"name": bname})
+    bad("nobles.list", {"vacant_only": "maybe"}, "vacant_only must be boolean")
+    nl = call("nobles.list")["data"]["assignments"]
+    if nl:
+        bad("nobles.vacate", {"position": nl[0]["position"], "assignment_id": "bad"},
+            "assignment_id must be a number")
+
+    # All valid-looking calls should still work (guards didn't over-reject).
+    assert call("items.list", {"limit": 1, "owned_only": True})["ok"]
+    assert call("units.list", {"limit": 1, "citizens": "true"})["ok"]
+    assert call("jobs.list", {"limit": 1})["ok"]
+
+
+def test_test_only_ops():
+    # These are test-profile-only and may use cheats. Deliberately avoid
+    # `reveal hell`: it opens the underworld and queues forced-pause popups.
+    r = call("test.command", {"command": "remove-stress"})
+    assert r["ok"], r
+    bad = call("test.command", {"command": "rm", "args": ["-rf", "/"]}, expect_ok=False)
+    assert not bad["ok"]
+
+
+def focus() -> str:
+    return call("core.status")["data"]["focus"]
+
+
+def leave_menus():
+    for _ in range(4):
+        if focus() == "dwarfmode/Default":
+            return
+        call("ui.press", {"key": "LEAVESCREEN"})
+        time.sleep(0.3)
+    raise AssertionError(f"could not return to the map view, focus={focus()}")
+
+
+def test_ui_input():
+    leave_menus()
+    size = call("core.status")["data"]["window"]
+    t = call("ui.text")["data"]
+    assert t["height"] == size["height"] and len(t["lines"]) == t["height"], t["height"]
+    assert call("core.status")["data"]["fort"] in t["text"], t["lines"][:3]
+    # Bottom-left toolbar button (citizens) opens the info panel.
+    call("ui.click", {"x": 2, "y": size["height"] - 2})
+    time.sleep(0.3)
+    assert focus().startswith("dwarfmode/Info"), focus()
+    leave_menus()
+    try:
+        call("ui.press", {"key": "D_PAUSE"})
+        assert call("core.status")["data"]["paused"] is False, "D_PAUSE did not unpause"
+    finally:
+        call("core.pause")
+
+
+def test_zone_assign_and_job_suspend():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    x, y = find_spot(2, 2, pts, blocked, info)
+    zone = call("zone.create", {"type": "Bedroom", "x": x, "y": y, "z": z, "width": 2, "height": 2})["data"]
+    try:
+        uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+        r = call("zone.assign_unit", {"id": zone["id"], "unit_id": uid})["data"]
+        assert r["assigned_unit_id"] == uid, r
+        listed = next(q for q in call("zone.list")["data"]["zones"] if q["id"] == zone["id"])
+        assert listed["assigned_unit_id"] == uid, listed
+        bad = call("zone.assign_unit", {"id": zone["id"], "unit_id": 9999999}, expect_ok=False)
+        assert "no unit" in bad["error"], bad
+    finally:
+        call("zone.remove", {"id": zone["id"]})
+
+    x, y = find_spot(3, 3, pts, blocked, info)
+    shop = call("build.workshop", {"type": "Masons", "x": x, "y": y, "z": z})["data"]
+    try:
+        jid = call("jobs.list", {"building_id": shop["id"]})["data"]["jobs"][0]["id"]
+        assert call("jobs.suspend", {"id": jid})["data"]["suspended"] is True
+        assert call("jobs.detail", {"id": jid})["data"]["suspended"] is True
+        assert call("jobs.suspend", {"id": jid, "suspended": False})["data"]["suspended"] is False
+    finally:
+        call("build.remove", {"id": shop["id"]})
+
+
+def test_stockpile_contents():
+    z = ov_z()
+    pos = call("units.list", {"limit": 1})["data"]["units"][0]["position"]
+    occupied = call("world.tile", pos)["data"].get("building")
+    if occupied:  # leftover fixture under the first citizen: move onto clear floor
+        x, y = find_spot(1, 1)
+        pos = {"x": x, "y": y, "z": z}
+        uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+        call("test.command", {"command": "teleport", "args": ["-unit", uid, "-x", x, "-y", y, "-z", z]})
+    sp = call("stockpile.create", {**pos, "width": 1, "height": 1, "categories": ["all"]})["data"]
+    try:
+        before = call("stockpile.contents", {"id": sp["id"]})["data"]["count"]
+        # Test items are created at the first citizen's feet, i.e. on the stockpile.
+        call("test.create_item", {"item": "BOULDER", "material": "GRANITE", "count": 1})
+        after = call("stockpile.contents", {"id": sp["id"]})["data"]
+        assert after["count"] == before + 1 == len(after["items"]), after
+        assert any(i["type"] == "BOULDER" for i in after["items"]), after
+    finally:
+        call("stockpile.remove", {"id": sp["id"]})
+
+
+def test_link_lever_and_depot_access():
+    pts, blocked, info = floor_grid()
+    z = ov_z()
+    x, y = find_spot(1, 1, pts, blocked, info)
+    lever = call("build.trap", {"type": "Lever", "x": x, "y": y, "z": z})["data"]
+    x, y = find_spot(3, 1, pts, blocked, info)
+    bridge = call("build.bridge", {"x": x, "y": y, "z": z, "width": 3, "height": 1, "direction": "up"})["data"]
+    x, y = find_spot(5, 5, pts, blocked, info)
+    depot = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
+    try:
+        early = call("build.link_lever", {"lever_id": lever["id"], "target_id": bridge["id"]}, expect_ok=False)
+        assert "fully built" in early["error"], early
+        for b in (lever, bridge):
+            assert call("test.finish_building", {"id": b["id"]})["data"]["finished"] is True
+        call("test.create_item", {"item": "TRAPPARTS", "material": "GRANITE", "count": 2})
+        link = call("build.link_lever", {"lever_id": lever["id"], "target_id": bridge["id"]})["data"]
+        assert link["target_type"] == "Bridge" and len(link["mechanisms_used"]) == 2, link
+        access = call("world.depot_access")["data"]
+        assert access["depots"] >= 1, access
+        assert isinstance(access["wagons"], bool) and isinstance(access["animals"], bool), access
+    finally:
+        # Built buildings are only queued for deconstruction; fine in the test world.
+        for b in (lever, bridge, depot):
+            call("build.remove", {"id": b["id"]})
+
+
+def test_squad_create():
+    before = len(call("military.squads")["data"]["squads"])
+    if before == 0:
+        assert call("military.squad_create", {"name": "Test Guard"})["data"]["created"] is True
+        assert len(call("military.squads")["data"]["squads"]) == 1
+    else:
+        # A test fort has one militia slot and squads cannot be removed.
+        r = call("military.squad_create", {"name": "Extra Guard"}, expect_ok=False)
+        assert "none available" in r["error"], r
+        assert len(call("military.squads")["data"]["squads"]) == before
+
+
+def test_save():
+    leave_menus()
+    before = time.time()
+    r = call("core.save")["data"]
+    assert r["requested"] is True, r
+    deadline = time.monotonic() + 60
+    saves = ROOT / "test-saves"
+    while time.monotonic() < deadline:
+        written = any(p.stat().st_mtime >= before - 1 for p in saves.rglob("world.sav"))
+        if written and call("core.status")["data"]["raw_paused"]:
+            return
+        time.sleep(0.75)
+    raise AssertionError("no new world.sav plus auto-pause within 60s of core.save")
+
+
+def test_every_op_has_a_passing_call():
+    ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
+    # squad_create can only succeed once per test world (see test_squad_create).
+    untested = ops - succeeded - {"military.squad_create"}
+    assert not untested, f"operations with no successful test call: {sorted(untested)}"
+
+
+def main() -> int:
+    leave_menus()  # an open menu blocks core.pulse and core.save
+    call("core.pause")
+    tests = [
+        ("core.status", test_core_status),
+        ("catalog", test_catalog),
+        ("world", test_world),
+        ("units", test_units),
+        ("designations", test_designations),
+        ("stockpile/zone/burrow", test_stockpile_and_zone),
+        ("build/jobs/workorders", test_build_and_jobs),
+        ("workshop brew/nobles", test_workshop_brew_and_nobles),
+        ("items", test_items),
+        ("military squad create", test_squad_create),  # before anything that creates one
+        ("military", test_military),
+        ("military uniform/equip", test_military_uniform_and_equip),
+        ("fort vitals", test_fort_vitals),
+        ("pulse auto-pause", test_pulse),
+        ("composite/loud validation", test_composite_and_loud_validation),
+        ("clothiers/trade telemetry", test_clothiers_and_trade_telemetry),
+        ("invalid usage safety", test_invalid_usage_safety),
+        ("test-only ops", test_test_only_ops),
+        ("ui input", test_ui_input),
+        ("zone assign/job suspend", test_zone_assign_and_job_suspend),
+        ("stockpile contents", test_stockpile_contents),
+        ("link lever/depot access", test_link_lever_and_depot_access),
+        ("core.save", test_save),
+        ("op coverage", test_every_op_has_a_passing_call),  # keep last
+    ]
+    for name, fn in tests:
+        check(name, fn)
+    call("core.pause")
+    print(f"\n{passed} passed, {failed} failed")
+    if failures:
+        print("\nFailures:")
+        for f in failures:
+            print(" -", f)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

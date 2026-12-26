@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+echo "URL:     $URL"
+echo "Profile: $DF_PROFILE ($CONTAINER)"
+echo "Local-only web VNC, no password."

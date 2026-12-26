@@ -1,0 +1,159 @@
+# Command cheat sheet
+
+Run from the project folder. `X Y Z` are map coordinates and `UNIT`, `BLD`, `JOB`
+and so on are ids: take real ones from your own fort.
+
+- Form: `bin/dfctl <operation> key=value ...`. Lists need quotes: `labors='["MINE"]'`.
+- Find any other operation: `bin/dfctl catalog | grep -i -A8 '"description".*WORD'`
+- `x,y` is the top-left corner. `z` is the level; a lower number is deeper.
+- **Several at once: put them in one `turn.py` call** (see `SKILL.md`), without
+  `bin/dfctl`. Run one alone only to look something up.
+
+## Look
+
+```bash
+bin/dfctl fort.vitals                          # health of the fort
+bin/dfctl fort.status                          # everything (long)
+bin/dfctl core.announcements limit=20 reports_limit=0
+bin/dfctl jobs.list type=Dig                   # leave out type= for all jobs
+bin/dfctl units.list                           # citizens and their ids
+bin/dfctl units.detail id=UNIT
+bin/dfctl build.list type=Workshop             # building ids
+bin/dfctl items.list type=BARREL empty=true owned_only=true
+bin/dfctl world.find_spot x=X y=Y z=Z radius=15 width=3 height=3
+bin/dfctl world.reachable x=X y=Y z=Z
+```
+
+## Dig and gather
+
+Priority: **1 is most urgent, 7 is least.** Use 3 for rooms, 7 for bulk stone.
+
+```bash
+bin/dfctl designate.rect mode=mine x=X y=Y z=Z width=5 height=5 priority=3
+bin/dfctl designate.rect mode=clear x1=X y1=Y z1=Z x2=X2 y2=Y2 z2=Z
+bin/dfctl designate.trees count=5
+bin/dfctl designate.gather count=20
+```
+
+Other modes: `channel upstair downstair updownstair ramp smooth engrave`.
+No preview needed: read `changed` and `skipped` in the reply. All skipped means those
+tiles are already dug or the coordinates are wrong. Use `clear` to undo.
+
+## Build
+
+Find a clear spot first with `world.find_spot`. `found: false` means there is no room
+that size nearby: dig one, or search with a larger `radius`.
+
+```bash
+bin/dfctl build.workshop type=Craftsdwarfs x=X y=Y z=Z
+bin/dfctl build.furniture type=Bed x=X y=Y z=Z       # Table Chair Door Coffin...
+bin/dfctl build.construction type=Wall x=X y=Y z=Z   # Floor Ramp ...
+bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3 crop="plump helmet"
+bin/dfctl build.farm_set_crop id=PLOT crop="plump helmet"   # then check build.list type=FarmPlot
+bin/dfctl stockpile.create x=X y=Y z=Z width=5 height=5 categories='["all"]'
+bin/dfctl zone.create type=Dormitory x=X y=Y z=Z width=5 height=5
+bin/dfctl zone.create type=Office x=X y=Y z=Z width=3 height=3 assigned_unit_id=UNIT
+bin/dfctl build.remove id=0                              # deconstruct
+```
+
+Workshops need the right labor, not just a builder: see `troubleshooting.md`.
+
+## Make things
+
+One-off job at a workshop (no manager needed):
+
+```bash
+bin/dfctl workshop.list_jobs building_id=BLD filter=barrel
+bin/dfctl workshop.preflight building_id=BLD job="make rock crafts"   # want ready: true
+bin/dfctl workshop.add_job building_id=BLD job="make rock crafts" count=3
+```
+
+Common jobs: `make rock crafts` (Craftsdwarfs), `make barrel` (Carpenters),
+`brew drink from plant` (Still). Do not use "make wooden barrel"; it is a
+different recipe with odd requirements.
+
+Standing order (needs a manager with an office):
+
+```bash
+bin/dfctl nobles.manager_status                 # want ready: true
+bin/dfctl workorder.add job=MakeBarrel amount_total=2 material_category='["wood"]'
+bin/dfctl workorder.add job=CustomReaction reaction=BREW_DRINK_FROM_PLANT amount_total=1 frequency=Daily item_conditions='[{"condition":"AtMost","value":100,"item_type":"DRINK"}]'
+bin/dfctl workorder.list
+```
+
+Raise the drink `value` as the fort grows. Use `AtMost`; `LessThan` did not trigger.
+
+## People
+
+```bash
+bin/dfctl units.set_labor id=UNIT labors='["BREWER","PLANT"]' enabled=true
+bin/dfctl units.apply_preset preset=stonecrafter unit_ids='[UNIT]'
+bin/dfctl nobles.assign position=MANAGER unit_id=UNIT
+bin/dfctl units.profile id=UNIT                  # personality, for picking soldiers
+bin/dfctl military.set_uniform squad_id=SQUAD template_id=1 weapon_subtype="battle axe"   # copy a uniform template to a squad, lock one weapon type
+bin/dfctl military.equip unit_id=UNIT item_id=ITEM   # assign a specific item to that unit's uniform slot
+```
+
+Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
+change everybody. Never turn `MINE` off on a miner; they drop the pick.
+
+## Defense and trade
+
+```bash
+bin/dfctl build.bridge x=X y=Y z=Z width=3 height=1 direction=up
+bin/dfctl build.trap type=Lever x=X y=Y z=Z name="Entry Bridge Lever"
+bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare
+bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there
+bin/dfctl build.lock_door id=DOOR locked=true            # instant
+bin/dfctl build.trade_depot x=X y=Y z=Z            # 5x5 of clear floor
+bin/dfctl world.depot_access                           # want wagons: true
+```
+
+**Bridges kill.** Check that nobody stands on or beside one before pulling its lever.
+For bartering: `grep -n -A12 "## Trade" docs/PLAYBOOK.md`.
+
+## Pause, save, clear
+
+```bash
+bin/dfctl core.pause
+bin/dfctl --wait core.save
+bin/dfctl core.clear_announcements ids='[NOTICE]'
+bin/dfctl ui.press key=LEAVESCREEN     # close a panel that blocks pulsing or saving
+```
+
+Let time pass with `turn.py`, not `core.pulse`: a raw pulse skips every "cancels"
+notice, even "Interrupted by Goblin". One day is 1200 ticks, about 12 seconds.
+
+## Ready-made turns
+
+Fill in your coordinates and ids (do the sums: `X+2` is not valid input), then
+send as one call. Combine freely.
+
+Dig a room, then furnish it:
+
+```
+designate.rect mode=mine x=X y=Y z=Z width=6 height=5 priority=3
+wait days=4 for="Dig"
+zone.create type=Dormitory x=X y=Y z=Z width=6 height=5
+build.furniture type=Bed x=X y=Y z=Z
+build.furniture type=Bed x=X+2 y=Y z=Z
+```
+
+Start brewing from nothing:
+
+```
+a = world.find_spot x=X y=Y z=Z radius=20 width=3 height=3
+still = build.workshop type=Still at=$a
+wait days=2 for="Construct Building"
+workshop.preflight building_id=$still job="brew drink from plant"
+workshop.add_job building_id=$still job="brew drink from plant" count=5
+```
+
+Keep everyone busy:
+
+```
+workshop.add_job building_id=BLD job="make rock crafts" count=5
+designate.gather count=30
+designate.trees count=5
+designate.rect mode=mine x=X2 y=Y2 z=Z width=10 height=10 priority=7
+```

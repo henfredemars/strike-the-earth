@@ -1,0 +1,16 @@
+#!/bin/bash
+# Snapshot the selected profile's save directory.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+mkdir -p "$ROOT/backups"
+STAMP=$(date +%Y%m%d-%H%M%S)
+OUT="$ROOT/backups/${DF_PROFILE}-saves-${STAMP}.tar.gz"
+# tar returns 0 or 1 (file changed while reading) are acceptable for a game save dir.
+set +e
+tar -C "$ROOT" -czf "$OUT" "$(basename "$SAVE_DIR")"
+rc=$?
+set -e
+if [ "$rc" -gt 1 ]; then echo "tar failed ($rc)" >&2; exit "$rc"; fi
+ls -lh "$OUT"

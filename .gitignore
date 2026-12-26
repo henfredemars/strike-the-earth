@@ -1,0 +1,21 @@
+# Saves and snapshots
+/saves/
+/test-saves/
+/backups/
+
+# Third-party: Dwarf Fortress, DFHack and what they generate
+/vendor/*
+!/vendor/SHA256SUMS
+/config/
+/lua/README.md
+*.tar.gz
+*.tar.bz2
+
+# Runtime output
+/logs/
+/run/
+*.log
+__pycache__/
+
+# Notes about your own forts (templates live in docs/templates/)
+/notes/

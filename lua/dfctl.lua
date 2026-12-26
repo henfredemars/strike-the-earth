@@ -1,0 +1,97 @@
+-- DFHack entry point for dfctl: execute one JSON operation request.
+-- Usage (inside container): dfhack-run dfctl <request-id>
+local args = {...}
+local id = args[1]
+if not id then
+    print('dfctl: missing request id')
+    return
+end
+
+package.path = '/opt/df/dfhack-config/scripts/?.lua;/opt/df/dfhack-config/scripts/?/init.lua;'
+    .. package.path
+
+-- Hot-reload operation modules on every call; keep only the pulse state.
+for k in pairs(package.loaded) do
+    if tostring(k):match('^dfctl%.') and k ~= 'dfctl.pulse' then
+        package.loaded[k] = nil
+    end
+end
+local util = require('dfctl.util')
+local run_dir = '/opt/df-run'
+local req_path = ('%s/req-%s.json'):format(run_dir, id)
+local res_path = ('%s/res-%s.json'):format(run_dir, id)
+
+local function finish(resp)
+    resp.id = id
+    local ok, encoded = pcall(util.json.encode, resp)
+    if not ok or type(encoded) ~= 'string' then
+        encoded = util.json.encode({
+            id = id,
+            ok = false,
+            error = 'failed to encode response: ' .. tostring(encoded),
+        })
+    end
+    util.write_file(res_path, encoded .. '\n')
+    print(('dfctl %s %s'):format(id, resp.ok and 'ok' or 'error'))
+end
+
+local ok_req, req = pcall(util.read_json, req_path)
+if not ok_req or type(req) ~= 'table' then
+    finish({ ok = false, error = 'cannot read request: ' .. tostring(req) })
+    return
+end
+
+local opname = tostring(req.op or '')
+local registry = require('dfctl.registry')
+local op = registry.ops[opname]
+if not op then
+    finish({ ok = false, op = opname, error = 'unknown operation: ' .. opname })
+    return
+end
+
+local test_mode = (os.getenv('DF_TEST_MODE') == '1')
+if op.test_only and not test_mode then
+    finish({ ok = false, op = opname, error = 'operation is only available in the disposable test profile' })
+    return
+end
+
+local ctx = {
+    id = id,
+    op = opname,
+    meta = op,
+    test_mode = test_mode,
+    warnings = {},
+}
+function ctx.warn(msg)
+    ctx.warnings[#ctx.warnings + 1] = tostring(msg)
+end
+
+local started = os.clock()
+local packed = table.pack(xpcall(function()
+    return op.run(req.args or {}, ctx)
+end, debug.traceback))
+
+local resp = { op = opname }
+if not packed[1] then
+    resp.ok = false
+    local tb = tostring(packed[2])
+    resp.error = tb:match('^([^\n]*)') or tb
+    resp.trace = tb
+else
+    local data, err, details = packed[2], packed[3], packed[4]
+    if data == nil then
+        resp.ok = false
+        resp.error = tostring(err or 'operation failed')
+        if details ~= nil then resp.details = details end
+    elseif type(data) == 'table' and data.ok == false and data.error ~= nil and data.data == nil then
+        resp.ok = false
+        resp.error = tostring(data.error)
+        if data.details ~= nil then resp.details = data.details end
+    else
+        resp.ok = true
+        resp.data = data
+    end
+end
+if #ctx.warnings > 0 then resp.warnings = ctx.warnings end
+resp.elapsed_ms = math.floor((os.clock() - started) * 1000 + 0.5)
+finish(resp)

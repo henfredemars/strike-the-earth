@@ -1,0 +1,37 @@
+#!/bin/bash
+# Stop the Dwarf Fortress container, saving first when a fort is loaded.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [ "${1:-}" = "--profile" ] && [ -n "${2:-}" ]; then
+    export DF_PROFILE=$2
+fi
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+
+if ! podman container exists "$CONTAINER" 2>/dev/null; then
+    echo "no container named $CONTAINER"
+    exit 0
+fi
+if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" != true ]; then
+    echo "$CONTAINER is already stopped"
+    exit 0
+fi
+
+# If a fort is loaded, request a save through dfctl. core.save unpauses briefly
+# (DFHack's quicksave needs the game running) and auto-pauses after the save.
+if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 core.status 2>/dev/null | grep -q '"fortress_mode": true'; then
+    before=$(date +%s)
+    if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 10 core.save >/dev/null 2>&1; then
+        for _ in $(seq 1 35); do
+            if find "$SAVE_DIR" -name 'world.sav' -newermt "@$before" 2>/dev/null | grep -q .; then
+                # Save file exists; wait for the post-save auto-pause (or stop anyway).
+                if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 3 core.status 2>/dev/null | grep -q '"paused": true'; then
+                    break
+                fi
+            fi
+            sleep 1
+        done
+    fi
+fi
+podman stop -t 10 "$CONTAINER" >/dev/null 2>&1 || podman kill "$CONTAINER" >/dev/null 2>&1 || true
+echo "stopped $CONTAINER"

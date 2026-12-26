@@ -1,0 +1,694 @@
+-- Direct workshop task queueing using DFHack's own job definitions
+-- (dfhack.workshops.getJobs), including the correct job_item filters for each
+-- recipe so production does not bypass materials or tools.
+local util = require('dfctl.util')
+local M = {}
+
+local function is_trader_item(item)
+    local ok, v = pcall(function() return item.flags.trader end)
+    return ok and v == true
+end
+
+local function craft_special_defs(b)
+    if b:getType() ~= df.building_type.Workshop then return {} end
+    local st = b:getSubtype()
+    if st == df.workshop_type.Craftsdwarfs then
+        return {
+            {
+                name = 'make rock crafts',
+                items = { {
+                    item_type = df.item_type.BOULDER, item_subtype = -1,
+                    mat_type = 0, mat_index = -1, quantity = 1,
+                    vector_id = df.job_item_vector_id.BOULDER,
+                    flags2 = { non_economic = true },
+                    flags3 = { hard = true },
+                } },
+                job_fields = {
+                    job_type = df.job_type.MakeCrafts,
+                    mat_type = 0,
+                    material_category = { stone = true },
+                },
+            },
+        }
+    end
+    return {}
+end
+
+local function clothier_defs(b)
+    if b:getType() ~= df.building_type.Workshop
+        or b:getSubtype() ~= df.workshop_type.Clothiers then
+        return {}
+    end
+    -- DFHack 53.18-r1 has no Clothiers entry in dfhack.workshops.getJobs, so
+    -- build the same direct-job definitions the Clothier's Shop menu offers:
+    -- cloth/silk/yarn material categories feed CLOTH item filters; armor-like
+    -- clothing uses MakeArmor/MakeHelm/MakePants/MakeGloves/MakeShoes with
+    -- the matching itemdef subtype, while bag/rope use ConstructBag/MakeChain.
+    local mats = {
+        { key = 'cloth', label = 'cloth' },
+        { key = 'silk',  label = 'silk' },
+        { key = 'yarn',  label = 'yarn' },
+    }
+    local items = {
+        { label = 'bag',           kind = 'bag' },
+        { label = 'cap',           kind = 'helm',    subtype = 1 },
+        { label = 'cloak',         kind = 'armor',   subtype = 5 },
+        { label = 'coat',          kind = 'armor',   subtype = 3 },
+        { label = 'dress',         kind = 'armor',   subtype = 10 },
+        { label = 'hood',          kind = 'helm',    subtype = 2 },
+        { label = 'loincloth',     kind = 'pants',   subtype = 3 },
+        { label = 'robe',          kind = 'armor',   subtype = 11 },
+        { label = 'rope',          kind = 'rope' },
+        { label = 'shirt',         kind = 'armor',   subtype = 4 },
+        { label = 'trousers',      kind = 'pants',   subtype = 0 },
+        { label = 'tunic',         kind = 'armor',   subtype = 6 },
+        { label = 'vest',          kind = 'armor',   subtype = 9 },
+        { label = 'pair of %s gloves',  kind = 'gloves',  subtype = 1, plural = true },
+        { label = 'pair of %s mittens', kind = 'gloves',  subtype = 2, plural = true },
+        { label = 'pair of %s shoes',   kind = 'shoes',   subtype = 0, plural = true },
+        { label = 'pair of %s socks',   kind = 'shoes',   subtype = 5, plural = true },
+    }
+    local kind_job = {
+        armor = df.job_type.MakeArmor,
+        helm = df.job_type.MakeHelm,
+        pants = df.job_type.MakePants,
+        gloves = df.job_type.MakeGloves,
+        shoes = df.job_type.MakeShoes,
+        bag = df.job_type.ConstructBag,
+        rope = df.job_type.MakeChain,
+    }
+    local cloth_item = {
+        item_type = df.item_type.CLOTH,
+        item_subtype = -1,
+        mat_type = -1,
+        mat_index = -1,
+        quantity = 10000,
+        min_dimension = 10000,
+        vector_id = df.job_item_vector_id.CLOTH,
+    }
+    local defs = {}
+    for _, mat in ipairs(mats) do
+        for _, item in ipairs(items) do
+            local label = item.plural and string.format(item.label, mat.label) or (mat.label .. ' ' .. item.label)
+            local jf = {
+                job_type = kind_job[item.kind],
+                material_category = { [mat.key] = true },
+            }
+            if item.subtype then jf.item_subtype = item.subtype end
+            defs[#defs + 1] = {
+                name = 'Make ' .. label,
+                items = { cloth_item },
+                job_fields = jf,
+            }
+        end
+        defs[#defs + 1] = {
+            name = 'Sew ' .. mat.label .. ' image',
+            items = {
+                {
+                    item_type = -1, item_subtype = -1, mat_type = -1, mat_index = -1,
+                    quantity = 1, vector_id = df.job_item_vector_id.IN_PLAY,
+                    flags1 = { empty = true }, flags2 = { sewn_imageless = true },
+                },
+                cloth_item,
+            },
+            job_fields = {
+                job_type = df.job_type.SewImage,
+                material_category = { [mat.key] = true },
+            },
+        }
+    end
+    return defs
+end
+
+local function patch_known_defs(b, defs)
+    -- DFHack 53.18-r1 workshops.lua names the mechanism item type
+    -- df.item_type.MECHANISM (nil; the real enum is TRAPPARTS), leaving that
+    -- filter unconstrained so any item could satisfy the traction bench job.
+    if b:getType() == df.building_type.Workshop
+        and b:getSubtype() == df.workshop_type.Mechanics then
+        for _, d in pairs(defs) do
+            if d.name == 'construct traction bench' and type(d.items) == 'table' then
+                local f = d.items[2]
+                if f and (f.item_type == nil or f.item_type < 0) and df.item_type.TRAPPARTS then
+                    f.item_type = df.item_type.TRAPPARTS
+                    if not f.vector_id or f.vector_id == 0 then
+                        f.vector_id = df.job_item_vector_id.TRAPPARTS
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function job_defs_for(b)
+    local ok, defs = pcall(function()
+        return require('dfhack.workshops').getJobs(b:getType(), b:getSubtype(), b:getCustomType())
+    end)
+    if not ok then return nil, 'cannot load workshop job definitions: ' .. tostring(defs) end
+    if not defs then return nil, 'no job definitions for this building type' end
+    patch_known_defs(b, defs)
+    for _, d in ipairs(craft_special_defs(b)) do
+        defs[#defs + 1] = d
+    end
+    for _, d in ipairs(clothier_defs(b)) do
+        defs[#defs + 1] = d
+    end
+    return defs
+end
+
+local function def_job_type_name(def)
+    local jt = def.job_fields and def.job_fields.job_type
+    if not jt then return nil end
+    return tostring(df.job_type[jt])
+end
+
+local function def_items_summary(def, defaults)
+    local out = {}
+    for _, f in ipairs(def.items or {}) do
+        local parts = {}
+        if f.item_type and f.item_type >= 0 then
+            parts[#parts + 1] = tostring(df.item_type[f.item_type])
+        end
+        if f.vector_id and f.vector_id ~= 0 then
+            parts[#parts + 1] = 'vec=' .. tostring(df.job_item_vector_id[f.vector_id] or f.vector_id)
+        end
+        local flags = {}
+        for _, key in ipairs({ 'flags1', 'flags2', 'flags3' }) do
+            if type(f[key]) == 'table' then
+                for k, v in pairs(f[key]) do
+                    if v == true then flags[#flags + 1] = k end
+                end
+            end
+        end
+        if #flags > 0 then parts[#parts + 1] = 'flags=' .. table.concat(flags, '+') end
+        parts[#parts + 1] = 'qty=' .. tostring(f.quantity or 1)
+        out[#out + 1] = table.concat(parts, ' ')
+    end
+    return out
+end
+
+local function find_workshop(id)
+    local all = df.global.world.buildings.all
+    for i = 0, #all - 1 do
+        local b = all[i]
+        if b and b.id == id then
+            local t = b:getType()
+            if t == df.building_type.Workshop or t == df.building_type.Furnace then return b end
+            return nil, 'building is not a workshop/furnace: ' .. tostring(df.building_type[t])
+        end
+    end
+    return nil, 'no building with id ' .. id
+end
+
+local function set_job_item_fields(ji, f)
+    local scalar = {
+        item_type = -1, item_subtype = -1, mat_type = -1, mat_index = -1,
+        quantity = 1, vector_id = 0, metal_ore = -1, min_dimension = -1,
+        has_tool_use = -1, reaction_class = '', has_material_reaction_product = '',
+        reaction_id = -1, reagent_index = -1,
+    }
+    for k, default in pairs(scalar) do
+        local v = f[k]
+        if v == nil then v = default end
+        pcall(function() ji[k] = v end)
+    end
+    for _, key in ipairs({ 'flags1', 'flags2', 'flags3', 'flags4', 'flags5' }) do
+        local ft = f[key]
+        if type(ft) == 'table' then
+            for k, v in pairs(ft) do pcall(function() ji[key][k] = v end) end
+        end
+    end
+end
+
+local function make_job_item(f)
+    local ji = df.job_item:new()
+    set_job_item_fields(ji, f)
+    return ji
+end
+
+local function workshop_reachable(b)
+    local bx, by, bz
+    pcall(function() bx, by, bz = b.centerx, b.centery, b.z end)
+    if not bx then pcall(function() bx, by, bz = b.x1, b.y1, b.z end) end
+    if bx and bz then
+        return util.reachable_from_fort({ x = bx, y = by, z = bz })
+    end
+    return nil
+end
+
+local function filter_flag(f, name)
+    for _, key in ipairs({ 'flags1', 'flags2', 'flags3', 'flags4', 'flags5' }) do
+        if type(f[key]) == 'table' and f[key][name] == true then return true end
+    end
+    return false
+end
+
+local function is_container_type(t)
+    return t == 'BARREL' or t == 'POT' or t == 'BIN' or t == 'BAG'
+        or t == 'BUCKET' or t == 'CAGE' or t == 'BACKPACK' or t == 'QUIVER' or t == 'FLASK'
+end
+
+local function item_matches_filter(item, f, ji)
+    if item.flags.forbid or item.flags.dump or item.flags.in_job then return false end
+    local itype = item:getType()
+    local tname = tostring(df.item_type[itype])
+    if f.item_type and f.item_type >= 0 then
+        if itype ~= f.item_type then return false end
+    elseif f.vector_id and f.vector_id ~= 0 then
+        local vn = tostring(df.job_item_vector_id[f.vector_id] or '')
+        local vmap = { WOOD = 'WOOD', PLANT = 'PLANT', BOULDER = 'BOULDER', BAR = 'BAR',
+            BLOCKS = 'BLOCKS', CLOTH = 'CLOTH', THREAD = 'THREAD', LEATHER = 'SKIN' }
+        local want = vmap[vn]
+        if want and tname ~= want then return false end
+    end
+    if f.item_subtype and f.item_subtype ~= -1 then
+        local ok, sub = pcall(function() return item:getSubtype() end)
+        if not ok or sub ~= f.item_subtype then return false end
+    end
+    -- Some item types (e.g. raw fish/vermin, certain tools) have no material
+    -- fields. Read them defensively instead of indexing item.mat_type blindly.
+    local mt, mi = nil, nil
+    local ok_im = pcall(function() mt, mi = item.mat_type, item.mat_index end)
+    if ok_im then
+        pcall(function() mt, mi = item:getActualMaterial(), item:getActualMaterialIndex() end)
+    end
+    if f.mat_type and f.mat_type ~= -1 then
+        if mt == nil or mt ~= f.mat_type then return false end
+        if f.mat_index and f.mat_index ~= -1 and mi ~= f.mat_index then return false end
+    end
+    if filter_flag(f, 'unrotten') then
+        local ok, rotten = pcall(function() return item.flags.rotten == true end)
+        if ok and rotten then return false end
+    end
+    local container_cache = nil
+    local function contained_count()
+        if container_cache == nil then
+            local ok, items = pcall(dfhack.items.getContainedItems, item)
+            container_cache = (ok and type(items) == 'table') and #items or 0
+        end
+        return container_cache
+    end
+    if filter_flag(f, 'empty') then
+        if not is_container_type(tname) or contained_count() > 0 then return false end
+    end
+    if filter_flag(f, 'food_storage') then
+        if tname ~= 'BARREL' and tname ~= 'POT' then return false end
+    end
+    if f.has_tool_use and f.has_tool_use ~= -1 then
+        local ok, res = pcall(function() return item:hasToolUse(f.has_tool_use) end)
+        if not ok or not res then return false end
+    end
+    -- Material flags need the actual item's material; DFHack's
+    -- isSuitableItem(ji, type, subtype) instead uses whatever material is
+    -- stored on the filter itself (usually -1/0), which rejected real stone
+    -- boulders for "hard" boulders. Prefer isSuitableMaterial with the item's
+    -- real material and handle a few flags DFHack 53.18-r1 either gets wrong
+    -- for this version (plant on wood) or ignores (edged, wood, stone, ...).
+    local decoded = nil
+    if mt ~= nil then
+        local okmi, d = pcall(dfhack.matinfo.decode, mt, mi)
+        if okmi then decoded = d end
+    end
+    local function mflag(name)
+        if not decoded then return false end
+        local ok, v = pcall(function() return decoded.material and decoded.material.flags[name] == true end)
+        return ok and v or false
+    end
+    if filter_flag(f, 'plant') then
+        local okp, is_plant = pcall(function()
+            return decoded and (decoded.plant ~= nil or tostring(decoded.mode):lower() == 'plant')
+        end)
+        if not (okp and (is_plant or mflag('WOOD') or mflag('STRUCTURAL_PLANT_MAT'))) then return false end
+    end
+    for _, pair in ipairs({
+        { 'silk', 'SILK' }, { 'yarn', 'YARN' }, { 'leather', 'LEATHER' },
+        { 'bone', 'BONE' }, { 'shell', 'SHELL' }, { 'horn', 'HORN' },
+        { 'pearl', 'PEARL' }, { 'soap', 'SOAP' }, { 'ivory_tooth', 'TOOTH' },
+        { 'hard', 'ITEMS_HARD' }, { 'metal', 'IS_METAL' },
+        { 'stone', 'IS_STONE' }, { 'wood', 'WOOD' }, { 'gem', 'IS_GEM' },
+    }) do
+        if filter_flag(f, pair[1]) and not mflag(pair[2]) then return false end
+    end
+    if filter_flag(f, 'dyeable') or filter_flag(f, 'dyed') or filter_flag(f, 'sewn_imageless') then
+        if not (mflag('THREAD_PLANT') or mflag('SILK') or mflag('YARN')) then return false end
+    end
+    if filter_flag(f, 'edged') then
+        local has_edge = false
+        pcall(function()
+            local def = dfhack.items.getSubtypeDef(itype, item:getSubtype())
+            if def then
+                if def.attacks then
+                    for i = 0, #def.attacks - 1 do
+                        if def.attacks[i].edged then has_edge = true; break end
+                    end
+                end
+                if not has_edge and def.edged then has_edge = true end
+            end
+        end)
+        if not has_edge then return false end
+    end
+    if filter_flag(f, 'on_ground') and not item.flags.on_ground then return false end
+    if filter_flag(f, 'non_artifact') and item.flags.artifact then return false end
+    if filter_flag(f, 'crafted_artifact') and not item.flags.artifact then return false end
+    if ji then
+        -- Clear the flags we verified above so DFHack's matcher (which has
+        -- version quirks for plant/edged) only sees the remaining flags.
+        local saved = {}
+        local function clear_flag(field, name)
+            if f[field] and f[field][name] ~= nil then
+                local ok, val = pcall(function() return ji[field][name] end)
+                if ok then
+                    saved[#saved + 1] = { field, name, val }
+                    pcall(function() ji[field][name] = false end)
+                end
+            end
+        end
+        for _, p in ipairs({
+            { 'flags2', 'plant' }, { 'flags2', 'silk' }, { 'flags2', 'yarn' },
+            { 'flags2', 'leather' }, { 'flags2', 'bone' }, { 'flags2', 'shell' },
+            { 'flags2', 'horn' }, { 'flags2', 'pearl' }, { 'flags2', 'soap' },
+            { 'flags2', 'ivory_tooth' }, { 'flags2', 'dyeable' }, { 'flags2', 'dyed' },
+            { 'flags2', 'sewn_imageless' }, { 'flags3', 'hard' }, { 'flags3', 'edged' },
+            { 'flags3', 'wood' }, { 'flags3', 'stone' }, { 'flags3', 'metal' },
+            { 'flags3', 'gem' }, { 'flags3', 'on_ground' },
+            { 'flags3', 'non_artifact' }, { 'flags3', 'crafted_artifact' },
+        }) do
+            clear_flag(p[1], p[2])
+        end
+        local okm, mat_ok = true, true
+        if mt ~= nil then
+            okm, mat_ok = pcall(function() return dfhack.job.isSuitableMaterial(ji, mt, mi, itype) end)
+        else
+            okm, mat_ok = pcall(function() return dfhack.job.isSuitableMaterial(ji, -1, -1, itype) end)
+        end
+        -- Restore flags on the template job_item for the next item scan.
+        for _, s in ipairs(saved) do pcall(function() ji[s[1]][s[2]] = s[3] end) end
+        if okm and mat_ok == false then return false end
+    end
+    return true
+end
+
+local function material_category_matches(item, job_fields)
+    if not job_fields or type(job_fields.material_category) ~= 'table' then return true end
+    local cat = job_fields.material_category
+    local any = false
+    for _, v in pairs(cat) do if v == true then any = true; break end end
+    if not any then return true end
+    local okmt, mt = pcall(function() return item:getActualMaterial() end)
+    local okmi, mi = pcall(function() return item:getActualMaterialIndex() end)
+    if not okmt or not okmi then return false end
+    local okd, d = pcall(dfhack.matinfo.decode, mt, mi)
+    if not okd or not d or not d.material then return false end
+    local flags = d.material.flags
+    local function mf(n)
+        local ok, v = pcall(function() return flags[n] == true end)
+        return ok and v
+    end
+    local recognized, matched = false, false
+    for k, v in pairs(cat) do
+        if v == true then
+            if k == 'cloth' then recognized = true; if mf('THREAD_PLANT') then matched = true end
+            elseif k == 'silk' then recognized = true; if mf('SILK') then matched = true end
+            elseif k == 'yarn' then recognized = true; if mf('YARN') then matched = true end
+            elseif k == 'leather' then recognized = true; if mf('LEATHER') then matched = true end
+            elseif k == 'wood' or k == 'wood2' then recognized = true; if mf('WOOD') then matched = true end
+            elseif k == 'bone' then recognized = true; if mf('BONE') then matched = true end
+            elseif k == 'shell' then recognized = true; if mf('SHELL') then matched = true end
+            elseif k == 'soap' then recognized = true; if mf('SOAP') then matched = true end
+            elseif k == 'tooth' then recognized = true; if mf('TOOTH') then matched = true end
+            elseif k == 'horn' then recognized = true; if mf('HORN') then matched = true end
+            elseif k == 'pearl' then recognized = true; if mf('PEARL') then matched = true end
+            elseif k == 'metal' then recognized = true; if mf('IS_METAL') then matched = true end
+            elseif k == 'plant' then
+                recognized = true
+                if mf('STRUCTURAL_PLANT_MAT') or mf('SEED_MAT') or mf('THREAD_PLANT')
+                    or mf('ALCOHOL_PLANT') or mf('POWDER_MISC_PLANT')
+                    or mf('LIQUID_MISC_PLANT') or mf('WOOD') then matched = true end
+            else
+                return true -- unknown category bit: avoid false negatives
+            end
+        end
+    end
+    return not recognized or matched
+end
+
+local function preflight_def(def, opts)
+    opts = opts or {}
+    local exclude_trader = opts.exclude_trader ~= false
+    local summaries = def_items_summary(def)
+    local filters = {}
+    local warnings = {}
+    local ready = true
+    local trader_excluded = 0
+    for idx, f in ipairs(def.items or {}) do
+        local ji = make_job_item(f)
+        local count, ids = 0, {}
+        local all = df.global.world.items.all
+        for i = 0, #all - 1 do
+            local item = all[i]
+            if item then
+                if material_category_matches(item, def.job_fields) then
+                    if exclude_trader and is_trader_item(item) then
+                        if item_matches_filter(item, f, ji) then trader_excluded = trader_excluded + 1 end
+                    elseif item_matches_filter(item, f, ji) then
+                        count = count + 1
+                        if #ids < 5 then ids[#ids + 1] = item.id end
+                    end
+                end
+            end
+        end
+        local req = summaries[idx] or 'unknown requirement'
+        filters[#filters + 1] = {
+            index = idx,
+            required = req,
+            quantity = f.quantity or 1,
+            matching_items = count,
+            sample_ids = ids,
+        }
+        if count == 0 then
+            ready = false
+            warnings[#warnings + 1] = 'no available item matches required filter: ' .. req
+                .. ' (job may wait or auto-cancel until one is available)'
+        end
+    end
+    return {
+        ready = ready, filters = filters, warnings = warnings,
+        exclude_trader = exclude_trader, trader_items_excluded = trader_excluded,
+    }
+end
+
+local function add_job_from_def(b, def)
+    if #b.jobs >= 10 then return nil, 'workshop queue is full (10 jobs)' end
+    local job = dfhack.job.createLinked()
+    local ok, err = pcall(function()
+        job.job_type = def.job_fields.job_type
+        for k, v in pairs(def.job_fields) do
+            if k ~= 'job_type' then
+                if k == 'material_category' and type(v) == 'table' then
+                    for mk, mv in pairs(v) do
+                        pcall(function() job.material_category[mk] = mv end)
+                    end
+                else
+                    pcall(function() job[k] = v end)
+                end
+            end
+        end
+        for _, f in ipairs(def.items or {}) do
+            job.job_items.elements:insert('#', make_job_item(f))
+        end
+    end)
+    if not ok then
+        pcall(dfhack.job.removeJob, job)
+        return nil, 'failed to build job: ' .. tostring(err)
+    end
+    local assigned = false
+    if b:getType() == df.building_type.Workshop then
+        assigned = dfhack.job.assignToWorkshop(job, b)
+    elseif b:getType() == df.building_type.Furnace then
+        if #b.jobs < 10 then
+            local okref = pcall(function()
+                local ref = df.general_ref_building_holderst:new()
+                ref.building_id = b.id
+                job.general_refs:insert('#', ref)
+                b.jobs:insert('#', job)
+            end)
+            assigned = okref
+        end
+    end
+    if not assigned then
+        pcall(dfhack.job.removeJob, job)
+        return nil, 'workshop refused the job (queue full or invalid)'
+    end
+    local holder = dfhack.job.getHolder(job)
+    local out = {
+        id = job.id,
+        type = tostring(df.job_type[job.job_type]),
+        name = (function() local c; pcall(function() c = df.job_type.attrs[job.job_type].caption end); return c and util.utf8(c) or nil end)(),
+        building_id = b.id,
+        held = holder ~= nil and holder.id == b.id,
+        required_items = def_items_summary(def),
+    }
+    out.workshop_reachable = workshop_reachable(b)
+    return out
+end
+
+local function resolve_def(defs, selector)
+    -- selector may be numeric index or a case-insensitive name/job type.
+    local num = tonumber(selector)
+    if num and defs[num] then return defs[num], num end
+    local want = tostring(selector):lower():gsub('_', ' ')
+    local by_type = nil
+    for idx, def in pairs(defs) do
+        if def.name and def.name:lower() == want then return def, idx end
+        local jt = def_job_type_name(def)
+        if selector == jt then by_type = by_type or { def, idx } end
+    end
+    if by_type then return by_type[1], by_type[2] end
+    return nil, nil
+end
+
+M["workshop.list_jobs"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.building_id, 'building_id', { min = 0 })
+    if not id then return nil, e end
+    local b, berr = find_workshop(id)
+    if not b then return nil, berr end
+    local defs, derr = job_defs_for(b)
+    if not defs then return nil, derr end
+    local filter = args.filter and tostring(args.filter):lower() or nil
+    local out = {}
+    for idx, def in pairs(defs) do
+        local name = def.name and util.utf8(def.name) or nil
+        local jt = def_job_type_name(def)
+        local keep = true
+        if filter then
+            local hit = (name and name:lower():find(filter, 1, true))
+                or (jt and jt:lower():find(filter, 1, true))
+                or (args.filter and tostring(args.filter) == tostring(jt))
+            if not hit then keep = false end
+        end
+        if keep then
+            out[#out + 1] = {
+                id = idx,
+                name = name,
+                job_type = jt,
+                job_type_id = def.job_fields and def.job_fields.job_type or nil,
+                material_category = def.job_fields and def.job_fields.mat_type or nil,
+                items = def_items_summary(def),
+            }
+        end
+    end
+    table.sort(out, function(a, b) return (a.name or '') < (b.name or '') end)
+    return {
+        building_id = id,
+        building_type = tostring(df.building_type[b:getType()]),
+        workshop_type = b:getType() == df.building_type.Workshop and tostring(df.workshop_type[b:getSubtype()]) or tostring(df.furnace_type[b:getSubtype()]),
+        count = #out,
+        jobs = out,
+    }
+end
+
+M["workshop.add_job"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.building_id, 'building_id', { min = 0 })
+    if not id then return nil, e end
+    local b, berr = find_workshop(id)
+    if not b then return nil, berr end
+    local selector = args.job or args.name
+    if selector == nil then return nil, 'job name, job type, or index is required (see workshop.list_jobs)' end
+    local count, ce = util.integer(args.count or 1, 'count', { min = 1, max = 10 })
+    if not count then return nil, ce end
+    local raw_exclude = args.exclude_trader
+    if raw_exclude == nil then raw_exclude = args.owned_only end
+    local exclude_trader = util.bool(raw_exclude, true)
+    if exclude_trader == nil then return nil, 'exclude_trader/owned_only must be boolean' end
+    local defs, derr = job_defs_for(b)
+    if not defs then return nil, derr end
+    local def, key = resolve_def(defs, selector)
+    if not def then
+        local names = {}
+        for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end
+        table.sort(names)
+        return nil, ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
+    end
+    if #b.jobs + count > 10 then
+        return nil, ('workshop queue has %d/10 jobs; cannot add %d more'):format(#b.jobs, count)
+    end
+    local preflight = preflight_def(def, { exclude_trader = exclude_trader })
+    preflight.workshop_reachable = workshop_reachable(b)
+    for _, w in ipairs(preflight.warnings) do ctx.warn(w) end
+    local created = {}
+    for _ = 1, count do
+        local job, jerr = add_job_from_def(b, def)
+        if not job then
+            -- Roll back any jobs from this call to keep the operation atomic.
+            for _, made in ipairs(created) do
+                local node = df.global.world.jobs.list.next
+                while node do
+                    local nxt = node.next
+                    if node.item and node.item.id == made.id then
+                        pcall(dfhack.job.removeJob, node.item)
+                        break
+                    end
+                    node = nxt
+                end
+            end
+            return nil, jerr
+        end
+        created[#created + 1] = job
+    end
+    local bx, by, bz
+    pcall(function() bx, by, bz = b.centerx, b.centery, b.z end)
+    if not bx then pcall(function() bx, by, bz = b.x1, b.y1, b.z end) end
+    return {
+        building_id = id,
+        job_name = def.name and util.utf8(def.name) or nil,
+        job_type = def_job_type_name(def),
+        key = key,
+        added = #created,
+        jobs = created,
+        preflight = preflight,
+        revealed = (bx and bz) and util.auto_reveal(args, { x = bx, y = by, z = bz }) or nil,
+    }
+end
+
+M["workshop.preflight"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.building_id, 'building_id', { min = 0 })
+    if not id then return nil, e end
+    local b, berr = find_workshop(id)
+    if not b then return nil, berr end
+    local selector = args.job or args.name
+    if selector == nil then return nil, 'job name, job type, or index is required (see workshop.list_jobs)' end
+    local raw_exclude = args.exclude_trader
+    if raw_exclude == nil then raw_exclude = args.owned_only end
+    local exclude_trader = util.bool(raw_exclude, true)
+    if exclude_trader == nil then return nil, 'exclude_trader/owned_only must be boolean' end
+    local defs, derr = job_defs_for(b)
+    if not defs then return nil, derr end
+    local def, key = resolve_def(defs, selector)
+    if not def then
+        local names = {}
+        for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end
+        table.sort(names)
+        return nil, ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
+    end
+    local preflight = preflight_def(def, { exclude_trader = exclude_trader })
+    preflight.building_id = id
+    preflight.key = key
+    preflight.job_name = def.name and util.utf8(def.name) or nil
+    preflight.job_type = def_job_type_name(def)
+    preflight.workshop_reachable = workshop_reachable(b)
+    return preflight
+end
+
+M._meta = {
+    ["workshop.list_jobs"] = { read = true, description = "List jobs available at a workshop/furnace with their required item filters; optional filter substring matches job name/type", params = { "building_id", "filter" } },
+    ["workshop.add_job"] = { read = false, description = "Queue a job at a specific workshop/furnace using DFHack's native recipe filters; returns a material preflight and warns when no candidate items exist; exclude_trader defaults true", params = { "building_id", "job", "count", "exclude_trader" } },
+    ["workshop.preflight"] = { read = true, description = "Check whether a workshop job's required item filters have matching available items before queueing; trader-flagged items are excluded by default (exclude_trader=false to include)", params = { "building_id", "job", "exclude_trader" } },
+}
+
+return M

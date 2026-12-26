@@ -1,0 +1,574 @@
+local util = require('dfctl.util')
+local M = {}
+
+local function fort_entity()
+    local gid = df.global.plotinfo.group_id
+    if gid == nil or gid < 0 then return nil end
+    return df.historical_entity.find(gid)
+end
+
+local function squad_name(s)
+    local nick = nil
+    pcall(function() nick = s.name.nickname end)
+    if nick and nick ~= '' then return util.utf8(nick) end
+    local ok, n = pcall(dfhack.military.getSquadName, s.id)
+    if ok and n and n ~= '' then return util.utf8(n) end
+    return nil
+end
+
+local UNIFORM_CATEGORIES = { [0] = 'armor', [1] = 'helm', [2] = 'pants', [3] = 'gloves', [4] = 'shoes', [5] = 'shield', [6] = 'weapon' }
+local UNIFORM_UPDATE_FLAGS = { 'armor', 'helm', 'pants', 'gloves', 'shoes', 'shield', 'weapon' }
+
+local function uniform_summary(pos)
+    local out = { slots = {}, assigned_items = {} }
+    if not pos or not pos.equipment then return out end
+    pcall(function()
+        local eq = pos.equipment
+        for k = 0, #eq.uniform - 1 do
+            local specs = {}
+            for m = 0, #eq.uniform[k] - 1 do
+                local sp = eq.uniform[k][m]
+                local assigned = {}
+                for z = 0, #sp.assigned - 1 do assigned[#assigned + 1] = sp.assigned[z] end
+                specs[#specs + 1] = {
+                    item_type = tostring(df.item_type[sp.item_type] or sp.item_type),
+                    item_subtype = sp.item_subtype,
+                    material_class = sp.material_class,
+                    mat_type = sp.mattype,
+                    mat_index = sp.matindex,
+                    indiv_choice = { any = sp.indiv_choice.any == true, melee = sp.indiv_choice.melee == true, ranged = sp.indiv_choice.ranged == true },
+                    assigned = assigned,
+                }
+            end
+            if #specs > 0 then
+                out.slots[#out.slots + 1] = { slot = k, category = UNIFORM_CATEGORIES[k] or tostring(k), specs = specs }
+            end
+        end
+        for i = 0, #eq.assigned_items - 1 do out.assigned_items[#out.assigned_items + 1] = eq.assigned_items[i] end
+    end)
+    return out
+end
+
+local function squad_members(s)
+    local members = {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if u.military and u.military.squad_id == s.id then
+            local member = { unit_id = u.id, name = util.unit_name(u), squad_pos = u.military.squad_position }
+            pcall(function()
+                local pos = s.positions[u.military.squad_position]
+                member.uniform = uniform_summary(pos)
+            end)
+            members[#members + 1] = member
+        end
+    end
+    table.sort(members, function(a, b) return (a.squad_pos or 0) < (b.squad_pos or 0) end)
+    return members
+end
+
+local function weapon_subtype_choices()
+    local out = {}
+    local w = df.global.world.raws.itemdefs.weapons
+    for i = 0, #w - 1 do out[#out + 1] = tostring(w[i].subtype) .. '=' .. tostring(w[i].name) end
+    return table.concat(out, ', ')
+end
+
+local function resolve_weapon_subtype(val)
+    local w = df.global.world.raws.itemdefs.weapons
+    if type(val) == 'number' then
+        if val == math.floor(val) and val >= 0 then
+            for i = 0, #w - 1 do if w[i].subtype == val then return val end end
+        end
+        return nil, 'unknown weapon_subtype ' .. tostring(val) .. '; choices: ' .. weapon_subtype_choices()
+    end
+    if type(val) ~= 'string' then return nil, 'weapon_subtype must be a weapon name or number' end
+    local want = val:lower():gsub('_', ' '):gsub('%-', ' '):gsub('%s+', ' '):gsub('^%s+', ''):gsub('%s+$', '')
+    for i = 0, #w - 1 do
+        local nm = tostring(w[i].name):lower():gsub('_', ' ')
+        if nm == want then return w[i].subtype end
+    end
+    return nil, 'unknown weapon_subtype "' .. tostring(val) .. '"; choices: ' .. weapon_subtype_choices()
+end
+
+local function find_template(ent, args)
+    local function names()
+        local out = {}
+        for i = 0, #ent.uniforms - 1 do out[#out + 1] = ent.uniforms[i].id .. '=' .. tostring(ent.uniforms[i].name) end
+        return table.concat(out, ', ')
+    end
+    if args.template_id ~= nil then
+        local tid, te = util.integer(args.template_id, 'template_id', { min = 0 })
+        if not tid then return nil, te end
+        for i = 0, #ent.uniforms - 1 do
+            if ent.uniforms[i].id == tid then return ent.uniforms[i] end
+        end
+        return nil, 'no uniform template with id ' .. tid .. '; available: ' .. names()
+    end
+    local name, ne = util.str(args.template, 'template', { minlen = 1, maxlen = 80 })
+    if not name then return nil, ne end
+    local want = name:lower()
+    for i = 0, #ent.uniforms - 1 do
+        if tostring(ent.uniforms[i].name or ''):lower() == want then return ent.uniforms[i] end
+    end
+    return nil, 'no uniform template named "' .. name .. '"; available: ' .. names()
+end
+
+local ROUTINE_NAMES = {
+    [0] = 'Off Duty',
+    [1] = 'Staggered Training',
+    [2] = 'Constant Training',
+    [3] = 'Ready',
+}
+local ROUTINE_ALIASES = {
+    off_duty = 0, off = 0, ['off duty'] = 0,
+    staggered = 1, staggered_training = 1, ['staggered training'] = 1,
+    constant = 2, constant_training = 2, train = 2, training = 2, ['constant training'] = 2,
+    ready = 3,
+}
+
+local function barracks_list(s)
+    local out = {}
+    pcall(function()
+        for i = 0, #s.rooms - 1 do
+            local r = s.rooms[i]
+            if r then
+                out[#out + 1] = {
+                    building_id = r.building_id,
+                    sleep = r.mode.sleep == true,
+                    train = r.mode.train == true,
+                    indiv_eq = r.mode.indiv_eq == true,
+                    squad_eq = r.mode.squad_eq == true,
+                }
+            end
+        end
+    end)
+    return out
+end
+
+local function squad_brief(s)
+    local members = squad_members(s)
+    local r = nil
+    pcall(function() r = s.cur_routine_idx end)
+    return {
+        id = s.id,
+        name = squad_name(s),
+        entity_id = s.entity_id,
+        member_count = #members,
+        members = members,
+        position_count = (function() local ok, n = pcall(function() return #s.positions end); return ok and n or nil end)(),
+        routine_index = r,
+        routine = r and (ROUTINE_NAMES[r] or tostring(r)) or nil,
+        barracks = barracks_list(s),
+    }
+end
+
+local function fort_squads()
+    local out = {}
+    local gid = df.global.plotinfo.group_id
+    for i = 0, #df.global.world.squads.all - 1 do
+        local s = df.global.world.squads.all[i]
+        if s and s.entity_id == gid then out[#out + 1] = s end
+    end
+    return out
+end
+
+local function find_squad(id)
+    for _, s in ipairs(fort_squads()) do
+        if s.id == id then return s end
+    end
+    return nil
+end
+
+M["military.squads"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = {}
+    for _, s in ipairs(fort_squads()) do out[#out + 1] = squad_brief(s) end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return { count = #out, squads = out }
+end
+
+M["military.squad_create"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local e = fort_entity()
+    if not e then return nil, 'cannot find fortress entity' end
+    if args.name ~= nil then
+        local e2
+        args.name, e2 = util.str(args.name, 'name', { minlen = 1, maxlen = 40 })
+        if not args.name then return nil, e2 end
+    end
+    -- Find an assignment whose position is a militia command role.
+    local candidates = {}
+    local positions = {}
+    for i = 0, #e.positions.own - 1 do
+        local p = e.positions.own[i]
+        if p then positions[p.id] = p end
+    end
+    for i = 0, #e.positions.assignments - 1 do
+        local a = e.positions.assignments[i]
+        local p = a and positions[a.position_id]
+        if a and p and p.code and tostring(p.code):match('^MILITIA_') then
+            candidates[#candidates + 1] = { id = a.id, code = tostring(p.code), squad_id = a.squad_id }
+        end
+    end
+    table.sort(candidates, function(a, b)
+        local pa = a.code == 'MILITIA_CAPTAIN' and 0 or 1
+        local pb = b.code == 'MILITIA_CAPTAIN' and 0 or 1
+        if pa ~= pb then return pa < pb end
+        return a.id < b.id
+    end)
+    if #candidates == 0 then return nil, 'no militia assignment found on this fortress' end
+    local last_err
+    for _, c in ipairs(candidates) do
+        if c.squad_id == nil or c.squad_id < 0 then
+            local ok, s = pcall(dfhack.military.makeSquad, c.id)
+            if ok and s then
+                if args.name then pcall(function() s.name.nickname = args.name end) end
+                return {
+                    created = true,
+                    squad = squad_brief(s),
+                    assignment = { id = c.id, code = c.code },
+                }
+            end
+            last_err = tostring(s)
+        end
+    end
+    return nil, 'could not create a squad from available militia assignments: ' .. tostring(last_err or 'none available')
+end
+
+M["military.assign"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local uid, e = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, e end
+    local sid; sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local pos = -1
+    if args.squad_pos ~= nil then
+        pos, e = util.integer(args.squad_pos, 'squad_pos', { min = -1, max = 9 }); if not pos then return nil, e end
+    end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen' end
+    if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    if u.military.squad_id ~= -1 and u.military.squad_id ~= sid then
+        return nil, ('unit %d is already in squad %d; unassign first'):format(uid, u.military.squad_id)
+    end
+    if pos == -1 then
+        -- addToSquad(-1) picks the first open slot, but refuses to fill the
+        -- leader slot (0). Choose an open non-leader slot explicitly.
+        pos = nil
+        for i = 1, #s.positions - 1 do
+            if s.positions[i] and s.positions[i].occupant == -1 then pos = i; break end
+        end
+        if not pos then return nil, 'squad has no open non-leader position' end
+    end
+    local ok, res, rerr = pcall(dfhack.military.addToSquad, uid, sid, pos)
+    local after = util.unit_by_id(uid)
+    local assigned = after and after.military.squad_id == sid
+    if not ok or not assigned then
+        return nil, 'assign failed: ' .. tostring(rerr or res)
+    end
+    return { unit_id = uid, squad_id = sid, squad_pos = after.military.squad_position, added = true }
+end
+
+M["military.assign_barracks"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    local bid, be = util.integer(args.building_id or args.zone_id, 'building_id', { min = 0 })
+    if not bid then return nil, be end
+    local zone = nil
+    for i = 0, #df.global.world.buildings.all - 1 do
+        local b = df.global.world.buildings.all[i]
+        if b and b.id == bid then zone = b; break end
+    end
+    if not zone then return nil, 'no building with id ' .. bid end
+    if zone:getType() ~= df.building_type.Civzone or zone:getSubtype() ~= df.civzone_type.Barracks then
+        return nil, 'building ' .. bid .. ' is not a Barracks zone'
+    end
+    local function optbool(key, default)
+        if args[key] == nil then return default end
+        local v = util.bool(args[key], nil)
+        if v == nil then return nil, key .. ' must be boolean' end
+        return v
+    end
+    local sleep, e1 = optbool('sleep', false); if sleep == nil then return nil, e1 end
+    local train, e2 = optbool('train', true); if train == nil then return nil, e2 end
+    local indiv_eq, e3 = optbool('indiv_eq', false); if indiv_eq == nil then return nil, e3 end
+    local squad_eq, e4 = optbool('squad_eq', false); if squad_eq == nil then return nil, e4 end
+    local flags = df.squad_use_flags:new()
+    flags.sleep = sleep
+    flags.train = train
+    flags.indiv_eq = indiv_eq
+    flags.squad_eq = squad_eq
+    local ok, err = pcall(dfhack.military.updateRoomAssignments, sid, bid, flags)
+    df.delete(flags)
+    if not ok then return nil, 'assign barracks failed: ' .. tostring(err) end
+    local entry = nil
+    for _, br in ipairs(barracks_list(s)) do
+        if br.building_id == bid then entry = br; break end
+    end
+    return {
+        squad_id = sid, building_id = bid, zone_name = util.utf8(tostring(zone.name or '')),
+        assigned = entry ~= nil, barracks = barracks_list(s),
+    }
+end
+
+M["military.set_routine"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    if args.routine == nil then return nil, 'routine is required (off_duty, staggered_training, constant_training, ready, or index 0-3)' end
+    local idx = nil
+    if type(args.routine) == 'number' then idx = args.routine
+    elseif type(args.routine) == 'string' then
+        local key = args.routine:lower():gsub('%-', '_'):gsub('%s+', '_')
+        idx = ROUTINE_ALIASES[key] or tonumber(args.routine)
+    end
+    if type(idx) ~= 'number' or idx ~= math.floor(idx) then return nil, 'unknown routine: ' .. tostring(args.routine) end
+    local maxr = 3
+    pcall(function() maxr = #s.schedule.routine - 1 end)
+    if idx < 0 or idx > maxr then return nil, ('routine index out of range 0-%d'):format(maxr) end
+    local before = s.cur_routine_idx
+    s.cur_routine_idx = idx
+    local after = nil
+    pcall(function() after = s.cur_routine_idx end)
+    return {
+        squad_id = sid, before_index = before, after_index = after,
+        routine = ROUTINE_NAMES[after] or tostring(after),
+        changed = after ~= before,
+    }
+end
+
+M["military.unassign"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local uid, e = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, e end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    local prev = u.military.squad_id
+    if prev == -1 or prev == nil then return { unit_id = uid, removed = false, note = 'unit was not in a squad' } end
+    local ok, res = pcall(dfhack.military.removeFromSquad, uid)
+    local after = util.unit_by_id(uid)
+    if not ok then return nil, 'unassign failed: ' .. tostring(res) end
+    return { unit_id = uid, previous_squad_id = prev, removed = after and (after.military.squad_id == -1), squad_id = after and after.military.squad_id or nil }
+end
+
+
+M["military.set_uniform"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    local clear, ce = util.bool_arg(args.clear, 'clear', false); if clear == nil then return nil, ce end
+    local has_tmpl = args.template ~= nil or args.template_id ~= nil
+    if clear and has_tmpl then return nil, 'give clear=true or a template, not both' end
+    if not clear and not has_tmpl then return nil, 'template or template_id is required (or clear=true)' end
+    local ent = fort_entity()
+    if not ent then return nil, 'cannot find fortress entity' end
+    local tmpl, weapon_subtype = nil, nil
+    if not clear then
+        local terr
+        tmpl, terr = find_template(ent, args)
+        if not tmpl then return nil, terr end
+        if args.weapon_subtype ~= nil then
+            local wst, we = resolve_weapon_subtype(args.weapon_subtype)
+            if not wst then return nil, we end
+            weapon_subtype = wst
+        end
+    end
+    local positions = {}
+    for i = 0, #s.positions - 1 do
+        local pos = s.positions[i]
+        if pos.occupant >= 0 then
+            local fig = df.historical_figure.find(pos.occupant)
+            local u = fig and df.unit.find(fig.unit_id)
+            if u then positions[#positions + 1] = { pos = pos, unit = u, squad_pos = i } end
+        end
+    end
+    if #positions == 0 then return nil, 'squad has no occupied positions' end
+    local updated, cleared, member_ids = 0, 0, {}
+    for _, p in ipairs(positions) do
+        local eq = p.pos.equipment
+        if clear then
+            for k = 0, #eq.uniform - 1 do eq.uniform[k]:resize(0) end
+            eq.assigned_items:resize(0)
+            cleared = cleared + 1
+        else
+            eq.assigned_items:resize(0)
+            for k = 0, #eq.uniform - 1 do eq.uniform[k]:resize(0) end
+            for k = 0, #tmpl.uniform_item_types - 1 do
+                local types = tmpl.uniform_item_types[k]
+                local subs = tmpl.uniform_item_subtypes[k]
+                local infos = tmpl.uniform_item_info[k]
+                for j = 0, #types - 1 do
+                    local info = infos[j]
+                    local sp = df.squad_uniform_spec:new()
+                    sp.item_type = types[j]
+                    sp.item_subtype = subs[j]
+                    sp.material_class = info.material_class
+                    sp.mattype = info.mattype
+                    sp.matindex = info.matindex
+                    sp.color = info.item_color
+                    sp.indiv_choice.any = info.indiv_choice.any == true
+                    sp.indiv_choice.melee = info.indiv_choice.melee == true
+                    sp.indiv_choice.ranged = info.indiv_choice.ranged == true
+                    if weapon_subtype ~= nil and types[j] == df.item_type.WEAPON then
+                        sp.item_type = df.item_type.WEAPON
+                        sp.item_subtype = weapon_subtype
+                        sp.material_class = -1
+                        sp.mattype = -1
+                        sp.matindex = -1
+                        sp.indiv_choice.any = false
+                        sp.indiv_choice.melee = false
+                        sp.indiv_choice.ranged = false
+                    end
+                    eq.uniform[k]:insert('#', sp)
+                end
+            end
+            updated = updated + 1
+        end
+        p.unit.uniform.pickup_flags.update = true
+        member_ids[#member_ids + 1] = p.unit.id
+    end
+    for _, cat in ipairs(UNIFORM_UPDATE_FLAGS) do
+        pcall(function() df.global.plotinfo.equipment.update[cat] = true end)
+    end
+    return {
+        squad_id = sid, cleared = cleared, positions_updated = updated,
+        template_id = tmpl and tmpl.id or nil,
+        template_name = tmpl and tostring(tmpl.name) or nil,
+        weapon_subtype = weapon_subtype,
+        members = member_ids,
+    }
+end
+
+M["military.equip"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local uid, e = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, e end
+    local iid, ie = util.integer(args.item_id, 'item_id', { min = 0 }); if not iid then return nil, ie end
+    local replace, rpe = util.bool_arg(args.replace, 'replace', false); if replace == nil then return nil, rpe end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen' end
+    if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
+    local sid = u.military and u.military.squad_id or -1
+    if sid == nil or sid < 0 then return nil, 'unit ' .. uid .. ' is not in a squad' end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. tostring(sid) end
+    local pos = s.positions[u.military.squad_position]
+    if not pos or pos.occupant < 0 then return nil, 'unit ' .. uid .. ' has no squad position' end
+    local item = df.item.find(iid)
+    if not item then return nil, 'no item with id ' .. iid end
+    local itype = item:getType()
+    local tname = tostring(df.item_type[itype] or itype)
+    local slot = nil
+    for k = 0, #pos.equipment.uniform - 1 do
+        for m = 0, #pos.equipment.uniform[k] - 1 do
+            if pos.equipment.uniform[k][m].item_type == itype then slot = k end
+        end
+    end
+    local desc = dfhack.items.getDescription(item, 0)
+    if slot == nil then
+        return nil, ('item %d (%s, type %s) has no uniform slot on unit %d; call military.set_uniform first'):format(iid, desc, tname, uid)
+    end
+    -- already assigned? same position+slot is idempotent; anywhere else is an error
+    for _, s2 in ipairs(fort_squads()) do
+        for j = 0, #s2.positions - 1 do
+            local p2 = s2.positions[j]
+            for k = 0, #p2.equipment.uniform - 1 do
+                for m = 0, #p2.equipment.uniform[k] - 1 do
+                    local sp = p2.equipment.uniform[k][m]
+                    for z = 0, #sp.assigned - 1 do
+                        if sp.assigned[z] == iid then
+                            if p2 == pos and k == slot then
+                                local assigned = {}
+                                for q = 0, #sp.assigned - 1 do assigned[#assigned + 1] = sp.assigned[q] end
+                                return { equipped = true, already = true, unit_id = uid, item_id = iid, item = desc, slot = slot, category = UNIFORM_CATEGORIES[slot] or tostring(slot), assigned = assigned }
+                            end
+                            return nil, ('item %d (%s) is already assigned to squad %d position %d'):format(iid, desc, s2.id, j)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if item.flags and item.flags.forbid then return nil, 'item ' .. iid .. ' is forbidden' end
+    if item.flags and item.flags.trader then return nil, 'item ' .. iid .. ' belongs to a trader' end
+    if item.flags and item.flags.in_job then return nil, 'item ' .. iid .. ' is in a job; wait for it to finish' end
+    local held = dfhack.items.getGeneralRef and dfhack.items.getGeneralRef(item, df.general_ref_type.UNIT_HOLDER)
+    if held and held.unit_id ~= uid then return nil, 'item ' .. iid .. ' is held by unit ' .. tostring(held.unit_id) end
+    local specs = pos.equipment.uniform[slot]
+    local isub = nil
+    pcall(function() isub = item:getSubtype() end)
+    local target = nil
+    for m = 0, #specs - 1 do
+        local sp = specs[m]
+        if sp.item_type == itype then
+            if sp.item_subtype < 0 or isub == sp.item_subtype then target = sp; break end
+        end
+    end
+    if slot == 6 and target and target.item_subtype < 0 then
+        return nil, 'weapon uniform slot accepts any weapon; set a specific weapon with military.set_uniform weapon_subtype=... first'
+    end
+    if not target then
+        local want = specs[0] and specs[0].item_subtype or -1
+        return nil, ('item %d (%s, subtype %s) does not match the uniform slot %d spec (item_type=%s, wanted subtype %s)'):format(iid, desc, tostring(isub), slot, tname, tostring(want))
+    end
+    local removed = {}
+    if replace then
+        for i = #target.assigned - 1, 0, -1 do removed[#removed + 1] = target.assigned[i]; target.assigned:erase(i) end
+        local ins0 = pos.equipment.assigned_items
+        for i = #ins0 - 1, 0, -1 do
+            for _, oid in ipairs(removed) do
+                if ins0[i] == oid then ins0:erase(i); break end
+            end
+        end
+    end
+    target.assigned:insert('#', iid)
+    local ins = pos.equipment.assigned_items
+    local placed = false
+    for i = 0, #ins - 1 do
+        if ins[i] > iid then ins:insert(i, iid); placed = true; break end
+    end
+    if not placed then ins:insert('#', iid) end
+    pcall(function()
+        local eqp = df.global.plotinfo.equipment
+        local va = eqp.items_assigned[tname]
+        if va then
+            local found = false
+            for i = 0, #va - 1 do if va[i].id == iid then found = true; break end end
+            if not found then va:insert('#', item) end
+        end
+        local vu = eqp.items_unassigned[tname]
+        if vu then
+            for i = #vu - 1, 0, -1 do if vu[i].id == iid then vu:erase(i) end end
+        end
+    end)
+    local cat = UNIFORM_CATEGORIES[slot] or 'weapon'
+    pcall(function() df.global.plotinfo.equipment.update[cat] = true end)
+    u.uniform.pickup_flags.update = true
+    local assigned = {}
+    for z = 0, #target.assigned - 1 do assigned[#assigned + 1] = target.assigned[z] end
+    return { equipped = true, unit_id = uid, item_id = iid, item = desc, slot = slot, category = cat, assigned = assigned, removed = removed }
+end
+
+M._meta = {
+    ["military.squads"] = { read = true, description = "List fort squads and members" },
+    ["military.squad_create"] = { read = false, description = "Create a squad from an available militia assignment", params = { "name" } },
+    ["military.assign"] = { read = false, description = "Assign a unit to a squad", params = { "unit_id", "squad_id", "squad_pos" } },
+    ["military.unassign"] = { read = false, description = "Remove a unit from its squad", params = { "unit_id" } },
+    ["military.assign_barracks"] = { read = false, description = "Assign a squad to a Barracks zone via DFHack updateRoomAssignments, with sleep/train/indiv_eq/squad_eq flags", params = { "squad_id", "building_id", "sleep=false", "train=true", "indiv_eq=false", "squad_eq=false" } },
+    ["military.set_routine"] = { read = false, description = "Set a squad's active routine index: 0 Off Duty, 1 Staggered Training, 2 Constant Training, 3 Ready (aliases accepted)", params = { "squad_id", "routine" } },
+    ["military.set_uniform"] = { read = false, description = "Assign an entity uniform template to every occupied position of a squad (copying its per-slot specs and triggering equipment update), optionally locking the weapon slot to one weapon type by name or subtype; clear=true empties the squad uniform. Use military.equip to issue specific items.", params = { "squad_id", "template", "template_id", "weapon_subtype", "clear=false" } },
+    ["military.equip"] = { read = false, description = "Assign a specific owned item to a squad member's uniform slot (player-equivalent uniform item assignment); validates the squad uniform spec, item type/subtype, and that the item is not forbidden/trader/in a job/held elsewhere. replace=true clears the slot's existing assigned items first (gear upgrade). Returns before/after assigned ids and removed ids.", params = { "unit_id", "item_id", "replace=false" } },
+}
+
+return M

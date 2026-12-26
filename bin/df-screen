@@ -1,0 +1,8 @@
+#!/bin/bash
+# Capture the container's virtual display to run/screen.png.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+podman exec "$CONTAINER" sh -lc 'DISPLAY=:99 import -window root /opt/df-run/screen.png'
+echo "$ROOT/run/screen.png"

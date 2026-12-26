@@ -1,0 +1,31 @@
+#!/bin/bash
+# Download the pinned Dwarf Fortress and DFHack archives into vendor/ and verify them.
+# The game and DFHack are not part of this repository.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT/vendor"
+
+url_for() {
+    case "$1" in
+        df_*) echo "https://www.bay12games.com/dwarves/$1" ;;
+        dfhack-53.18-r1-*) echo "https://github.com/DFHack/dfhack/releases/download/53.18-r1/$1" ;;
+        *) echo "no download URL known for $1" >&2; return 1 ;;
+    esac
+}
+
+while read -r sum name; do
+    [ -n "$name" ] || continue
+    if [ -f "$name" ] && echo "$sum  $name" | sha256sum -c --status; then
+        echo "$name: already present"
+        continue
+    fi
+    url=$(url_for "$name")
+    echo "$name: downloading $url"
+    curl -fL --retry 3 -o "$name.part" "$url"
+    if ! echo "$sum  $name.part" | sha256sum -c --status; then
+        rm -f "$name.part"
+        echo "$name: checksum mismatch; download discarded" >&2
+        exit 1
+    fi
+    mv "$name.part" "$name"
+done < SHA256SUMS

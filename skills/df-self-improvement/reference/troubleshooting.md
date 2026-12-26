@@ -1,0 +1,104 @@
+# Troubleshooting: "why isn't it happening?"
+
+Find your symptom, check the causes **in order**, fix, pulse, look again.
+
+## Any job nobody is doing
+
+1. Did you pulse since ordering it? Jobs only appear once time passes.
+2. Is the labor on for someone? `bin/dfctl units.list labor=MASON`
+3. Can they reach it? `bin/dfctl world.reachable x=.. y=.. z=..`
+4. Is the material there? Workshops: `workshop.preflight`.
+5. Is anyone stuck in a burrow? A burrowed dwarf works **only** inside it. Look at
+   `fort.vitals` -> `work_equipment.burrowed_units`.
+6. Is everyone busy, asleep or hauling? See `operations.idle_citizens`.
+
+## Workshop stays unbuilt
+
+A workshop needs a dwarf with **its own** labor. `BUILD_CONSTRUCTION` is not enough
+(it does cover walls and floors). Any one labor from the row will do:
+
+| Workshop | Labor | Workshop | Labor |
+| --- | --- | --- | --- |
+| Carpenters | CARPENTER | Clothiers | CLOTHESMAKER |
+| Masons | MASON | Loom | WEAVER |
+| Craftsdwarfs | STONE_CRAFT, WOOD_CRAFT, BONE_CARVE | Leatherworks | LEATHER |
+| Mechanics, Millstone | MECHANIC | Tanners | TANNER |
+| Still | BREWER | Dyers | DYER |
+| Kitchen | COOK | Jewelers | CUT_GEM, ENCRUST_GEM |
+| Butchers | BUTCHER | Bowyers | BOWYER |
+| Farmers | PROCESS_PLANT, MILK, MAKE_CHEESE | Siege | SIEGECRAFT |
+| Fishery | FISH, CLEAN_FISH | Kennels | ANIMALTRAIN, ANIMALCARE, TRAPPER |
+| Quern | MILLER | Ashery | POTASH_MAKING, LYE_MAKING |
+| MetalsmithsForge, MagmaForge | FORGE_WEAPON, FORGE_ARMOR, FORGE_FURNITURE, METAL_CRAFT | | |
+
+If walls, bridges, levers or furniture stay unbuilt: turn on `BUILD_CONSTRUCTION` and
+the `HAUL_*` labors for one or two civilians.
+
+## Nobody is digging
+
+1. No Dig jobs after a pulse? The tiles can't be reached yet, or are already floor.
+2. "Damp stone" notice? Digging was cancelled near water. Drain the aquifer
+   (allowed), then designate again.
+3. A miner with `MINE` on but listed in `miners_without_claim` has no pick. Make sure
+   a spare pick is in a stockpile, then in the game screen open `y` -> Work Details
+   -> Miners and click the dwarf **off, then on**. That click can switch on extra
+   labors for everyone, so check labors afterwards.
+4. Is the only miner doing crafts? Remove their craft labors, not `MINE`.
+5. "Inappropriate dig square" repeating? Old jobs: list with `jobs.list type=Dig`
+   and `jobs.cancel` them.
+
+## Cancelled jobs
+
+| Notice says needs... | Cause and fix |
+| --- | --- |
+| empty container / barrel | No empty barrel or pot. `make barrel`, or rock pots if wood is short. |
+| unrotten fermentable plant | Leaves and many fruits don't brew. Grow plump helmets, pig tails, cave wheat. Fruit uses its own brew job. |
+| hard stone boulders | Ore and coal don't count, and stone trapped under buildings can't be used. Mine a fresh room. |
+| edged logs | Wrong recipe. Use `make barrel`. |
+| logs / bed | Real shortage. Cut trees; beds come first when wood is scarce. |
+| refined coal | Turn on `BURN_WOOD` and make charcoal at a WoodFurnace. |
+
+## Work orders don't start
+
+`nobles.manager_status` lists the `issues`. The manager needs an assigned Office
+with a built table and chair, a clear path, few other labors, and time to work.
+For something urgent, skip the manager and use `workshop.add_job`.
+
+## Food or drink is dropping
+
+1. Trust `fort.vitals.supplies`. Wide item lists include caravan and off-map goods.
+2. Do the farms have a crop? `build.list type=FarmPlot`. Crops can come up blank.
+3. Any seeds and planters? `supplies.seeds_units`, `farms.planters`.
+4. **Stop cooking plants and seeds.** Cooking destroys seeds, so nothing can regrow.
+5. Is the food stockpile full? Harvests then rot in the field. Add a stockpile.
+6. Emergency: turn on `HERBALIST` for several dwarves, `designate.gather count=80`,
+   and butcher spare animals.
+
+## The game won't pulse or save
+
+`panel_obscures_map: true` means a menu is open: `ui.press key=LEAVESCREEN`. If a
+pop-up won't close, use the browser view (`bin/df-url`).
+
+## Unhappy dwarves
+
+Look at `happiness.worst_three` and `top_unmet_needs`:
+
+| Need | Give them |
+| --- | --- |
+| PrayOrMeditate | Temple zone, 25+ clear floor tiles |
+| DrinkAlcohol | More drinks, and variety |
+| CraftObject, PracticeSkill, StayOccupied | More workshops and queued jobs |
+| AcquireObject | Finished crafts in a stockpile, `HAUL_ITEM` on |
+| EatGoodMeal | Cooked meals, only once seeds are safe |
+| MartialTraining, Fight | Only soldiers can meet these; not worth a draft |
+
+Also: private bedrooms, a big dining hall (every chair needs a table), and burying
+the dead quickly.
+
+## Caravan or diplomat visiting
+
+- Keep the expedition leader free (labors off, no jobs) **before** autumn. A busy
+  leader misses the meeting.
+- Broker not going to the depot? Request them there, then cancel their current
+  `Store Item in Stockpile` job. Turning labors off is not enough.
+- Offer refused? Aim for 50%+ trader profit, and check weight as well as value.

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Smoke tests for the host commands in bin/, against the test profile only.
+
+Run with no Dwarf Fortress container needed beforehand: the test starts
+df-test, loads the test fort, exercises each command and stops it again.
+Refuses to run while the real fortress container is up.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin"
+ENV = {**os.environ, "DF_PROFILE": "test"}
+
+
+def run(cmd: str, *args, rc: int = 0, env: dict | None = None, stdin: str | None = None, timeout=180) -> str:
+    p = subprocess.run([str(BIN / cmd), *map(str, args)], capture_output=True, text=True,
+                       errors="replace", env={**ENV, **(env or {})}, input=stdin, timeout=timeout)
+    assert p.returncode == rc, f"{cmd} {args}: rc={p.returncode} want {rc}\n{p.stdout[-600:]}{p.stderr[-600:]}"
+    return p.stdout + p.stderr
+
+
+def status() -> dict:
+    return json.loads(run("dfctl", "core.status"))["data"]
+
+
+def running(container: str) -> bool:
+    p = subprocess.run(["podman", "inspect", "-f", "{{.State.Running}}", container],
+                       capture_output=True, text=True)
+    return p.stdout.strip() == "true"
+
+
+def focus_becomes(prefix: str) -> bool:
+    for _ in range(20):
+        if status()["focus"].startswith(prefix):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def pause_becomes(value: bool) -> bool:
+    for _ in range(20):
+        if status()["raw_paused"] is value:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def map_view():
+    run("dfctl", "ui.press", "key=LEAVESCREEN") if status()["focus"] != "dwarfmode/Default" else None
+    assert focus_becomes("dwarfmode/Default"), status()["focus"]
+
+
+# One test per command, named after it. Order matters: up, open, ..., down.
+
+def df_build():
+    # Stub podman so the check never replaces the working image.
+    with tempfile.TemporaryDirectory() as d:
+        stub = pathlib.Path(d) / "podman"
+        stub.write_text('#!/bin/sh\necho "STUB podman $*"\n')
+        stub.chmod(0o755)
+        out = run("df-build", env={"PATH": f"{d}:{os.environ['PATH']}"})
+    assert ": OK" in out and "STUB podman build -t localhost/dfhack:" in out, out
+
+
+def df_fetch():
+    # A stand-in tree and a stub curl: no network, and vendor/ is left alone.
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d)
+        (root / "bin").mkdir()
+        (root / "vendor").mkdir()
+        shutil.copy(BIN / "df-fetch", root / "bin" / "df-fetch")
+        name = "df_test.tar.bz2"
+        good = hashlib.sha256(b"payload").hexdigest()
+        (root / "vendor" / "SHA256SUMS").write_text(f"{good}  {name}\n")
+        curl = root / "curl"
+        curl.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nprintf %s "$PAYLOAD" > "$2"\n')
+        curl.chmod(0o755)
+
+        def fetch(payload):
+            env = {**ENV, "PATH": f"{d}:{os.environ['PATH']}", "PAYLOAD": payload}
+            return subprocess.run([str(root / "bin" / "df-fetch")], env=env, capture_output=True, text=True)
+
+        bad = fetch("tampered")
+        assert bad.returncode != 0 and "mismatch" in bad.stderr, bad
+        assert [p.name for p in (root / "vendor").iterdir()] == ["SHA256SUMS"], "bad download kept"
+        ok = fetch("payload")
+        assert ok.returncode == 0 and (root / "vendor" / name).read_bytes() == b"payload", ok
+        again = fetch("tampered")
+        assert again.returncode == 0 and "already present" in again.stdout, again
+
+
+def turn_script():
+    script = ROOT / "skills" / "df-self-improvement" / "scripts" / "turn.py"
+    env = {k: v for k, v in ENV.items() if k != "DF_ROOT"}
+    p = subprocess.run([sys.executable, str(script), "--profile", "test", "--days", "0.1"],
+                       input="fort.vitals\n", capture_output=True, text=True, env=env,
+                       cwd="/", timeout=180)
+    assert p.returncode == 0 and "ok   fort.vitals" in p.stdout, p.stdout[-800:] + p.stderr[-800:]
+    assert pause_becomes(True), "turn.py left the game running"
+
+
+def df_up():
+    out = run("df-up", "--test")
+    assert "is up" in out and running("df-test"), out
+
+
+def df_open():
+    out = run("df-open", "--test")
+    assert "loaded" in out and status()["map_loaded"] and status()["paused"], out
+
+
+def dfctl():
+    assert json.loads(run("dfctl", "catalog"))["data"]["count"] > 0
+    assert json.loads(run("dfctl", "units.list", "limit=1"))["data"]["units"]
+    assert json.loads(run("dfctl", "--stdin", "units.list", stdin='{"limit": 1}'))["ok"]
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        f.write('{"limit": 1}')
+        f.flush()
+        assert json.loads(run("dfctl", "--file", f.name, "units.list"))["ok"]
+    run("dfctl", "no.such_op", rc=1)
+
+
+def df_status():
+    out = run("df-status")
+    assert "Container: Up" in out and "HTTP 200" in out, out
+
+
+def df_url():
+    out = run("df-url")
+    assert "vnc.html" in out and "df-test" in out, out
+
+
+def df_logs():
+    assert "=====" in run("df-logs")
+
+
+def df_screen():
+    start = time.time()
+    path = pathlib.Path(run("df-screen").strip())
+    assert path.read_bytes()[:4] == b"\x89PNG" and path.stat().st_mtime >= start - 1, path
+
+
+def df_ocr():
+    map_view()
+    run("df-screen")
+    out = run("df-ocr")
+    assert "Outpost" in out or "Food" in out, out[:300]
+
+
+def df_wait():
+    map_view()
+    assert "Stocks" in run("df-wait", "--profile", "test", "--timeout", 5, "Stocks")
+    run("df-wait", "--profile", "test", "--timeout", 1, "no-such-label-zzz", rc=1)
+
+
+def df_click_label():
+    map_view()
+    run("df-click-label", "--profile", "test", "--timeout", 5, "Stocks")
+    assert focus_becomes("dwarfmode/Stocks"), status()["focus"]
+    map_view()
+
+
+def df_click():
+    map_view()
+    run("df-click", 20, 774)  # pixel position of the citizens toolbar button
+    assert focus_becomes("dwarfmode/Info"), status()["focus"]
+    map_view()
+
+
+def df_key():
+    map_view()
+    run("df-key", "space")
+    assert pause_becomes(False), "space did not unpause"
+    run("df-key", "space")
+    assert pause_becomes(True), "space did not pause again"
+
+
+def df_type():
+    map_view()
+    run("df-type", " ")
+    assert pause_becomes(False), "typed space did not unpause"
+    run("df-type", " ")
+    assert pause_becomes(True), "typed space did not pause again"
+
+
+def df_save():
+    backups = ROOT / "backups"
+    before = set(backups.glob("test-saves-*.tar.gz"))
+    run("df-save")
+    new = set(backups.glob("test-saves-*.tar.gz")) - before
+    assert len(new) == 1, new
+    archive = new.pop()
+    try:
+        with tarfile.open(archive) as t:
+            assert any(n.endswith("world.sav") for n in t.getnames())
+    finally:
+        archive.unlink()
+
+
+def df_down():
+    start = time.time()
+    out = run("df-down", "--profile", "test")
+    assert "stopped df-test" in out and not running("df-test"), out
+    assert any(p.stat().st_mtime >= start - 1 for p in (ROOT / "test-saves").rglob("world.sav")), "not saved"
+    run("dfctl", "core.status", rc=2)
+
+
+TESTS = [df_build, df_fetch, df_up, df_open, dfctl, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
+         df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down]
+
+
+def main() -> int:
+    if running("df"):
+        print("the real fortress container 'df' is running; not touching anything", file=sys.stderr)
+        return 2
+    if running("df-test"):
+        run("df-down", "--profile", "test")
+    marker = ROOT / "run" / "active-profile"
+    previous = marker.read_text() if marker.exists() else None
+    failed = []
+    commands = {p.name for p in BIN.iterdir() if p.is_file() and p.name != "df-common.sh"}
+    untested = commands - {t.__name__.replace("_", "-") for t in TESTS}
+    if untested:
+        failed.append("coverage")
+        print(f"FAIL  coverage: bin commands without a test: {sorted(untested)}")
+    try:
+        for t in TESTS:
+            name = t.__name__.replace("_", "-")
+            try:
+                t()
+                print(f"PASS  {name}")
+            except Exception as e:  # noqa: BLE001
+                failed.append(name)
+                print(f"FAIL  {name}: {e}")
+    finally:
+        if running("df-test"):
+            run("df-down", "--profile", "test")
+        if previous is not None:
+            marker.write_text(previous)
+    print(f"\n{len(TESTS) - len([f for f in failed if f != 'coverage'])} passed, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
