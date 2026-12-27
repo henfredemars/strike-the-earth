@@ -1639,6 +1639,28 @@ def test_petitions():
     assert focus() == "dwarfmode/Default", focus()
 
 
+def test_stone_and_export_orders():
+    leave_menus()
+    before = call("fort.attention")["data"]["stone"]
+    call("workorder.apply_set", {"name": "nonsense"}, expect_ok=False)
+    if not before["craft_workshops"]:
+        x, y = find_spot(3, 3, *floor_grid())
+        call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
+        shop = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": ov_z()})["data"]["id"]
+        call("test.finish_building", {"id": shop})
+    call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 5})
+    s = call("fort.attention")["data"]["stone"]
+    assert s["craft_workshops"] >= 1 and s["usable"] >= 5 and s["kinds"].get("granite", 0) >= 5, s
+    first = call("workorder.apply_set", {"name": "exports"})["data"]["orders"]
+    again = call("workorder.apply_set", {"name": "exports"})["data"]["orders"]
+    assert [o["id"] for o in first] == [o["id"] for o in again], (first, again)
+    assert {o["change"] for o in again} == {"already there"}, again
+    rows = {o["id"]: o for o in call("workorder.list")["data"]["orders"]}
+    assert all(rows[o["id"]]["state"] for o in first), rows
+    for o in first:
+        call("workorder.cancel", {"id": o["id"]})
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
@@ -1686,6 +1708,7 @@ def main() -> int:
         ("trade", test_trade),
         ("attention", test_attention),
         ("petitions", test_petitions),
+        ("stone/export orders", test_stone_and_export_orders),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

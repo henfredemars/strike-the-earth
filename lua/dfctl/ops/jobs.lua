@@ -405,7 +405,17 @@ local function order_brief(o)
             }
         end
     end)
+    local state
+    if not o.status.validated then
+        state = 'waiting for the manager to approve it (takes some days; nobles.manager_status)'
+    elseif not o.status.active then
+        state = 'approved, not running: its condition is not met, or it has had its turn for now'
+    else
+        state = 'running'
+    end
+
     return {
+        state = state,
         status_flags = status_flags,
         display_name = (display_name and display_name ~= '') and display_name or nil,
         item_conditions = #conditions > 0 and conditions or nil,
@@ -556,6 +566,71 @@ M["workorder.add"] = function(args, ctx)
     return { requested = order, created = brief, order_count = #after, script_output = util.utf8(tostring(out or '')) }
 end
 
+-- Repeating orders the manager can be left to run. `per_shop` is the daily amount
+-- for each craft workshop.
+local SETS = {
+    exports = {
+        { job = 'MakeCrafts', per_shop = 3 },
+        { job = 'MakeGoblet', per_shop = 1 },
+    },
+}
+-- leave this much stone for building
+local SPARE_STONE = 10
+
+M["workorder.apply_set"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local set = SETS[tostring(args.name)]
+    if not set then return nil, 'name must be one of: ' .. table.concat(util.sorted_keys(SETS), ', ') end
+    local shops = 0
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Craftsdwarfs
+            and b:getBuildStage() >= b:getMaxBuildStage() then
+            shops = shops + 1
+        end
+    end
+    if shops == 0 then
+        return nil, 'no finished craft workshop: build.workshop type=Craftsdwarfs, then run this again'
+    end
+    local all = df.global.world.manager_orders.all
+    local rows = {}
+    for _, want in ipairs(set) do
+        local amount = want.per_shop * shops
+        local found
+        for _, o in ipairs(all) do
+            if o.job_type == df.job_type[want.job] and o.mat_type == 0 and o.mat_index == -1
+                and o.frequency == df.workquota_frequency_type.Daily then
+                found = o
+                break
+            end
+        end
+        if found then
+            local before = found.amount_total
+            if before ~= amount then
+                found.amount_total, found.amount_left = amount, amount
+            end
+            rows[#rows + 1] = { id = found.id, job = want.job, amount = amount,
+                change = before == amount and 'already there' or ('was ' .. before) }
+        else
+            local made, e = M["workorder.add"]({ order = { job = want.job, material = 'INORGANIC',
+                amount_total = amount, frequency = 'Daily',
+                item_conditions = { { condition = 'AtLeast', value = SPARE_STONE, item_type = 'BOULDER',
+                    flags = { 'non_economic', 'hard' } } } } }, ctx)
+            if not made then return nil, want.job .. ': ' .. tostring(e) end
+            rows[#rows + 1] = { id = made.created.id, job = want.job, amount = amount, change = 'added' }
+        end
+    end
+    if not dfhack.units.getUnitByNobleRole('manager') then
+        ctx.warn('there is no manager, so these will not run: nobles.assign position=MANAGER unit_id=UNIT')
+    end
+    local crafters = 0
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if u.status.labors[df.unit_labor.STONE_CRAFT] then crafters = crafters + 1 end
+    end
+    if crafters == 0 then ctx.warn('nobody has the STONE_CRAFT labor') end
+    return { set = args.name, craft_workshops = shops, orders = rows }
+end
+
 M["workorder.cancel"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -598,6 +673,7 @@ M._meta = {
     ["jobs.suspend"] = { read = false, description = "Suspend or unsuspend a job", params = { "id", "suspended" } },
     ["workorder.list"] = { read = true, description = "List manager work orders" },
     ["workorder.add"] = { read = false, description = "Add a manager work order (wraps DFHack workorder script); requires manager noble in game for orders to run. Generic construct jobs require material_category (e.g. [\"wood\"]) or material token; rejects malformed 'unknown material' orders. Supports frequency (OneTime/Daily/Monthly/Seasonally/Yearly) and conditional item_conditions, e.g. [{condition='LessThan',value=20,item_type='DRINK'}] or [{condition='LessThan',value=2,item_type='BARREL',flags=['empty']}]", params = { "order", "job", "amount_total", "frequency", "item_conditions", "material_category", "material", "item_type", "item_subtype", "reaction", "workshop_id" } },
+    ["workorder.apply_set"] = { read = false, description = "Set up standing manager orders; name=exports: daily rock crafts and mugs sized to the craft workshops, while 10+ usable boulders remain. Safe to run again", params = { "name" } },
     ["workorder.cancel"] = { read = false, description = "Cancel a manager work order by id, or every order with all=true", params = { "id", "all" } },
 }
 

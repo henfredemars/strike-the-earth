@@ -82,11 +82,63 @@ local function alerts()
     return out
 end
 
+local function free(it)
+    local f = it.flags
+    if f.forbid or f.dump or f.removed or f.trader or f.construction or f.in_building then return false end
+    local x, y, z = dfhack.items.getPosition(it)
+    return x and dfhack.maps.isTileVisible(x, y, z)
+end
+
+-- Stone and the people and places that turn it into goods.
+local function stone(citizens)
+    local restricted_kinds = df.global.plotinfo.economic_stone
+    local out = { usable = 0, restricted = 0, kinds = {}, miners = 0, picks = 0, crafters = 0,
+        idle_crafters = 0, craft_workshops = 0, idle_craft_workshops = 0 }
+    for _, it in ipairs(df.global.world.items.other.BOULDER) do
+        local mat = dfhack.matinfo.decode(it)
+        -- clay is a "boulder" too, but not stone
+        if mat and mat.material.flags.IS_STONE and free(it) then
+            -- the Stone screen's "restricted": kept for its special use
+            if mat.type == 0 and mat.index < #restricted_kinds and restricted_kinds[mat.index] == 1 then
+                out.restricted = out.restricted + 1
+            elseif mat.material.flags.ITEMS_HARD then
+                out.usable = out.usable + 1
+                local name = util.utf8(mat.material.state_name.Solid)
+                out.kinds[name] = (out.kinds[name] or 0) + 1
+            end
+        end
+    end
+    for _, it in ipairs(df.global.world.items.other.WEAPON) do
+        if it.subtype.skill_melee == df.job_skill.MINING and free(it) then out.picks = out.picks + 1 end
+    end
+    for _, u in ipairs(citizens) do
+        if u.status.labors[df.unit_labor.MINE] then out.miners = out.miners + 1 end
+        if u.status.labors[df.unit_labor.STONE_CRAFT] then
+            out.crafters = out.crafters + 1
+            if dfhack.units.isJobAvailable(u) then out.idle_crafters = out.idle_crafters + 1 end
+        end
+    end
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Craftsdwarfs
+            and b:getBuildStage() >= b:getMaxBuildStage() then
+            out.craft_workshops = out.craft_workshops + 1
+            if #b.jobs == 0 then out.idle_craft_workshops = out.idle_craft_workshops + 1 end
+        end
+    end
+    local orders = 0
+    for _, o in ipairs(df.global.world.manager_orders.all) do
+        if o.job_type == df.job_type.MakeCrafts or o.job_type == df.job_type.MakeGoblet then orders = orders + 1 end
+    end
+    out.craft_orders = orders
+    return out
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local wounded, soldiers = {}, {}
-    for _, u in ipairs(dfhack.units.getCitizens()) do
+    local citizens = dfhack.units.getCitizens()
+    for _, u in ipairs(citizens) do
         wounded[#wounded + 1] = hurt(u)
         if u.military.squad_id >= 0 then soldiers[#soldiers + 1] = unarmed(u) end
     end
@@ -104,11 +156,12 @@ M["fort.attention"] = function(args, ctx)
         soldiers_missing_gear = soldiers,
         loose_artifacts = loose_artifacts(),
         alerts = alerts(),
+        stone = stone(citizens),
     }
 end
 
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: wounded, unanswered petitions, soldiers missing gear, artifacts lying loose, open alert groups", params = {} },
+    ["fort.attention"] = { read = true, description = "What needs a decision: wounded, unanswered petitions, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
 }
 
 return M

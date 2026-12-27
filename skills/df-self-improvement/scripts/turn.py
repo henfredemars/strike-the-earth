@@ -55,7 +55,7 @@ BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.clo
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
 # Steps that queue work or change the fort (used for the batching advice).
-WORK_PREFIXES = ("workshop.add_job", "workorder.add", "designate.", "build.",
+WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "designate.", "build.",
                  "stockpile.create", "stockpile.set_categories", "zone.create",
                  "zone.assign_unit", "military.")
 
@@ -481,6 +481,7 @@ def attention_lines(before, now):
     if loose:
         todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "
                     + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
+    todo += stone_lines(now.get("stone") or {})
     total = {r["kind"]: r["count"] for r in now.get("alerts") or []}
     old = {r["kind"]: r["count"] for r in before.get("alerts") or []}
     fresh = total.get("COMBAT", 0) - old.get("COMBAT", 0)
@@ -488,6 +489,23 @@ def attention_lines(before, now):
         todo.append(f"{count(fresh, 'new combat report')}: core.announcements, and see who is hurt")
     named = ", ".join(f"{k} {total[k]}" for k in ALERTS if k in total)
     return todo, named or None
+
+
+def stone_lines(s):
+    """What is holding back stone goods, if anything."""
+    if not s:
+        return []
+    if s["usable"] < 10:
+        return [f"only {s['usable']} boulders that crafters may use ({s['miners']} miners, {s['picks']} picks): "
+                "keep a large dig going, with 4-6 miners and spare picks"]
+    have = f"{s['usable']} usable boulders"
+    if not s["craft_workshops"]:
+        return [f"{have} and no craft workshop: build.workshop type=Craftsdwarfs"]
+    if not s["crafters"]:
+        return [f"{have} and nobody does stone crafts: units.set_labor labors='[\"STONE_CRAFT\"]'"]
+    if not s["craft_orders"] and s["idle_craft_workshops"]:
+        return [f"{have} and idle craft workshops: workorder.apply_set name=exports"]
+    return []
 
 
 def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {})):
