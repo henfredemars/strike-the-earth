@@ -1606,6 +1606,7 @@ def test_attention():
     citizens = call("units.list", {"limit": 2000})["data"]["units"]
     squad = {u["id"] for u in citizens if u.get("squad_id", -1) >= 0}
     assert {u["id"] for u in a["soldiers_missing_gear"] or []} <= squad, a
+    assert a["soldiers"] == len(squad), a
 
     unit = citizens[-1]["id"]
     call("test.set_health", {"id": unit})

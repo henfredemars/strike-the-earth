@@ -300,6 +300,15 @@ def attention_is_put_into_words():
     assert open_alerts == "COMBAT 5", open_alerts
 
 
+def a_squad_behind_the_population_is_said():
+    def lines(soldiers, pop):
+        return "\n".join(turn.attention_lines({}, {"soldiers": soldiers, "population": pop})[0])
+    assert "1 soldier for 33 dwarves, want about 6" in lines(1, 33)
+    assert "0 soldiers for 10 dwarves, want about 2" in lines(0, 10)
+    assert lines(6, 33) == "" and lines(0, 9) == ""
+    assert lines(0, 100).endswith("military.squad_create, military.assign")
+
+
 def stone_limit_is_named():
     base = {"usable": 50, "miners": 2, "picks": 2, "crafters": 2, "craft_workshops": 1,
             "idle_craft_workshops": 1, "craft_orders": 0}
@@ -359,7 +368,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

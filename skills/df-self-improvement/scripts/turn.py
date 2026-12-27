@@ -35,6 +35,7 @@ CHUNK = 1200          # look at the fort at least once a day
 MAX_DAYS = 6.0        # per ordinary call
 LONG_DAYS = 28.0      # per long turn
 BUDGET = 95.0         # wall seconds; most agent shells stop a command at 120
+SQUAD_FROM, PER_SOLDIER = 10, 5   # one soldier per five dwarves, once there are ten
 LOW_DRINK = 5         # per citizen
 LOW_FOOD = 10
 # Notices that do not stop the clock. Everything else does, at once. dfctl's own
@@ -498,12 +499,16 @@ def attention_lines(before, now):
     if raw:
         todo.append(f"{count(len(raw), 'soldier')} without full gear: "
                     + some(raw, lambda u: f"{u['name']} ({', '.join(u['missing'])})"))
+    pop, soldiers = now.get("population", 0), now.get("soldiers")
+    if soldiers is not None and pop >= SQUAD_FROM and soldiers < pop // PER_SOLDIER:
+        todo.append(f"the squad is behind: {count(soldiers, 'soldier')} for {pop} dwarves, want about "
+                    f"{pop // PER_SOLDIER}: military.squad_create, military.assign")
     loose = now.get("loose_artifacts") or []
     if loose:
         todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "
                     + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
     todo += stone_lines(now.get("stone") or {})
-    brew, pop = now.get("brewing") or {}, now.get("population", 0)
+    brew = now.get("brewing") or {}
     if brew.get("order_limit") is not None and brew.get("manager") is False:
         todo.append("there are work orders but no manager: nobles.assign position=MANAGER unit_id=UNIT")
     if brew.get("stills"):

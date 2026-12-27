@@ -151,7 +151,7 @@ Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 
 ```bash
-bin/dfctl fort.attention brief=true              # wounded, petitions, unarmed soldiers, loose artifacts, open alerts
+bin/dfctl fort.attention brief=true              # wounded, petitions, squad size, unarmed soldiers, loose artifacts, open alerts
 bin/dfctl petitions.list brief=true              # who is asking for what
 bin/dfctl petitions.answer_ui id=N answer=approve   # or answer=deny
 ```

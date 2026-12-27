@@ -98,8 +98,9 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 
 ## Military
 
-- Start with one recruit. Add more only when the economy can spare them: military
-  trades productivity for safety.
+- Start with one recruit. Military trades productivity for safety, but the squad
+  must grow with the fort to meet attacks and hostile wildlife: about one soldier
+  per five dwarves (6-8 by 33), equipped.
 - Judge candidates by their profile. Avoid artistic, sickly or peace-loving
   dwarves; stress-prone ones only if willpower makes up for it. Don't recruit
   nobles, your only miner, or workers you depend on. Ask the player when unsure.

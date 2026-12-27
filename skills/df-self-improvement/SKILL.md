@@ -88,7 +88,7 @@ Take the first line that is true, then add work for the lines below it too:
 | --- | --- | --- |
 | 1 | Attack, death, injury, flooding, someone going berserk | Emergency: see below |
 | 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
-| 2b | Wounded, a petition waiting, or a soldier without gear | Deal with it this turn: `reference/commands.md`, People |
+| 2b | Wounded, a petition waiting, or the squad small or without gear | Deal with it this turn: `reference/commands.md`, People |
 | 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
 | 4 | Food is low | Plant or `designate.gather`. Don't cook seeds or crops. |
 | 5 | More beds needed | Make and place beds |

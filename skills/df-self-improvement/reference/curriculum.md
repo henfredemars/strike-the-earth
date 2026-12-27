@@ -58,6 +58,7 @@ for stone").
 - [ ] Order from outside in: bridge, hall, bridge, barracks, depot, 3x3 stairs
 - [ ] Civilian-alert burrow covers all safe rooms, with **nobody assigned** to it
 - [ ] Beds, food and drink for **double** your population before migrants arrive
+- [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules)
 - [ ] Trade depot; `world.depot_access` says `wagons: true`; broker assigned
 - [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
       metal bars, cloth and food. Start with `bin/dfctl trade.status`
@@ -89,7 +90,7 @@ for stone").
 - [ ] New clothes: pig tails -> Farmers -> Loom -> Clothiers. Old ones wear out now.
 - [ ] Smelter and forge running, with charcoal or coal
 - [ ] Armor, shields and weapons made at home; extra picks
-- [ ] A small full-time squad training constantly, well before 80 dwarves. Soldiers do no civilian work, and
+- [ ] A full-time squad training constantly, about one soldier per five dwarves. Soldiers do no civilian work, and
       never choose their own weapons.
 - [ ] Recruits are not miners, woodcutters or hunters (their tools clash with the
       uniform). Give every soldier at least a helmet

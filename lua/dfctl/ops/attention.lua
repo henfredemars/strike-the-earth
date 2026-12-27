@@ -171,13 +171,16 @@ end
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local wounded, soldiers, stressed = {}, {}, 0
+    local wounded, unequipped, soldiers, stressed = {}, {}, 0, 0
     local citizens = dfhack.units.getCitizens()
     for _, u in ipairs(citizens) do
         wounded[#wounded + 1] = hurt(u)
         -- the two worst of the faces the player sees
         if dfhack.units.getStressCategory(u) <= 1 then stressed = stressed + 1 end
-        if u.military.squad_id >= 0 then soldiers[#soldiers + 1] = unarmed(u) end
+        if u.military.squad_id >= 0 then
+            soldiers = soldiers + 1
+            unequipped[#unequipped + 1] = unarmed(u)
+        end
     end
     local hospital = false
     for _, loc in ipairs(df.global.world.world_data.active_site[0].buildings) do
@@ -190,7 +193,7 @@ M["fort.attention"] = function(args, ctx)
     return {
         wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending,
-        soldiers_missing_gear = soldiers,
+        soldiers = soldiers, soldiers_missing_gear = unequipped,
         loose_artifacts = loose_artifacts(),
         alerts = alerts(),
         stone = stone(citizens),
@@ -199,7 +202,7 @@ M["fort.attention"] = function(args, ctx)
 end
 
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: wounded, unanswered petitions, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
+    ["fort.attention"] = { read = true, description = "What needs a decision: wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
 }
 
 return M
