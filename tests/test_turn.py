@@ -44,6 +44,29 @@ def play(lines, days=0, **kw):
     return t, problem, left
 
 
+def caravan_is_reported_and_message_boxes_are_closed():
+    class Caravan(turn.Turn):
+        def __init__(self, state):
+            super().__init__(ROOT, None)
+            self.state, self.ran = state, []
+
+        def op(self, name, args=None, wait=False):
+            self.ran.append(name)
+            if name == "ui.dismiss_popup":
+                return {"ok": True, "data": {"dismissed": 1, "text": ["A caravan  has arrived."]}}
+            return {"ok": True, "data": {"caravans": [{"state": self.state, "days_left": 9}],
+                                         "goods_at_depot": 0, "next_step": "trade.haul goods=crafts",
+                                         "trade_screen_open": True}}
+
+    t = Caravan("AtDepot")
+    assert "9 days" in t.trade_line() and "trade.haul" in t.trade_line(), t.trade_line()
+    assert Caravan("Leaving").trade_line() is None
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        t.clear_screen()
+    assert "A caravan has arrived." in out.getvalue() and "trade.close_ui" in t.ran, (out.getvalue(), t.ran)
+
+
 def failed_step_skips_only_its_dependents():
     lines = ["a = build.workshop type=Still", "workshop.add_job building_id=$a job=x",
              "designate.trees count=5", "wait days=1"]
@@ -267,7 +290,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

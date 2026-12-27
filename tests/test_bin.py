@@ -133,11 +133,13 @@ def dfctl():
     assert sum(counted["counts"].values()) == counted["matched"] > 0, counted
     one = json.loads(run("dfctl", "units.list", "fields=id"))["data"]["units"][0]
     picked = json.loads(run("dfctl", "units.list", f"where=id={one['id']}", "fields=id"))["data"]["units"]
+    table = run("dfctl", "units.list", "fields=id", "brief=true")
+    assert "units (" in table and f"  {one['id']}" in table and "{" not in table, table
     assert picked == [one], picked
     assert "no row has field" in run("dfctl", "units.list", "where=bogus=1", rc=1)
     assert "does not take where" in run("dfctl", "core.pause", "where=a=1", rc=1)
     # Client macro argument validation (no UI movement without a unit id).
-    bad_equip = run("dfctl", "units.equip_work_detail", "{}", rc=1)
+    bad_equip = run("dfctl", "units.equip_work_detail_ui", "{}", rc=1)
     assert "unit_id" in bad_equip, bad_equip
 
 

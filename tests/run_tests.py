@@ -99,12 +99,25 @@ def test_catalog():
     assert "test.command" in ops
 
 
+def test_bookkeeper():
+    call("test.set_bookkeeper", {"precision": 0})
+    rough = call("items.stocks")["data"]
+    supplies = call("fort.vitals")["data"]["supplies"]
+    call("test.set_bookkeeper", {"precision": 100000})
+    exact = call("items.stocks")["data"]
+    assert rough["approximate"] and supplies["approximate"] and not exact.get("approximate"), (rough, exact)
+    assert rough["total_items"] % 10 == 0 and abs(rough["total_items"] - exact["total_items"]) * 10 <= exact["total_items"] + 50
+    assert all(v % 10 == 0 for v in supplies.values() if type(v) is int and v != supplies["trader_items_excluded"]), supplies
+
+
 def test_world():
     info = call("core.status")["data"]
     assert info["world"] and info["map_size"], info
     scan = call("world.scan", {"x": 20, "y": 20, "z": ov_z(), "radius": 5})["data"]
     assert scan["scanned"] == 121 and scan["counts"], scan
-    t = call("world.tile", {"x": 20, "y": 20, "z": ov_z()})["data"]
+    t = call("world.tile", call("units.list", {"limit": 1})["data"]["units"][0]["position"])["data"]
+    buried = call("world.tile", {"x": 2, "y": 2, "z": 5})["data"]
+    assert buried["hidden"] and "material" not in buried and "type" not in buried, buried
     assert t["shape"] and t["type"], t
     u0 = call("units.list", {"limit": 1})["data"]["units"][0]
     up = u0["position"]
@@ -1333,6 +1346,65 @@ def test_squad_create():
         assert len(call("military.squads")["data"]["squads"]) == before
 
 
+def test_trade():
+    """A whole trade: caravan, hauling, broker, trade screen, offers. Takes a minute or two."""
+    import time
+
+    def status():
+        return call("trade.status")["data"]
+
+    def run_until(what, done, days=30):
+        for _ in range(days * 2):
+            call("ui.dismiss_popup")
+            if done(status()):
+                return
+            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse",
+                            json.dumps({"ticks": 600, "seconds": 30, "bail_on_notice": True})],
+                           capture_output=True, text=True, timeout=90)
+        raise AssertionError(f"{what}: {status()}")
+
+    def rows(side):
+        return call("trade.list", {"side": side, "limit": 2000})["data"]["items"]
+
+    call("trade.close_ui")
+    if not status().get("depot"):
+        x, y = find_spot(5, 5, *floor_grid())
+        call("build.trade_depot", {"x": x, "y": y, "z": ov_z()})
+        call("test.command", {"command": "build-now", "args": []})
+    def fresh(s):
+        return any(c["state"] in ("Approaching", "AtDepot") and c["days_left"] >= 12 for c in s["caravans"])
+
+    if not fresh(status()):   # a leftover caravan would leave halfway through: see it off
+        run_until("old caravan never left", lambda s: not s["caravans"], days=60)
+        call("test.command", {"command": "force", "args": ["Caravan", "player"]})
+    run_until("caravan never arrived", lambda s: fresh(s) and s["caravans"][0]["state"] == "AtDepot")
+    if not status().get("broker"):
+        unit = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+        call("nobles.assign", {"position": "BROKER", "unit_id": unit})
+    call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE", "count": 8})
+    assert call("trade.goods")["data"]["count"] >= 8
+    assert call("trade.haul", {"goods": "crafts"})["data"]["marked"] >= 8
+    call("trade.call_broker_ui")
+    run_until("broker or goods never reached the depot",
+              lambda s: s["broker_at_depot"] and s["goods_at_depot"] >= 8 and not s["goods_being_hauled"])
+    time.sleep(1)
+    call("trade.open_ui")
+    ours, theirs = rows("ours"), rows("theirs")
+    assert len(ours) >= 8 and theirs and all(r["value"] > 0 for r in ours), (len(ours), len(theirs))
+    mine = [r["id"] for r in ours]
+    cheap = min((r for r in theirs if r["value"] * 2 <= sum(o["value"] for o in ours)), key=lambda r: r["value"])
+    picked = call("trade.select_ui", {"give": mine[:1], "take": [cheap["id"]]})["data"]
+    assert picked["give_value"] > 0 and picked["take_value"] > 0, picked
+    call("trade.select_ui", {"give": [999999999], "take": []}, expect_ok=False)
+    dear = max(theirs, key=lambda r: r["value"])
+    assert call("trade.offer_ui", {"give": mine[:1], "take": [dear["id"]]})["data"]["result"] == "refused"
+    done = call("trade.offer_ui", {"give": mine, "take": [cheap["id"]]})["data"]
+    assert done["result"] == "accepted", done
+    assert cheap["id"] not in {r["id"] for r in rows("theirs")}
+    call("trade.close_ui")
+    assert call("core.status")["data"]["focus"] == "dwarfmode/Default"
+
+
 def test_save():
     leave_menus()
     before = time.time()
@@ -1533,6 +1605,7 @@ def test_every_op_has_a_passing_call():
 def main() -> int:
     leave_menus()  # an open menu blocks core.pulse and core.save
     call("core.pause")
+    call("test.set_bookkeeper", {"precision": 100000})   # exact counts, unless a test says otherwise
     tests = [
         ("core.status", test_core_status),
         ("catalog", test_catalog),
@@ -1543,6 +1616,7 @@ def main() -> int:
         ("build/jobs/workorders", test_build_and_jobs),
         ("workshop brew/nobles", test_workshop_brew_and_nobles),
         ("items", test_items),
+        ("bookkeeper", test_bookkeeper),
         ("military squad create", test_squad_create),  # before anything that creates one
         ("military", test_military),
         ("military uniform/equip", test_military_uniform_and_equip),
@@ -1564,6 +1638,7 @@ def main() -> int:
         ("roster/labor gaps", test_roster_and_labor_gaps),
         ("wealth/exports", test_wealth_and_exports),
         ("migrants/history", test_migrants_and_history),
+        ("trade", test_trade),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

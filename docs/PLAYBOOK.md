@@ -74,11 +74,11 @@ where possible.
 
 - The Miners work detail is restricted by default. A miner needs a claim on a
   pick, not just the labor. If idle with picks free, use
-  `units.equip_work_detail` (below).
+  `units.equip_work_detail_ui` (below).
 - Don't turn `MINE` off on a working miner: they drop the pick. Keep spares in a
   stockpile. Don't give your only miner craft labors.
 - Woodcutters hold an axe; that dwarf won't mine meanwhile.
-- `units.equip_work_detail detail=... unit_id=...` performs the Work Details
+- `units.equip_work_detail_ui detail=... unit_id=...` performs the Work Details
   toggle for a tool detail and restores everyone's labors afterward. Run it with
   `bin/dfctl`, not as a `turn.py` step.
 
@@ -142,11 +142,11 @@ where possible.
 - Keep the expedition leader idle and reachable while a caravan or liaison is
   present, and read notices after every resume. Don't stop for the day in the
   middle of a diplomat's visit.
-- Flow: open the depot, request the broker, deliver goods with "Move goods
-  to/from depot", then Trade once the broker arrives.
+- Flow: mark goods for the depot, request the broker, then Trade once the broker
+  is there. `trade.status` names the next step.
 - A broker who keeps hauling: cancel the current hauling job. The Haulers work
   detail overrides labor toggles.
-- Aim for at least 50% trader profit; lower offers have been refused.
+- Aim for at least 50% trader profit; low offers are refused or countered.
 - Check weight as well as value ("cannot possibly haul such a load"). Container
   contents add value. Light goods (crafts, gems) trade best.
 

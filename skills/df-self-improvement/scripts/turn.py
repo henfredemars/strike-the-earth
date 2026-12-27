@@ -39,7 +39,7 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            "there is nothing to catch in the", "eeds ", "tem inaccessible",
            "nappropriate dig square", "ob item misplaced", "etting something to eat",
            "etting something to drink", "oing to sleep",
-           "will be leaving soon", "have embarked on their journey",
+           "have embarked on their journey",
            " is visiting.", "is visiting",
            "attracted no migrants this season", "You have struck ",
            "You have found ", "has created a masterpiece",
@@ -49,6 +49,8 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            "It has started snowing", "Spring has arrived", "It is now summer",
            "Autumn has come", "Winter is upon you"]
 BLOCKED = {"core.pulse", "core.save"}
+# Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
+BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui"}
 # Steps that queue work or change the fort (used for the batching advice).
 WORK_PREFIXES = ("workshop.add_job", "workorder.add", "designate.", "build.",
                  "stockpile.create", "stockpile.set_categories", "zone.create",
@@ -287,6 +289,7 @@ class Turn:
     def run(self, days, job=None, target=None):
         """Let time pass. Returns why it ended; raises Stop when a decision is needed."""
         left = int(days * DAY)
+        self.clear_screen()
         v0, _ = self.look()
         if target and target():
             return
@@ -318,6 +321,23 @@ class Turn:
             raise Unfinished(f"it is still unfinished after {days:g} days")
         if job:
             raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
+
+    def clear_screen(self):
+        """Time can't pass behind a message box or the trade screen."""
+        for text in (self.op("ui.dismiss_popup").get("data") or {}).get("text") or []:
+            print(f"  MESSAGE (now closed): {' '.join(text.split())}")
+        if (self.op("trade.status").get("data") or {}).get("trade_screen_open"):
+            self.op("trade.close_ui")
+
+    def trade_line(self):
+        """What to do about a caravan, while there is one."""
+        t = self.op("trade.status").get("data") or {}
+        here = [c for c in t.get("caravans") or [] if c.get("state") in ("Approaching", "AtDepot")]
+        if not here:
+            return None
+        c = here[0]
+        return (f"caravan {c['state']}, {c.get('days_left')} days before it leaves, "
+                f"{t.get('goods_at_depot')} of your goods at the depot. Next: {t.get('next_step')}")
 
     def sample(self, vitals, ticks):
         o = vitals["operations"]
@@ -423,7 +443,7 @@ class Turn:
                 raise Stop(f"{label} has fallen below {low} per dwarf")
 
 
-def report(a, seen, b, notices, ticks, share=None):
+def report(a, seen, b, notices, ticks, share=None, trade=None):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
     print(f"\nNOW  year {d['year']} month {d['month']} day {d['day']} "
@@ -435,6 +455,8 @@ def report(a, seen, b, notices, ticks, share=None):
             ("goods", "finished_goods"))
     print("  " + ", ".join(f"{n} {s1[k]}" + (f" ({s1[k] - s0[k]:+d})" if s1[k] != s0[k] else "")
                            for n, k in keys))
+    if s1.get("approximate"):
+        print("  (stock counts are rounded; for exact ones: nobles.assign position=BOOKKEEPER unit_id=UNIT)")
     if share:
         print(f"  {share}")
     w, x = b["wealth"], b["exports"]
@@ -449,6 +471,8 @@ def report(a, seen, b, notices, ticks, share=None):
     if b["population"]["below_fail_threshold"]:
         todo.append("fewer than half of peak population is alive: the fort has FAILED")
     todo += [w for w in b["warnings"] if not w.startswith("excluded")]
+    if trade:
+        todo.append(trade)
     if s1["drinks_units"] < LOW_DRINK * pop:
         todo.append(f"drink is low ({s1['drinks_units']} for {pop} dwarves)")
     if s1["food_units_total"] < LOW_FOOD * pop:
@@ -516,7 +540,7 @@ def main():
             if op == "wait":
                 if set(raw) - {"days", "for"} or not 0 < float(raw.get("days", 2)) <= MAX_DAYS:
                     raise Stop(f"use: wait days=N [for=$name or for=\"Job type\"], N up to {MAX_DAYS:g}")
-            elif op not in known:
+            elif op not in known | BUTTONS:
                 raise Stop(f"unknown operation: {op}")
         total = plain_days(turn, lines) + ns.days
         if total > MAX_DAYS:
@@ -543,7 +567,7 @@ def main():
             print(f"  {turn.fill(x)}")
     try:
         after, notices = turn.look()
-        report(before, seen, after, notices, turn.ticks, turn.idle_share())
+        report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line())
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")

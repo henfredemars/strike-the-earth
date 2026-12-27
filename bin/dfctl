@@ -68,6 +68,7 @@ QUERYABLE = {
     "core.announcements": 1000, "zone.list": None, "stockpile.list": None,
     "stockpile.contents": None, "workorder.list": None, "workshop.list_jobs": None,
     "designate.list": None, "military.squads": None, "units.work_details": None,
+    "trade.goods": 2000, "trade.list": 2000,
 }
 LOG_DATA_MAX = 2000  # characters of reply data kept in the action log
 
@@ -158,7 +159,8 @@ def apply_query(data, query: dict):
     name = names[0]
     rows = list(data[name]) if data[name] else []
     warning = None
-    if isinstance(data.get("count"), int) and data["count"] > len(rows):
+    rough = data.get("approximate") is True   # no good bookkeeper: totals are rounded
+    if not rough and isinstance(data.get("count"), int) and data["count"] > len(rows):
         warning = f"only {len(rows)} of {data['count']} rows were searched; raise limit"
 
     wanted = [c[0] for c in query.get("where", []) if c[2] != "null"]
@@ -171,13 +173,21 @@ def apply_query(data, query: dict):
 
     rows = [r for r in rows if all(holds(r, c) for c in query.get("where", []))]
     out = {k: v for k, v in data.items() if k not in (name, "returned")}
-    out["matched"] = len(rows)
+    def total(n):
+        if not rough or n == 0:
+            return n
+        step = 10
+        while n >= step * 100:
+            step *= 10
+        return max(10, (n + step // 2) // step * step)
+
+    out["matched"] = total(len(rows))
     if "count_by" in query:
         counts: dict = {}
         for row in rows:
             key = " | ".join(as_text(lookup(row, p)) for p in query["count_by"])
             counts[key] = counts.get(key, 0) + 1
-        out["counts"] = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        out["counts"] = {k: total(n) for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))}
     elif "fields" in query:
         out[name] = [{p: lookup(r, p) for p in query["fields"]} for r in rows]
     else:
@@ -195,6 +205,33 @@ def log_data(data):
         kept.update({k: v for k, v in data.items()
                      if isinstance(v, (int, float)) or (isinstance(v, str) and len(v) <= 80)})
     return kept
+
+
+def brief_value(value) -> str:
+    if isinstance(value, dict):
+        return " ".join(f"{k}={brief_value(v)}" for k, v in value.items())
+    if isinstance(value, list):
+        return "[" + ", ".join(brief_value(v) for v in value) + "]"
+    return as_text(value)
+
+
+def brief(response: dict) -> str:
+    """The reply as short plain text (brief=true): a table for each list of records."""
+    if not response.get("ok"):
+        return render(response)
+    data = response.get("data")
+    if not isinstance(data, dict):
+        data = {"rows" if isinstance(data, list) else "result": data}
+    out = []
+    for key, value in data.items():
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            columns = list(dict.fromkeys(k for row in value for k in row))
+            out.append(f"{key} ({len(value)}): " + " | ".join(columns))
+            out += ["  " + " | ".join(brief_value(row.get(c)) for c in columns) for row in value]
+        else:
+            out.append(f"{key}: {brief_value(value)}")
+    out += [f"WARNING: {w}" for w in response.get("warnings") or []]
+    return "\n".join(out)
 
 
 def write_atomic(path: pathlib.Path, data: str) -> None:
@@ -222,6 +259,162 @@ def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -
         return json.loads(sp.read_text(encoding="utf-8", errors="replace"))
     except Exception as exc:
         return {"ok": False, "error": f"{opname}: bad response: {exc}"}
+
+
+TRADE_MACROS = ("trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui")
+
+
+def run_trade_macro(container: str, op: str, args: dict) -> dict:
+    """Press the depot and trade screen buttons, as a player would with the mouse."""
+    def data(opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(container, opname, opargs or {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or f"{opname} failed")
+        return r.get("data") or {}
+
+    def lines() -> list:
+        time.sleep(0.6)   # the game draws the next frame
+        return data("ui.text")["lines"]
+
+    def find(label: str, on_row_with: str | None = None):
+        for y, line in enumerate(lines()):
+            if on_row_with and on_row_with not in line:
+                continue
+            m = re.search(re.escape(label) + r"(?![a-z])", line)
+            if m:
+                return m.start() + len(label) // 2, y
+        return None
+
+    def press(label: str, on_row_with: str | None = None) -> None:
+        spot = find(label, on_row_with) or find(label, on_row_with)   # one more frame
+        if not spot:
+            raise RuntimeError(f"no {label!r} button on the screen")
+        data("ui.click", {"x": spot[0], "y": spot[1]})
+
+    def focus() -> str:
+        time.sleep(0.4)
+        return str(data("core.status").get("focus") or "")
+
+    def answer_box(label: str) -> None:   # DFHack's "are you sure?"
+        spot = find(label)
+        if spot:
+            data("ui.click", {"x": spot[0], "y": spot[1]})
+
+    def close() -> None:
+        """Back to the map, from the trade screen or the depot's panel."""
+        if data("trade.status").get("trade_screen_open"):
+            data("trade.select_ui", {"give": [], "take": []})
+        for _ in range(4):
+            here = focus()
+            if here == "dwarfmode/Default":
+                return
+            if here.startswith("dfhack/"):
+                answer_box("Yes, proceed")
+            else:
+                data("ui.press", {"key": "LEAVESCREEN"})
+
+    def open_depot(status: dict) -> None:
+        def is_depot() -> bool:
+            return "BUILDING/TradeDepot" in focus()
+
+        for _ in range(3):   # close whatever else is open
+            if is_depot():
+                return
+            if focus() != "dwarfmode/Default":
+                data("ui.press", {"key": "LEAVESCREEN"})
+        if not status.get("depot"):
+            raise RuntimeError("no finished trade depot")
+        rows = data("build.list", {"type": "TradeDepot"})["buildings"]
+        pos = next(b for b in rows if b["id"] == status["depot"])["pos"]
+        data("ui.reveal", {"x": pos["x"] + 2, "y": pos["y"] + 2, "z": pos["z"], "center": True})
+        time.sleep(0.6)
+        view = data("core.status")["map_view"]
+        # corners first: dwarves and merchants tend to stand in the middle
+        for dx, dy in ((0, 0), (4, 0), (0, 4), (4, 4), (2, 0), (0, 2), (2, 2)):
+            data("ui.click", {"x": pos["x"] + dx - view["x"], "y": pos["y"] + dy - view["y"]})
+            if is_depot():
+                return
+            if focus() != "dwarfmode/Default":
+                data("ui.press", {"key": "LEAVESCREEN"})   # clicked a creature instead
+        raise RuntimeError("could not open the depot's panel")
+
+    try:
+        status = data("trade.status")
+        if status.get("popup"):
+            data("ui.dismiss_popup")
+        if op == "trade.close_ui":
+            close()
+            return {"ok": True, "data": {"focus": focus()}}
+        if op == "trade.call_broker_ui":
+            if not status.get("broker"):
+                raise RuntimeError("no broker: nobles.assign position=BROKER unit_id=UNIT")
+            if status.get("broker_called"):
+                return {"ok": True, "data": {"broker_called": True, "already": True}}
+            open_depot(status)
+            press("Broker requested at depot")
+            time.sleep(0.6)
+            called = data("trade.status")["broker_called"]
+            data("ui.press", {"key": "LEAVESCREEN"})
+            if not called:
+                raise RuntimeError("pressed the button, but the game did not call the broker")
+            return {"ok": True, "data": {"broker_called": True, "next_step": "let a day pass, then trade.status"}}
+        if op == "trade.open_ui":
+            if status.get("trade_screen_open"):
+                return {"ok": True, "data": {"open": True, "already": True}}
+            if not status.get("broker_at_depot"):
+                raise RuntimeError(f"the broker is not at the depot yet; next step: {status.get('next_step')}")
+            open_depot(status)
+            press("Trade", on_row_with="\u2502 Trade ")
+            time.sleep(1.0)
+            if not data("trade.status")["trade_screen_open"]:
+                raise RuntimeError("pressed Trade, but the trade screen did not open (are merchants still unloading?)")
+            return {"ok": True, "data": {"open": True, "next_step": "trade.list, then trade.offer_ui"}}
+
+        accept = args.get("accept") is True
+        give, take = args.get("give") or [], args.get("take") or []
+        if not accept and (not give or not take):
+            raise RuntimeError("give=[our item ids] and take=[their item ids] are both required, "
+                               "or accept=true to take a counter-offer")
+
+        def sides() -> tuple:
+            rows = data("trade.list", {"limit": 2000})["items"]
+            return ({r["id"] for r in rows if r["side"] == "ours"}, {r["id"] for r in rows if r["side"] == "theirs"})
+
+        counter_pending = bool(data("trade.list", {"limit": 1}).get("counter_pending"))
+        if accept and not counter_pending:
+            raise RuntimeError("there is no counter-offer to accept")
+        if counter_pending and not accept:
+            close()   # leaving the screen drops their counter-offer
+            reopened = run_trade_macro(container, "trade.open_ui", {})
+            if not reopened.get("ok"):
+                raise RuntimeError(reopened.get("error"))
+        if accept:
+            rows = data("trade.list", {"limit": 2000})["items"]
+            give = [r["id"] for r in rows if r["side"] == "ours" and r["selected"]]
+            take = [r["id"] for r in rows if r["side"] == "theirs" and r["selected"]]
+            picked = {"accepted_counter_offer": True}
+        else:
+            picked = data("trade.select_ui", {"give": give, "take": take})
+
+        press("Accept Counteroffer" if accept else "Trade", on_row_with="Offer as gift")
+        answer_box("Yes, proceed")
+        time.sleep(1.0)
+        # what the merchant says is at the top, inside the window's side borders
+        top = [x.split("\u2502")[1] for x in lines()[:12] if x.count("\u2502") > 1]
+        speech = re.search(r'"(.*?)"', " ".join(" ".join(top).split()))
+        counter = data("trade.list", {"limit": 1}).get("counter_offer")
+        if counter and not accept:
+            press("Okay")   # close the list of what they want added
+            picked.update(result="counter_offer", merchant_says=speech.group(1)[:400] if speech else None,
+                          they_also_want=counter,
+                          next_step="trade.offer_ui accept=true to take it, or make another offer")
+            return {"ok": True, "data": picked}
+        ours, theirs = sides()
+        done = not (set(give) & ours) and not (set(take) & theirs)
+        picked.update(result="accepted" if done else "refused", merchant_says=speech.group(1)[:400] if speech else None)
+        return {"ok": True, "data": picked}
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def run_equip_work_detail(container: str, args: dict) -> dict:
@@ -325,7 +518,7 @@ def run_equip_work_detail(container: str, args: dict) -> dict:
         if not assigned:
             return {"ok": False,
                     "error": f"toggle did not leave unit {uid} assigned to {detail!r}"}
-        return {"ok": True, "op": "units.equip_work_detail",
+        return {"ok": True, "op": "units.equip_work_detail_ui",
                 "data": {"detail": wd.get("name"), "unit_id": uid,
                          "assigned": True, "labors_restored": len(snapshot)}}
     except Exception as exc:
@@ -394,6 +587,7 @@ def main() -> int:
     if (ns.no_auto_reveal or os.environ.get("DFCTL_NO_AUTO_REVEAL") == "1") and "auto_reveal" not in args:
         args["auto_reveal"] = False
 
+    want_brief = args.pop("brief", False) is True
     logged_args = dict(args)
     try:
         query = take_query(op, args)
@@ -419,7 +613,10 @@ def main() -> int:
     res_path = RUN_DIR / f"res-{req_id}.json"
 
     started = time.monotonic()
-    if op == "units.equip_work_detail":
+    if op in TRADE_MACROS:
+        response = run_trade_macro(container, op, args)
+        response.setdefault("op", op)
+    elif op == "units.equip_work_detail_ui":
         response = run_equip_work_detail(container, args)
         response.setdefault("op", op)
     else:
@@ -508,7 +705,7 @@ def main() -> int:
             if warning:
                 response["warnings"] = list(response.get("warnings") or []) + [warning]
 
-    print(render(response))
+    print(brief(response) if want_brief else render(response))
     return 0 if response.get("ok") else 1
 
 

@@ -5,9 +5,15 @@ and so on are ids: take real ones from your own fort.
 
 - Form: `bin/dfctl <operation> key=value ...`. Lists need quotes: `labors='["MINE"]'`.
 - Find any other operation: `bin/dfctl catalog | grep -i -A8 '"description".*WORD'`
+- A name ending in `_ui` works through the game's screen, so it may move the view or
+  close an open panel.
 - `x,y` is the top-left corner. `z` is the level; a lower number is deeper.
 - **Several at once: put them in one `turn.py` call** (see `SKILL.md`), without
   `bin/dfctl`. Run one alone only to look something up.
+
+**Short output.** Add `brief=true` to any command to get plain tables, not JSON:
+`bin/dfctl units.list fields=id,name,profession brief=true`. No need to parse JSON
+yourself. For a summary of the whole fort, run `turn.py --days 0 </dev/null`.
 
 ## Look
 
@@ -142,7 +148,7 @@ bin/dfctl military.equip unit_id=UNIT item_id=ITEM   # assign a specific item to
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 
-## Defense and trade
+## Defense and depot
 
 ```bash
 bin/dfctl build.bridge x=X y=Y z=Z width=3 height=1 direction=up
@@ -155,7 +161,28 @@ bin/dfctl world.depot_access                           # want wagons: true
 ```
 
 **Bridges kill.** Check that nobody stands on or beside one before pulling its lever.
-For bartering: `grep -n -A12 "## Trade" docs/PLAYBOOK.md`.
+
+## Trade
+
+`bin/dfctl trade.status` says where things stand and gives the **next step**. In order:
+
+```bash
+bin/dfctl nobles.assign position=BROKER unit_id=UNIT   # once; pick someone not busy
+bin/dfctl trade.goods brief=true                       # what you can sell, dearest first
+bin/dfctl trade.haul goods=crafts                      # or type=GEM, or ids=[1,2]; value=2000 stops there
+bin/dfctl trade.call_broker_ui                            # then let a day or two pass
+bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
+bin/dfctl trade.list side=theirs type=ANVIL brief=true # their goods; side=ours for yours
+bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # ids from trade.list
+bin/dfctl trade.close_ui                                  # when done
+```
+
+- `trade.offer_ui` answers `accepted`, `refused` or `counter_offer`. Offer goods worth
+  about **1.5 times** what you take.
+- After a `counter_offer`: `trade.offer_ui accept=true` takes it (they asked for the ids
+  in `they_also_want`), or send a different offer.
+- Do these as soon as the caravan arrives: it leaves after some weeks.
+- `bin/dfctl ui.dismiss_popup` reads and closes a full-screen message.
 
 ## Pause, save, clear
 
@@ -210,7 +237,7 @@ spot `X Y Z`. `Z-1` is one level down. Do the sums yourself and type numbers.
 
 First add a second miner (there are spare picks). Pick someone with no farming,
 wood or other key skill from `bin/dfctl units.roster`, then run alone:
-`bin/dfctl units.equip_work_detail detail=Miners unit_id=UNIT`
+`bin/dfctl units.equip_work_detail_ui detail=Miners unit_id=UNIT`
 
 Turn 1: wood, then stairs. A room can only be marked once something dug touches
 it, so the stairs go first. Hunting and fishing are turned off because those

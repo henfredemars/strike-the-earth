@@ -413,4 +413,20 @@ function M.is_food_container(item)
     return t == df.item_type.TOOL and item:hasToolUse(df.tool_uses.FOOD_STORAGE)
 end
 
+-- Stock totals are only as good as the bookkeeper. Seen in the game: the top bar
+-- shows "~90" while bookkeeper_precision is under 100, and exact counts from 100.
+function M.stocks_are_exact()
+    local ok, p = pcall(function() return df.global.plotinfo.nobles.bookkeeper_precision end)
+    return not ok or p >= 100
+end
+
+-- A total as the player would see it: two figures, to the nearest ten at least.
+-- Zero stays zero, and something never rounds away to nothing.
+function M.approx(n)
+    if n == 0 or M.stocks_are_exact() then return n end
+    local step = 10
+    while n >= step * 100 do step = step * 10 end
+    return math.max(10, math.floor(n / step + 0.5) * step)
+end
+
 return M

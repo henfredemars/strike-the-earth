@@ -27,6 +27,11 @@ local function tile_info(pos)
             end
         end
     end)
+    -- the player sees nothing of an undiscovered tile but what they marked on it
+    if flags.hidden then
+        return { hidden = true, dig = enum_name(df.tile_dig_designation, flags.dig),
+            smooth = flags.smooth, dig_priority = dig_priority }
+    end
     return {
         dig_priority = dig_priority,
         type_id = tt,
@@ -50,6 +55,7 @@ local function tile_info(pos)
 end
 
 local function classify(info)
+    if info.hidden then return 'unrevealed' end
     local shape = info.shape or ''
     local mat = info.material or ''
     if shape == 'TRUNK_BRANCH' or shape == 'BRANCH' or shape == 'TWIG' or mat == 'TREE' then return 'tree' end
@@ -229,11 +235,11 @@ M["world.scan"] = function(args, ctx)
         tree = true, sapling = true, shrub = true, wall = true, floor = true,
         ramp = true, stairs = true, fortification = true, boulder = true,
         soil = true, stone = true, mineral = true, open = true, other = true,
-        liquid = true,
+        liquid = true, unrevealed = true,
     }
     if want ~= nil and not findable[want] then
         return nil, 'unknown find category: ' .. tostring(want)
-            .. ' (choices: tree, sapling, shrub, wall, floor, ramp, stairs, fortification, boulder, soil, stone, mineral, open, other, liquid)'
+            .. ' (choices: tree, sapling, shrub, wall, floor, ramp, stairs, fortification, boulder, soil, stone, mineral, open, other, liquid, unrevealed)'
     end
     local counts, samples = {}, {}
     local sample_limit, sle = util.integer(args.sample_limit or 20, 'sample_limit', { min = 0, max = 100000 })

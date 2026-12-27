@@ -59,7 +59,8 @@ for stone").
 - [ ] Civilian-alert burrow covers all safe rooms, with **nobody assigned** to it
 - [ ] Beds, food and drink for **double** your population before migrants arrive
 - [ ] Trade depot; `world.depot_access` says `wagons: true`; broker assigned
-- [ ] ~~First trade~~: skip, there is no trade command yet
+- [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
+      metal bars, cloth and food. Start with `bin/dfctl trade.status`
 - [ ] Two miners, two or more Craftsdwarfs workshops, spare picks
 
 **Killers:** migrants arriving to no beds; bridges crushing dwarves.

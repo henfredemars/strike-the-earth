@@ -15,7 +15,7 @@ local ALLOWED_COMMANDS = {
     spawnunit = true, teleport = true, fastdwarf = true, ['remove-stress'] = true,
     ['full-heal'] = true, ['fillneeds'] = true, ['make-legendary'] = true,
     ['remove-wear'] = true, clean = true, autodump = true, cleanowned = true,
-    stripcaged = true, tame = true, ['immortal-cravings'] = true,
+    stripcaged = true, tame = true, ['immortal-cravings'] = true, force = true,
 }
 
 M["test.create_item"] = function(args, ctx)
@@ -133,7 +133,16 @@ M["test.command"] = function(args, ctx)
     return { test_only = true, command = cmd, args = call, output = util.utf8(tostring(out or '')) }
 end
 
+M["test.set_bookkeeper"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local n, e = util.integer(args.precision, 'precision', { min = 0 }); if not n then return nil, e end
+    df.global.plotinfo.nobles.bookkeeper_precision = n
+    return { test_only = true, precision = n }
+end
+
 M._meta = {
+    ["test.set_bookkeeper"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how far the bookkeeper's counting has got", params = { "precision" } },
     ["test.move_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: put an item on any tile", params = { "id", "x", "y", "z" } },
     ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },

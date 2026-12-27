@@ -13,7 +13,7 @@ time in a fort is walking.
 | Better meals | `Kitchen` `prepare fine meal`. Cooking can use up plants and drink you meant to keep; watch stocks. |
 | Wood goods | cut trees -> `Carpenters`: `construct bed`, `make barrel`, `construct bin`, `make bucket`, `construct splint`, `construct crutch`, `make wooden shield`, `make wooden training axe` |
 | Stone goods | mine stone -> `Masons`: `construct door`, `construct table`, `construct throne`, `construct chest`, `construct cabinet`, `construct coffin`, `construct blocks`, `construct weapon rack`, `construct armor stand` |
-| Trade goods | mine stone -> `Craftsdwarfs` `make rock crafts` |
+| Trade goods | mine stone -> `Craftsdwarfs` `make rock crafts` -> `trade.haul goods=crafts` when a caravan is here |
 | Traps, levers, bridge links | mine stone -> `Mechanics` `construct mechanisms` |
 | Cloth | farm pig tails -> `Farmers` `process plants` -> `Loom` `weave plant thread cloth` -> `Clothiers` `Make cloth shirt`, `Make cloth trousers`, `Make pair of cloth shoes`, `Make cloth bag` |
 | Leather | animal hide -> `Tanners` `tan a hide` -> `Leatherworks` `construct backpack`, `construct quiver`, `construct waterskin` |
@@ -21,7 +21,9 @@ time in a fort is walking.
 | Metal bars | ore + fuel -> `Smelter` `smelt hematite` (and other `smelt ...` jobs) |
 | Weapons, armour | bars + fuel -> `MetalsmithsForge`. Job names depend on your bars: read `workshop.list_jobs` once you have some. |
 
-**Gaps (no command yet):** trading, butchering, fishing and hunting areas, cooking and
+**Buy what you can't make** (anvil first): see the Trade section of `commands.md`.
+
+**Gaps (no command yet):** butchering, fishing and hunting areas, cooking and
 brewing restrictions, stone-use permissions.
 
 **Order of effort:** drink and food, then beds and furniture, then trade goods and

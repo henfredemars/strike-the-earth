@@ -44,7 +44,7 @@ the `HAUL_*` labors for one or two civilians.
    Don't drain only a small area: the rest flows in. Draining does not remove water
    that is already there.
 3. A miner listed in `fort.vitals` -> `work_equipment.miners_without_claim` has no
-   pick. Run `bin/dfctl units.equip_work_detail detail=Miners unit_id=UNIT`. It
+   pick. Run `bin/dfctl units.equip_work_detail_ui detail=Miners unit_id=UNIT`. It
    keeps everyone's labors as they were. Never click the labor screen yourself.
 4. Is the only miner doing crafts? Remove their craft labors, not `MINE`.
 5. "Inappropriate dig square" repeating? Old jobs: list with `jobs.list type=Dig`
@@ -100,6 +100,9 @@ the dead quickly.
 
 ## Caravan or diplomat visiting
 
-There is no trade command yet, and trading by clicking the screen is unreliable.
-**Don't try to trade.** Let the caravan come and go, keep playing, and note in
-`notes/QUESTIONS.md` that a caravan was here.
+Run `bin/dfctl trade.status` and do what `next_step` says (commands: the Trade
+section of `commands.md`). Trade through those commands, not by clicking the screen.
+- `no finished trade depot`: build one now; merchants wait only some weeks.
+- Broker never arrives: they are busy (often a meeting). Appoint someone else:
+  `nobles.vacate position=BROKER`, then `nobles.assign`.
+- A diplomat's meeting needs nothing from you.

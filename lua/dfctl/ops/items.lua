@@ -146,7 +146,10 @@ M["items.stocks"] = function(args, ctx)
             total = total + 1
         end
     end
-    return { total_items = total, categories = cats, types = types }
+    for k, v in pairs(cats) do cats[k] = util.approx(v) end
+    for k, v in pairs(types) do types[k] = util.approx(v) end
+    return { total_items = util.approx(total), categories = cats, types = types,
+        approximate = not util.stocks_are_exact() or nil }
 end
 
 M["items.list"] = function(args, ctx)
@@ -218,7 +221,8 @@ M["items.list"] = function(args, ctx)
     local total = #out
     if total > limit then for i = total, limit + 1, -1 do out[i] = nil end end
     return {
-        count = total, returned = #out, items = out,
+        count = util.approx(total), returned = #out, items = out,
+        approximate = not util.stocks_are_exact() or nil,
         owned_only = owned_only, trader_excluded = trader_excluded,
     }
 end

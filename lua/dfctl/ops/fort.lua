@@ -416,6 +416,12 @@ M["fort.vitals"] = function(args, ctx)
         finished_goods = 0,
     }
     for _, t in ipairs(TRADE_GOODS) do supplies.finished_goods = supplies.finished_goods + (items_by_type[t] or 0) end
+    for k, v in pairs(supplies) do
+        if type(v) == 'number' and k ~= 'trader_items_excluded' then supplies[k] = util.approx(v) end
+    end
+    if not util.stocks_are_exact() then supplies.approximate = true end
+    goods.goods_count = util.approx(goods.goods_count)
+    goods.made_this_season = util.approx(goods.made_this_season)
     supplies.drinks_per_citizen = (pop > 0) and util.round(supplies.drinks_items / pop, 2) or nil
 
     -- Buildings: beds, zones, defense.
@@ -627,7 +633,7 @@ M["fort.vitals"] = function(args, ctx)
     end
     if free_logs < 20 then
         warnings[#warnings + 1] = ('low free wood supply: %d log(s) available (<20); total WOOD items %d (locked workshop materials are excluded)')
-            :format(free_logs, items_by_type.WOOD or 0)
+            :format(supplies.free_logs, supplies.wood)
     end
     if (jobs_by_type['Dig'] or 0) > 0 and (labor_coverage.MINE or 0) == 0 then
         warnings[#warnings + 1] = 'Dig jobs pending but no adult has MINE enabled'

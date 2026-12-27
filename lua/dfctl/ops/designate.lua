@@ -425,6 +425,19 @@ M["designate.rect"] = function(args, ctx)
     return do_rect(req, ctx)
 end
 
+-- Where to look for trees and shrubs: where the fort started, but up at the
+-- surface if the dwarves there are now underground.
+local function surface_ref()
+    local ref = util.fort_start_pos()
+    if not ref then return nil end
+    local _, _, sz = dfhack.maps.getTileSize()
+    for z = ref.z, sz - 1 do
+        local flags = dfhack.maps.getTileFlags({ x = ref.x, y = ref.y, z = z })
+        if flags and flags.outside then return { x = ref.x, y = ref.y, z = z } end
+    end
+    return ref
+end
+
 M["designate.gather"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -441,7 +454,7 @@ M["designate.gather"] = function(args, ctx)
         if not p then return nil, pe end
         ref = p
     else
-        ref = util.fort_start_pos()
+        ref = surface_ref()
         if not ref then return nil, 'no citizen position to use as reference; pass x,y,z' end
     end
     local radius, re = util.integer(args.radius ~= nil and args.radius or 100, 'radius', { min = 0, max = 500 })
@@ -544,7 +557,7 @@ M["designate.trees"] = function(args, ctx)
         if not p then return nil, pe end
         ref = p
     else
-        ref = util.fort_start_pos()
+        ref = surface_ref()
         if not ref then return nil, 'no citizen position to use as reference; pass x,y,z' end
     end
     local radius, re = util.integer(args.radius ~= nil and args.radius or 100, 'radius', { min = 0, max = 500 })
