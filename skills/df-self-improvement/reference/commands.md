@@ -147,6 +147,17 @@ bin/dfctl military.set_uniform squad_id=SQUAD template_id=1 weapon_subtype="batt
 bin/dfctl military.equip unit_id=UNIT item_id=ITEM   # assign a specific item to that unit's uniform slot
 ```
 
+Squad orders, one per squad at a time, held until cancelled:
+
+```bash
+bin/dfctl military.station squad_id=SQUAD x=X y=Y z=Z   # go there and hold, e.g. inside the entrance
+bin/dfctl military.kill squad_id=SQUAD unit_id=UNIT     # or unit_ids='[1,2]'; a hostile or wild animal
+bin/dfctl military.cancel_orders squad_id=SQUAD         # send them back to their routine
+```
+
+Station unarmed recruits inside, never out to meet an enemy. A merchant or visitor needs
+`anyway=true`, and killing one can start a war. Soldiers won't kill the fort's own animals.
+
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 

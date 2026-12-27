@@ -531,6 +531,14 @@ def attention_lines(before, now):
     if soldiers is not None and pop >= SQUAD_FROM and soldiers < pop // PER_SOLDIER:
         todo.append(f"the squad is behind: {count(soldiers, 'soldier')} for {pop} dwarves, want about "
                     f"{pop // PER_SOLDIER}: military.squad_create, military.assign")
+    for o in now.get("squad_orders") or []:
+        if o.get("type") == "station":
+            p = o["pos"]
+            what = f"is posted at {p['x']},{p['y']},{p['z']}"
+        else:
+            what = f"has a kill order, {count(o.get('targets_left', 0), 'target')} left"
+        todo.append(f"squad {o['squad_id']} {what}; it stays so until military.cancel_orders "
+                    f"squad_id={o['squad_id']}")
     loose = now.get("loose_artifacts") or []
     if loose:
         todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "

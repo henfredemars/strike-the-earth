@@ -133,6 +133,28 @@ local function stone(citizens)
     return out
 end
 
+-- Squads left under a station or kill order, which keeps them there until cancelled.
+local function squad_orders()
+    local out = {}
+    for _, s in ipairs(df.global.world.squads.all) do
+        if s.entity_id == df.global.plotinfo.group_id and #s.orders > 0 then
+            local o = s.orders[0]
+            if df.squad_order_movest:is_instance(o) then
+                out[#out + 1] = { squad_id = s.id, type = 'station',
+                    pos = { x = o.pos.x, y = o.pos.y, z = o.pos.z } }
+            elseif df.squad_order_kill_listst:is_instance(o) then
+                local left = 0
+                for _, id in ipairs(o.units) do
+                    local u = df.unit.find(id)
+                    if u and dfhack.units.isAlive(u) and not u.flags1.inactive then left = left + 1 end
+                end
+                out[#out + 1] = { squad_id = s.id, type = 'kill', targets_left = left }
+            end
+        end
+    end
+    return out
+end
+
 -- Whether the manager keeps drink coming, and up to what stock.
 local function brewing()
     local out = { stills = 0, manager = dfhack.units.getUnitByNobleRole('manager') ~= nil }
@@ -193,7 +215,7 @@ M["fort.attention"] = function(args, ctx)
     return {
         wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending,
-        soldiers = soldiers, soldiers_missing_gear = unequipped,
+        soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         loose_artifacts = loose_artifacts(),
         alerts = alerts(),
         stone = stone(citizens),

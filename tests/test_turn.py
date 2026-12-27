@@ -309,6 +309,14 @@ def a_squad_behind_the_population_is_said():
     assert lines(0, 100).endswith("military.squad_create, military.assign")
 
 
+def a_standing_squad_order_is_said():
+    orders = [{"squad_id": 9, "type": "station", "pos": {"x": 1, "y": 2, "z": 3}},
+              {"squad_id": 10, "type": "kill", "targets_left": 1}]
+    text = "\n".join(turn.attention_lines({}, {"squad_orders": orders})[0])
+    for part in ("squad 9 is posted at 1,2,3", "military.cancel_orders squad_id=9", "1 target left"):
+        assert part in text, (part, text)
+
+
 def saved_plans_are_carried_on_and_reported():
     class Plans(turn.Turn):
         def __init__(self):
@@ -394,7 +402,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, a_standing_squad_order_is_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

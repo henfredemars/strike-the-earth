@@ -144,6 +144,25 @@ local function barracks_list(s)
     return out
 end
 
+-- The squad's standing order, as the squad screen shows it. A squad holds one at a time.
+local function order_of(s)
+    local o = #s.orders > 0 and s.orders[0]
+    if not o then return nil end
+    if df.squad_order_movest:is_instance(o) then
+        return { type = 'station', pos = { x = o.pos.x, y = o.pos.y, z = o.pos.z } }
+    end
+    if df.squad_order_kill_listst:is_instance(o) then
+        local targets = {}
+        for _, id in ipairs(o.units) do
+            local u = df.unit.find(id)
+            targets[#targets + 1] = { unit_id = id, name = u and util.unit_brief(u).name,
+                alive = u ~= nil and dfhack.units.isAlive(u) and not u.flags1.inactive }
+        end
+        return { type = 'kill', targets = targets }
+    end
+    return { type = tostring(o._type):match('squad_order_(%w+)st') or 'other' }
+end
+
 local function squad_brief(s)
     local members = squad_members(s)
     local r = nil
@@ -158,6 +177,7 @@ local function squad_brief(s)
         routine_index = r,
         routine = r and (ROUTINE_NAMES[r] or tostring(r)) or nil,
         barracks = barracks_list(s),
+        order = order_of(s),
     }
 end
 
@@ -560,7 +580,94 @@ M["military.equip"] = function(args, ctx)
     return { equipped = true, unit_id = uid, item_id = iid, item = desc, slot = slot, category = cat, assigned = assigned, removed = removed }
 end
 
+---------------------------------------------------------------- orders
+
+local function clear_orders(s)
+    local n = #s.orders
+    for i = n - 1, 0, -1 do
+        local o = s.orders[i]
+        s.orders:erase(i)
+        o:delete()
+    end
+    return n
+end
+
+local function commandable(args)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    if #squad_members(s) == 0 then return nil, 'squad ' .. sid .. ' has no members: military.assign first' end
+    return s
+end
+
+-- Put the order on the squad exactly as the squad screen does, replacing any other.
+local function give(s, order)
+    order.year, order.year_tick = df.global.cur_year, df.global.cur_year_tick
+    clear_orders(s)
+    s.orders:insert('#', order)
+    return { squad_id = s.id, order = order_of(s) }
+end
+
+M["military.station"] = function(args, ctx)
+    local s, e = commandable(args); if not s then return nil, e end
+    local pos; pos, e = util.pos(args); if not pos then return nil, e end
+    local flags = dfhack.maps.getTileFlags(pos.x, pos.y, pos.z)
+    if not flags or flags.hidden then return nil, 'that tile is not revealed' end
+    if dfhack.maps.getWalkableGroup(pos) == 0 then return nil, 'nobody can stand on that tile' end
+    local order = df.squad_order_movest:new()
+    order.pos.x, order.pos.y, order.pos.z, order.point_id = pos.x, pos.y, pos.z, -1
+    return give(s, order)
+end
+
+M["military.kill"] = function(args, ctx)
+    local s, e = commandable(args); if not s then return nil, e end
+    local anyway, ae = util.bool_arg(args.anyway, 'anyway', false)
+    if anyway == nil then return nil, ae end
+    local ids = args.unit_ids or { args.unit_id }
+    if type(ids) ~= 'table' or #ids == 0 then return nil, 'give unit_id, or unit_ids as a list' end
+    local targets = {}
+    for _, v in ipairs(ids) do
+        local id, ie = util.integer(v, 'unit_id', { min = 0 }); if not id then return nil, ie end
+        local u = util.unit_by_id(id)
+        -- only what the player could click on the map
+        if not u or not dfhack.units.isAlive(u) or u.flags1.inactive or dfhack.units.isHidden(u) then
+            return nil, 'no creature in sight with id ' .. id
+        end
+        if dfhack.units.isCitizen(u) then return nil, ('unit %d is one of your own dwarves'):format(id) end
+        if dfhack.units.isAnimal(u) and dfhack.units.isTame(u) and dfhack.units.isFortControlled(u) then
+            return nil, ('unit %d is one of the fort\'s own animals: soldiers ignore an order to kill it'):format(id)
+        end
+        local hostile = dfhack.units.isDanger(u) or (dfhack.units.isAnimal(u) and not dfhack.units.isTame(u))
+        if not hostile and not anyway then
+            return nil, ('unit %d (%s) is not hostile or wild: a merchant or visitor, or one of their animals. Killing it can start a war; anyway=true if you mean it'):format(
+                id, util.unit_brief(u).name)
+        end
+        targets[#targets + 1] = u
+    end
+    local order = df.squad_order_kill_listst:new()
+    for _, u in ipairs(targets) do
+        order.units:insert('#', u.id)
+        order.histfigs:insert('#', u.hist_figure_id)
+    end
+    order.title = #targets == 1 and ('Kill ' .. dfhack.units.getReadableName(targets[1])) or 'Kill various'
+    return give(s, order)
+end
+
+M["military.cancel_orders"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    return { squad_id = sid, cancelled = clear_orders(s) }
+end
+
 M._meta = {
+    ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z" } },
+    ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "anyway=false (needed for non-hostiles)" } },
+    ["military.cancel_orders"] = { read = false, description = "Cancel a squad's station or kill order", params = { "squad_id" } },
     ["military.squads"] = { read = true, description = "List fort squads and members" },
     ["military.squad_create"] = { read = false, description = "Create a squad from an available militia assignment", params = { "name" } },
     ["military.assign"] = { read = false, description = "Assign a unit to a squad", params = { "unit_id", "squad_id", "squad_pos" } },

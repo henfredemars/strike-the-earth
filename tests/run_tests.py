@@ -12,6 +12,7 @@ leave harmless fixtures behind. They never target the main profile.
 from __future__ import annotations
 
 import json
+import re
 import os
 import pathlib
 import signal
@@ -805,6 +806,64 @@ def test_military():
     u = call("military.unassign", {"unit_id": candidate})["data"]
     assert u["removed"] is True, u
 
+
+
+def lua_line(code):
+    """One line printed by Lua in the test container: for what no operation shows."""
+    out = subprocess.run(["podman", "exec", "-w", "/opt/df", "df-" + PROFILE, "./dfhack-run", "lua", code],
+                         capture_output=True, text=True, check=True).stdout
+    return re.sub(r"\x1b\[[0-9;]*m", "", out).split()[-1]
+
+
+def test_squad_orders():
+    """station, kill and cancel_orders write what the squad screen writes, and soldiers obey."""
+    squad = call("military.squads")["data"]["squads"][0]
+    sid = squad["id"]
+    citizens = call("units.list", {"limit": 100})["data"]["units"]
+    if not squad["members"]:
+        call("military.assign", {"unit_id": citizens[-1]["id"], "squad_id": sid})
+    soldier = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)["members"][0]["unit_id"]
+
+    def order():
+        return next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid).get("order")
+
+    x, y = find_spot(3, 3)
+    post = {"x": x + 1, "y": y + 1, "z": ov_z()}
+    call("military.station", dict(post, squad_id=sid))
+    assert order() == {"type": "station", "pos": post}, order()
+    assert call("fort.attention")["data"]["squad_orders"][0]["squad_id"] == sid
+    for _ in range(12):   # the soldier walks to the post
+        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=200",
+                        "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
+        at = next(u for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] == soldier)["position"]
+        if at["z"] == post["z"] and max(abs(at["x"] - post["x"]), abs(at["y"] - post["y"])) <= 3:
+            break
+    else:
+        raise AssertionError(f"soldier {soldier} at {at}, never reached {post}")
+
+    said = call("military.kill", {"squad_id": sid, "unit_id": citizens[0]["id"]}, expect_ok=False)
+    assert "your own" in said["error"], said
+    call("military.kill", {"squad_id": sid, "unit_id": 99999999}, expect_ok=False)
+    pet = int(lua_line("for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
+                       "dfhack.units.isTame(u) and dfhack.units.isFortControlled(u) and dfhack.units.isAnimal(u) "
+                       "then print(u.id) break end end"))
+    said = call("military.kill", {"squad_id": sid, "unit_id": pet}, expect_ok=False)
+    assert "own animals" in said["error"], said
+    # turned wild (a test-only edit), the same animal is a fair target and the soldier goes for it
+    lua_line(f"local u=df.unit.find({pet}); u.flags1.tame=false; u.civ_id=-1; "
+             "u.training_level=df.animal_training_level.WildUntamed; print('ok')")
+    given = call("military.kill", {"squad_id": sid, "unit_id": pet})["data"]["order"]
+    assert given["type"] == "kill" and given["targets"][0]["unit_id"] == pet, given
+    for _ in range(20):
+        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=50",
+                        "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
+        goal = lua_line(f"local g=df.unit.find({soldier}).path.goal; print(df.unit_path_goal[g])")
+        if goal.startswith("ChaseOpponent") or lua_line(f"print(dfhack.units.isDead(df.unit.find({pet})))") == "true":
+            break
+    else:
+        raise AssertionError(f"soldier {soldier} never went after {pet}: {goal}")
+    assert call("military.cancel_orders", {"squad_id": sid})["data"]["cancelled"] == 1
+    assert order() is None and not call("fort.attention")["data"]["squad_orders"]
 
 
 def test_military_uniform_and_equip():
@@ -1896,6 +1955,7 @@ def main() -> int:
         ("military squad create", test_squad_create),  # before anything that creates one
         ("military", test_military),
         ("military uniform/equip", test_military_uniform_and_equip),
+        ("squad orders", test_squad_orders),
         ("fort vitals", test_fort_vitals),
         ("pulse auto-pause", test_pulse),
         ("composite/loud validation", test_composite_and_loud_validation),
