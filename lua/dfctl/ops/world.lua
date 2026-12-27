@@ -197,12 +197,14 @@ M["world.map"] = function(args, ctx)
     for _, u in ipairs(dfhack.units.getCitizens()) do
         if u.pos.z == p1.z then citizens[u.pos.x .. ',' .. u.pos.y] = true end
     end
-    local tens, ones = {}, {}
+    local hundreds, tens, ones = {}, {}, {}
     for x = p1.x, p2.x do
+        hundreds[#hundreds + 1] = tostring(math.floor(x / 100) % 10)
         tens[#tens + 1] = tostring(math.floor(x / 10) % 10)
         ones[#ones + 1] = tostring(x % 10)
     end
     local rows = {
+        { y = 'x/100', row = table.concat(hundreds) },   -- read each column downward
         { y = 'x/10', row = table.concat(tens) },
         { y = 'x%10', row = table.concat(ones) },
     }

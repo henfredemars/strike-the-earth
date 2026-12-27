@@ -132,8 +132,10 @@ def test_world():
         assert fs.get("reachability_checked") is True and fs.get("reachable") is True, fs
         assert call("world.reachable", {"x": fs["x"], "y": fs["y"], "z": fs["z"]})["data"]["reachable"] is True, fs
     m = call("world.map", {"x": up["x"], "y": up["y"], "z": up["z"], "radius": 4})["data"]
-    grid = [r["row"] for r in m["rows"][2:]]
-    assert len(grid) == m["rows"][-1]["y"] - m["rows"][2]["y"] + 1, m
+    header, grid = m["rows"][:3], [r["row"] for r in m["rows"][3:]]
+    columns = [int("".join(digits)) for digits in zip(*(r["row"] for r in header))]
+    assert columns == list(range(m["x1"], m["x2"] + 1)), m   # the labels give the whole x
+    assert len(grid) == m["rows"][-1]["y"] - m["rows"][3]["y"] + 1, m
     assert all(len(r) == m["x2"] - m["x1"] + 1 for r in grid), m
     assert set("".join(grid)) == set(m["legend"]) and "@" in m["legend"], m
     big = call("world.map", {"x1": 0, "y1": 0, "z1": up["z"], "x2": 120, "y2": 5, "z2": up["z"]},
