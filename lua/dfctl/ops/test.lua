@@ -141,12 +141,74 @@ M["test.set_bookkeeper"] = function(args, ctx)
     return { test_only = true, precision = n }
 end
 
+-- A residency petition from one of the dwarves, shaped like the game's own.
+M["test.create_petition"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local unit = dfhack.units.getCitizens()[1]
+    local a = df.agreement:new()
+    a.id = df.global.agreement_next_id
+    for i, fill in ipairs({ { 'histfig_ids', unit.hist_figure_id }, { 'entity_ids', df.global.plotinfo.group_id } }) do
+        local p = df.agreement_party:new()
+        p.id = i - 1
+        p[fill[1]]:insert('#', fill[2])
+        a.parties:insert('#', p)
+    end
+    a.next_party_id = 2
+    local d = df.agreement_details:new()
+    d.id = 0
+    d.year, d.year_tick = df.global.cur_year, df.global.cur_year_tick
+    d.type = df.agreement_details_type.Residency
+    d.data.Residency = df.agreement_details_data_residency:new()
+    d.data.Residency.applicant, d.data.Residency.government = 0, 1
+    d.data.Residency.reason = df.history_event_reason.scholarship
+    d.data.Residency.site = df.global.plotinfo.site_id
+    d.data.Residency.end_year = -1
+    a.details:insert('#', d)
+    a.next_details_id = 1
+    a.flags.petition_not_accepted = true
+    df.agreement.get_vector():insert('#', a)
+    df.global.agreement_next_id = a.id + 1
+    df.global.plotinfo.petitions:insert('#', a.id)
+    return { test_only = true, id = a.id, unit_id = unit.id }
+end
+
+M["test.set_health"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local u = df.unit.find(id)
+    if not u then return nil, 'no unit with id ' .. id end
+    local on, be = util.bool_arg(args.needs_diagnosis, 'needs_diagnosis', true)
+    if on == nil then return nil, be end
+    if not u.health then u.health = df.unit_health_info:new(); u.health.unit_id = u.id end
+    u.health.flags.rq_diagnosis = on
+    return { test_only = true, id = id, needs_diagnosis = on }
+end
+
+M["test.set_artifact"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local item = df.item.find(id)
+    if not item then return nil, 'no item with id ' .. id end
+    local on, be = util.bool_arg(args.artifact, 'artifact', true)
+    if on == nil then return nil, be end
+    item.flags.artifact = on
+    return { test_only = true, id = id, artifact = on }
+end
+
 M._meta = {
     ["test.set_bookkeeper"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how far the bookkeeper's counting has got", params = { "precision" } },
     ["test.move_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: put an item on any tile", params = { "id", "x", "y", "z" } },
     ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
     ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },
+    ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending residency petition", params = {} },
+    ["test.set_health"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: mark a unit as needing diagnosis", params = { "id", "needs_diagnosis" } },
+    ["test.set_artifact"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: flag an item as an artifact, or not", params = { "id", "artifact" } },
     ["test.announce"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: emit a notice/report to test notice-bail behavior", params = { "text" } },
 }
 

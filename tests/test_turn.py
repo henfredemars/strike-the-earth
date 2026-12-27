@@ -283,6 +283,23 @@ def checkpoint_is_asked_for_until_written():
         assert not turn.checkpoint_due(root, None, summer, 5000)
 
 
+def attention_is_put_into_words():
+    quiet = {"wounded": [], "petitions_pending": 0, "soldiers_missing_gear": [], "loose_artifacts": [],
+             "alerts": [], "hospital": True}
+    assert turn.attention_lines(quiet, quiet) == ([], None)
+    now = dict(quiet, hospital=False, petitions_pending=2,
+               wounded=[{"id": 4, "name": "Urist", "needs": ["diagnosis"], "bleeding": True}],
+               soldiers_missing_gear=[{"id": 5, "name": "Inod", "missing": ["body armour", "shield"]}],
+               loose_artifacts=[{"id": 6, "name": "iron battle axe", "outside": True}],
+               alerts=[{"kind": "COMBAT", "count": 5}, {"kind": "WEATHER", "count": 9}])
+    todo, open_alerts = turn.attention_lines(dict(quiet, alerts=[{"kind": "COMBAT", "count": 2}]), now)
+    text = "\n".join(todo)
+    for part in ("Urist (needs diagnosis, bleeding)", "no hospital", "petitions.answer_ui", "2 petitions",
+                 "Inod (body armour, shield)", "iron battle axe", "outside", "3 new combat reports"):
+        assert part in text, (part, text)
+    assert open_alerts == "COMBAT 5", open_alerts
+
+
 def play_site(lines, **kw):
     t = Site(**kw)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -290,7 +307,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

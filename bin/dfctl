@@ -417,6 +417,56 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def run_petition_macro(container: str, args: dict) -> dict:
+    """Answer one petition with the Petitions screen's own buttons."""
+    def data(opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(container, opname, opargs or {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or f"{opname} failed")
+        return r.get("data") or {}
+
+    def press(label: str) -> None:
+        for _ in range(3):
+            time.sleep(0.6)   # the game draws the next frame
+            for y, line in enumerate(data("ui.text")["lines"]):
+                m = re.search(re.escape(label) + r"(?![A-Za-z])", line)
+                if m:
+                    data("ui.click", {"x": m.start() + len(label) // 2, "y": y})
+                    return
+        raise RuntimeError(f"no {label!r} button on the screen")
+
+    buttons = {"approve": "Approve", "deny": "Deny"}
+    answer = str(args.get("answer"))
+    if answer not in buttons:
+        return {"ok": False, "error": "answer must be approve or deny"}
+    try:
+        before = data("petitions.list")
+        rows = before.get("petitions") or []
+        row = next((p for p in rows if p["id"] == args.get("id")), None)
+        if not row:
+            ids = ", ".join(str(p["id"]) for p in rows) or "none"
+            return {"ok": False, "error": f"no pending petition with id {args.get('id')!r} (pending: {ids})"}
+        if not before.get("screen_open"):
+            focus = data("core.status").get("focus")
+            if focus != "dwarfmode/Default":
+                raise RuntimeError(f"close the open screen first (it is {focus})")
+            press("PETITIONS")
+            time.sleep(0.6)
+        try:
+            data("petitions.select_ui", {"id": row["id"]})
+            press(buttons[answer])
+            time.sleep(0.6)
+        finally:
+            if data("petitions.list").get("screen_open"):
+                data("ui.press", {"key": "LEAVESCREEN"})
+        if any(p["id"] == row["id"] for p in data("petitions.list").get("petitions") or []):
+            raise RuntimeError(f"pressed {buttons[answer]}, but the petition is still waiting")
+        return {"ok": True, "data": {"answered": row["id"], "answer": answer, "kind": row.get("kind"),
+                                     "who": row.get("who")}}
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def run_equip_work_detail(container: str, args: dict) -> dict:
     """Drive the game's Work Details checkbox for one unit, like a player would.
 
@@ -615,6 +665,9 @@ def main() -> int:
     started = time.monotonic()
     if op in TRADE_MACROS:
         response = run_trade_macro(container, op, args)
+        response.setdefault("op", op)
+    elif op == "petitions.answer_ui":
+        response = run_petition_macro(container, args)
         response.setdefault("op", op)
     elif op == "units.equip_work_detail_ui":
         response = run_equip_work_detail(container, args)

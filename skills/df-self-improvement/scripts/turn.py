@@ -50,7 +50,10 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            "Autumn has come", "Winter is upon you"]
 BLOCKED = {"core.pulse", "core.save"}
 # Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
-BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui"}
+BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui",
+           "petitions.answer_ui"}
+# Alert groups worth naming; weather, masterpieces and the like would bury them.
+ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
 # Steps that queue work or change the fort (used for the batching advice).
 WORK_PREFIXES = ("workshop.add_job", "workorder.add", "designate.", "build.",
                  "stockpile.create", "stockpile.set_categories", "zone.create",
@@ -88,7 +91,7 @@ class Turn:
 
     def op(self, name, args=None, wait=False):
         quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
-                                         "designate.progress") else []
+                                         "designate.progress", "fort.attention") else []
         cmd = self.cmd + quiet + (["--wait", "--wait-timeout", "60"] if wait else [])
         p = subprocess.run(cmd + [name, json.dumps(args or {})],
                            capture_output=True, text=True, cwd=self.root)
@@ -339,6 +342,12 @@ class Turn:
         return (f"caravan {c['state']}, {c.get('days_left')} days before it leaves, "
                 f"{t.get('goods_at_depot')} of your goods at the depot. Next: {t.get('next_step')}")
 
+    def attention(self):
+        r = self.op("fort.attention")
+        if not r.get("ok"):
+            print(f"  (could not check what needs attention: {r.get('error')})")
+        return r.get("data") or {}
+
     def sample(self, vitals, ticks):
         o = vitals["operations"]
         shops = o.get("workshops") or {}
@@ -443,7 +452,45 @@ class Turn:
                 raise Stop(f"{label} has fallen below {low} per dwarf")
 
 
-def report(a, seen, b, notices, ticks, share=None, trade=None):
+def attention_lines(before, now):
+    """What fort.attention found, as things to do; and a line naming the open alerts."""
+    def some(rows, text):
+        return "; ".join(text(r) for r in rows[:6]) + (f"; and {len(rows) - 6} more" if len(rows) > 6 else "")
+
+    def count(n, word):
+        return f"{n} {word}{'' if n == 1 else 's'}"
+
+    todo = []
+    hurt = now.get("wounded") or []
+    if hurt:
+        def state(u):
+            words = [f"needs {', '.join(u['needs'])}"] if u.get("needs") else []
+            words += [w for w, key in (("bleeding", "bleeding"), ("in pain", "in_pain")) if u.get(key)]
+            return f"{u['name']} ({', '.join(words)})"
+        todo.append(f"{len(hurt)} wounded: {some(hurt, state)}"
+                    + ("" if now.get("hospital") else
+                       ". There is no hospital: zone.create type=MeetingHall location=hospital"))
+    if now.get("petitions_pending"):
+        todo.append(f"{count(now['petitions_pending'], 'petition')} waiting for an answer: petitions.list, "
+                    "then petitions.answer_ui id=N answer=approve|deny")
+    raw = now.get("soldiers_missing_gear") or []
+    if raw:
+        todo.append(f"{count(len(raw), 'soldier')} without full gear: "
+                    + some(raw, lambda u: f"{u['name']} ({', '.join(u['missing'])})"))
+    loose = now.get("loose_artifacts") or []
+    if loose:
+        todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "
+                    + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
+    total = {r["kind"]: r["count"] for r in now.get("alerts") or []}
+    old = {r["kind"]: r["count"] for r in before.get("alerts") or []}
+    fresh = total.get("COMBAT", 0) - old.get("COMBAT", 0)
+    if fresh > 0:
+        todo.append(f"{count(fresh, 'new combat report')}: core.announcements, and see who is hurt")
+    named = ", ".join(f"{k} {total[k]}" for k in ALERTS if k in total)
+    return todo, named or None
+
+
+def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {})):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
     print(f"\nNOW  year {d['year']} month {d['month']} day {d['day']} "
@@ -466,6 +513,9 @@ def report(a, seen, b, notices, ticks, share=None, trade=None):
     if new > 0:
         print(f"  {new} new dwarves: check units.roster and units.suggest_labors")
     print("  jobs: " + (", ".join(f"{k} x{n}" for k, n in sorted(o["jobs_by_type"].items())) or "none"))
+    found, open_alerts = attention_lines(*attention)
+    if open_alerts:
+        print(f"  open alerts: {open_alerts}")
 
     todo = []
     if b["population"]["below_fail_threshold"]:
@@ -473,6 +523,7 @@ def report(a, seen, b, notices, ticks, share=None, trade=None):
     todo += [w for w in b["warnings"] if not w.startswith("excluded")]
     if trade:
         todo.append(trade)
+    todo += found
     if s1["drinks_units"] < LOW_DRINK * pop:
         todo.append(f"drink is low ({s1['drinks_units']} for {pop} dwarves)")
     if s1["food_units_total"] < LOW_FOOD * pop:
@@ -547,6 +598,7 @@ def main():
             raise Stop(f"this turn asks for {total:g} days (wait days=N lines plus --days); "
                        f"the limit is {MAX_DAYS:g}. Use one or the other")
         before, seen = turn.look()
+        noticed = turn.attention()
         if any(turn.parse(x)[2].get("for") == "Dig" for x in lines if turn.parse(x)[1] == "wait"):
             rows = turn.need("jobs.list", {"type": "Dig", "limit": 2000})["data"]["jobs"] or []
             turn.old_jobs = {j["id"] for j in rows}
@@ -567,7 +619,8 @@ def main():
             print(f"  {turn.fill(x)}")
     try:
         after, notices = turn.look()
-        report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line())
+        report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line(),
+               (noticed, turn.attention()))
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")

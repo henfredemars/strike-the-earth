@@ -19,8 +19,8 @@ For changing `lua/dfctl`. **Search this with grep.** The operation list is
   `df.global.pause_state`. `ESCAPE` is not a valid key; use `LEAVESCREEN`.
 - Native forced-pause popups can't be dismissed with `gui.simulateInput`. Never
   run `reveal hell`, which queues several.
-- Speed: each map load caps the game at 50 FPS and sets `timestream` to 150
-  (`container/entrypoint.sh`). One frame is then up to 3 calendar ticks, so count
+- Speed: each map load caps the game at 50 FPS and sets `timestream` to 200
+  (`container/entrypoint.sh`). One frame is then up to 4 calendar ticks, so count
   time by the calendar (`ticks_elapsed`), never by `frame_counter`. Liquids and
   armies on the world map are not sped up, so they look slow.
 - `core.pulse` is asynchronous: use `--wait` or poll `core.pulse_state`. Its

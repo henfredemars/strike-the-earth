@@ -1595,10 +1595,55 @@ def test_migrants_and_history():
         assert k in row, (k, row)
 
 
+def test_attention():
+    """fort.attention against fixtures: a patient, a loose artifact, soldiers without gear."""
+    leave_menus()
+    a = call("fort.attention")["data"]
+    assert isinstance(a["hospital"], bool), a
+    citizens = call("units.list", {"limit": 2000})["data"]["units"]
+    squad = {u["id"] for u in citizens if u.get("squad_id", -1) >= 0}
+    assert {u["id"] for u in a["soldiers_missing_gear"] or []} <= squad, a
+
+    unit = citizens[-1]["id"]
+    call("test.set_health", {"id": unit})
+    try:
+        hurt = [u for u in call("fort.attention")["data"]["wounded"] if u["id"] == unit]
+        assert hurt and "diagnosis" in hurt[0]["needs"], hurt
+    finally:
+        call("test.set_health", {"id": unit, "needs_diagnosis": False})
+    assert unit not in {u["id"] for u in call("fort.attention")["data"]["wounded"] or []}
+
+    item = call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE"})["data"]["ids"][0]
+    call("test.set_artifact", {"id": item})
+    try:
+        assert item in {i["id"] for i in call("fort.attention")["data"]["loose_artifacts"]}
+    finally:
+        call("test.set_artifact", {"id": item, "artifact": False})
+
+
+def test_petitions():
+    leave_menus()
+    first = call("test.create_petition")["data"]["id"]
+    second = call("test.create_petition")["data"]["id"]
+    rows = {p["id"]: p for p in call("petitions.list")["data"]["petitions"]}
+    assert rows[first]["kind"] == "Residency" and rows[first]["who"], rows
+    assert call("fort.attention")["data"]["petitions_pending"] == len(rows)
+    call("petitions.select_ui", {"id": first}, expect_ok=False)   # the screen is closed
+    r = call("petitions.answer_ui", {"id": 999999, "answer": "deny"}, expect_ok=False)
+    assert str(first) in r["error"], r
+    call("petitions.answer_ui", {"id": first, "answer": "maybe"}, expect_ok=False)
+    assert call("petitions.answer_ui", {"id": second, "answer": "deny"})["data"]["answer"] == "deny"
+    assert call("petitions.answer_ui", {"id": first, "answer": "approve"})["data"]["answered"] == first
+    left = {p["id"] for p in call("petitions.list")["data"]["petitions"] or []}
+    assert not left & {first, second}, left
+    assert focus() == "dwarfmode/Default", focus()
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
-    untested = ops - succeeded - {"military.squad_create"}
+    # petitions.select_ui runs inside petitions.answer_ui, which test_petitions checks.
+    untested = ops - succeeded - {"military.squad_create", "petitions.select_ui"}
     assert not untested, f"operations with no successful test call: {sorted(untested)}"
 
 
@@ -1639,6 +1684,8 @@ def main() -> int:
         ("wealth/exports", test_wealth_and_exports),
         ("migrants/history", test_migrants_and_history),
         ("trade", test_trade),
+        ("attention", test_attention),
+        ("petitions", test_petitions),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

@@ -148,6 +148,15 @@ bin/dfctl military.equip unit_id=UNIT item_id=ITEM   # assign a specific item to
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 
+```bash
+bin/dfctl fort.attention brief=true              # wounded, petitions, unarmed soldiers, loose artifacts, open alerts
+bin/dfctl petitions.list brief=true              # who is asking for what
+bin/dfctl petitions.answer_ui id=N answer=approve   # or answer=deny
+```
+
+`fort.attention` is already in the turn report. Approving a residency adds a citizen
+later or a performer now; approving a temple or guildhall promises to build it.
+
 ## Defense and depot
 
 ```bash

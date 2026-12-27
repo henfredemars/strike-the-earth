@@ -62,6 +62,8 @@ for _, name in ipairs({
     'dfctl.ops.test',
     'dfctl.ops.fort',
     'dfctl.ops.trade',
+    'dfctl.ops.petitions',
+    'dfctl.ops.attention',
 }) do
     local ok, mod = pcall(load_module, name)
     if not ok then error(mod) end
