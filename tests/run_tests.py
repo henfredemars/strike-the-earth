@@ -1661,6 +1661,33 @@ def test_stone_and_export_orders():
         call("workorder.cancel", {"id": o["id"]})
 
 
+def test_basic_orders():
+    leave_menus()
+    have = {b["id"] for b in call("build.list", {"type": "Workshop", "limit": 1000})["data"]["buildings"]}
+    x, y = find_spot(3, 3, *floor_grid())
+    call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
+    shop = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": ov_z()})["data"]["id"]
+    assert shop not in have
+    call("test.finish_building", {"id": shop})
+    kept = {o["id"] for o in call("workorder.list")["data"]["orders"] or []}
+    call("workorder.apply_set", {"name": "basics", "population": 0}, expect_ok=False)
+    first = call("workorder.apply_set", {"name": "basics", "population": 20})["data"]
+    made = {o["job"]: o["id"] for o in first["orders"]}
+    assert {"shirts", "trousers", "shoes"} <= set(made), first
+    assert any(line.startswith("meals:") for line in first["skipped"]), first
+    again = call("workorder.apply_set", {"name": "basics", "population": 20})["data"]["orders"]
+    assert {o["id"] for o in again} == set(made.values()), (first, again)
+    assert {o["change"] for o in again} == {"already there"}, again
+    bigger = call("workorder.apply_set", {"name": "basics", "population": 120})["data"]["orders"]
+    assert {o["id"] for o in bigger} == set(made.values()), bigger
+    assert any(o["change"] != "already there" for o in bigger), bigger
+    brewing = call("fort.attention")["data"]["brewing"]
+    if "drink from plants" in made or "drink from fruit" in made:
+        assert brewing["order_limit"] == 600, brewing
+    for i in set(made.values()) - kept:
+        call("workorder.cancel", {"id": i})
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
@@ -1709,6 +1736,7 @@ def main() -> int:
         ("attention", test_attention),
         ("petitions", test_petitions),
         ("stone/export orders", test_stone_and_export_orders),
+        ("basic orders", test_basic_orders),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

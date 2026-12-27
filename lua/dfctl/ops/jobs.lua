@@ -566,69 +566,177 @@ M["workorder.add"] = function(args, ctx)
     return { requested = order, created = brief, order_count = #after, script_output = util.utf8(tostring(out or '')) }
 end
 
--- Repeating orders the manager can be left to run. `per_shop` is the daily amount
--- for each craft workshop.
-local SETS = {
-    exports = {
-        { job = 'MakeCrafts', per_shop = 3 },
-        { job = 'MakeGoblet', per_shop = 1 },
-    },
-}
+-- Repeating orders the manager can be left to run.
+local function shop_counts()
+    local n = {}
+    for _, b in ipairs(df.global.world.buildings.all) do
+        local t, name = b:getType(), nil
+        if t == df.building_type.Workshop then
+            local st = b:getSubtype()
+            if st == df.workshop_type.Custom then
+                local def = df.building_def.find(b:getCustomType())
+                name = def and def.code
+            else
+                name = df.workshop_type[st]
+            end
+        elseif t == df.building_type.Furnace then
+            name = df.furnace_type[b:getSubtype()]
+        end
+        if name and b:getBuildStage() >= b:getMaxBuildStage() then n[name] = (n[name] or 0) + 1 end
+    end
+    return n
+end
+
+-- does the fort hold anything of this item type that can be brewed?
+local function can_brew(kind)
+    for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
+        if it:getType() == kind and not (it.flags.forbid or it.flags.trader or it.flags.removed) then
+            local mat = dfhack.matinfo.decode(it)
+            if mat then
+                for _, id in ipairs(mat.material.reaction_product.id) do
+                    if id.value == 'DRINK_MAT' then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function when(condition, value, fields)
+    fields.condition, fields.value = condition, value
+    return fields
+end
+
 -- leave this much stone for building
 local SPARE_STONE = 10
+
+-- Each entry: the workshop it needs, and the order as workorder.add takes it.
+local SETS = {
+    exports = function(pop, shops)
+        local stone = when('AtLeast', SPARE_STONE, { item_type = 'BOULDER', flags = { 'non_economic', 'hard' } })
+        local n = shops.Craftsdwarfs or 0
+        return {
+            { label = 'rock crafts', shop = 'Craftsdwarfs',
+              order = { job = 'MakeCrafts', material = 'INORGANIC', amount_total = 3 * n, item_conditions = { stone } } },
+            { label = 'rock mugs', shop = 'Craftsdwarfs',
+              order = { job = 'MakeGoblet', material = 'INORGANIC', amount_total = n, item_conditions = { stone } } },
+        }
+    end,
+    basics = function(pop, shops)
+        local stone = when('AtLeast', SPARE_STONE, { item_type = 'BOULDER', flags = { 'non_economic', 'hard' } })
+        local cloth = when('AtLeast', 3, { item_type = 'CLOTH' })
+        local spare = math.max(2, math.ceil(pop / 10))
+        local rows = {}
+        local function add(label, shop, order) rows[#rows + 1] = { label = label, shop = shop, order = order } end
+        local function brew(label, kind, reaction)
+            if can_brew(kind) then
+                add(label, 'Still', { job = 'CustomReaction', reaction = reaction,
+                    amount_total = math.max(1, math.ceil(pop / 25)),
+                    item_conditions = { when('AtMost', 5 * pop, { item_type = 'DRINK' }) } })
+            else
+                add(label, 'Still', nil)
+            end
+        end
+        brew('drink from plants', df.item_type.PLANT, 'BREW_DRINK_FROM_PLANT')
+        brew('drink from fruit', df.item_type.PLANT_GROWTH, 'BREW_DRINK_FROM_PLANT_GROWTH')
+        add('stone pots', 'Craftsdwarfs', { job = 'MakeTool', item_subtype = 'ITEM_TOOL_LARGE_POT', material = 'INORGANIC',
+            amount_total = 2, item_conditions = { when('AtMost', spare, { flags = { 'empty', 'food_storage' } }), stone } })
+        add('beds', 'Carpenters', { job = 'ConstructBed', material_category = { 'wood' }, amount_total = 2,
+            item_conditions = { when('AtMost', spare, { item_type = 'BED' }) } })
+        add('doors', 'Masons', { job = 'ConstructDoor', material = 'INORGANIC', amount_total = 2,
+            item_conditions = { when('AtMost', spare, { item_type = 'DOOR' }), stone } })
+        add('chests', 'Masons', { job = 'ConstructChest', material = 'INORGANIC', amount_total = 2,
+            item_conditions = { when('AtMost', spare, { item_type = 'BOX' }), stone } })
+        add('charcoal', 'WoodFurnace', { job = 'MakeCharcoal', amount_total = 2,
+            item_conditions = { when('AtMost', 10, { item_type = 'BAR', material = 'COAL:CHARCOAL' }),
+                when('AtLeast', 20, { item_type = 'WOOD' }) } })
+        add('soap', 'SOAP_MAKER', { job = 'CustomReaction', reaction = 'MAKE_SOAP_FROM_TALLOW', amount_total = 1,
+            item_conditions = { when('AtMost', spare, { item_type = 'BAR', flags = { 'soap' } }) } })
+        for _, c in ipairs({ { 'shirts', 'MakeArmor', 'ITEM_ARMOR_SHIRT', 'ARMOR' },
+            { 'trousers', 'MakePants', 'ITEM_PANTS_PANTS', 'PANTS' }, { 'shoes', 'MakeShoes', 'ITEM_SHOES_SHOES', 'SHOES' } }) do
+            add(c[1], 'Clothiers', { job = c[2], item_subtype = c[3], material_category = { 'cloth' }, amount_total = 2,
+                item_conditions = { when('AtMost', spare, { item_type = c[4], item_subtype = c[3] }), cloth } })
+        end
+        return rows
+    end,
+}
+
+local function same_order(o, want)
+    if o.job_type ~= df.job_type[want.job] or o.frequency ~= df.workquota_frequency_type.Daily then return false end
+    if want.reaction and o.reaction_name ~= want.reaction then return false end
+    if want.material == 'INORGANIC' and not (o.mat_type == 0 and o.mat_index == -1) then return false end
+    if want.material_category and not o.material_category[want.material_category[1]] then return false end
+    if want.item_subtype then
+        local def = dfhack.items.getSubtypeDef(df.job_type.attrs[o.job_type].item, o.item_subtype)
+        if not def then def = dfhack.items.getSubtypeDef(df.item_type.TOOL, o.item_subtype) end
+        if not def or def.id ~= want.item_subtype then return false end
+    end
+    return true
+end
 
 M["workorder.apply_set"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local set = SETS[tostring(args.name)]
     if not set then return nil, 'name must be one of: ' .. table.concat(util.sorted_keys(SETS), ', ') end
-    local shops = 0
-    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
-        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Craftsdwarfs
-            and b:getBuildStage() >= b:getMaxBuildStage() then
-            shops = shops + 1
-        end
+    local citizens = dfhack.units.getCitizens()
+    local pop = #citizens
+    if args.population ~= nil then
+        local e
+        pop, e = util.integer(args.population, 'population', { min = 1, max = 500 })
+        if not pop then return nil, e end
     end
-    if shops == 0 then
-        return nil, 'no finished craft workshop: build.workshop type=Craftsdwarfs, then run this again'
-    end
+    local shops = shop_counts()
     local all = df.global.world.manager_orders.all
-    local rows = {}
-    for _, want in ipairs(set) do
-        local amount = want.per_shop * shops
-        local found
-        for _, o in ipairs(all) do
-            if o.job_type == df.job_type[want.job] and o.mat_type == 0 and o.mat_index == -1
-                and o.frequency == df.workquota_frequency_type.Daily then
-                found = o
-                break
-            end
-        end
-        if found then
-            local before = found.amount_total
-            if before ~= amount then
-                found.amount_total, found.amount_left = amount, amount
-            end
-            rows[#rows + 1] = { id = found.id, job = want.job, amount = amount,
-                change = before == amount and 'already there' or ('was ' .. before) }
+    local rows, skipped = {}, {}
+    for _, want in ipairs(set(pop, shops)) do
+        local order = want.order
+        if not shops[want.shop] then
+            skipped[#skipped + 1] = want.label .. ': no finished ' .. want.shop
+        elseif not order then
+            skipped[#skipped + 1] = want.label .. ': nothing in the fort to brew'
         else
-            local made, e = M["workorder.add"]({ order = { job = want.job, material = 'INORGANIC',
-                amount_total = amount, frequency = 'Daily',
-                item_conditions = { { condition = 'AtLeast', value = SPARE_STONE, item_type = 'BOULDER',
-                    flags = { 'non_economic', 'hard' } } } } }, ctx)
-            if not made then return nil, want.job .. ': ' .. tostring(e) end
-            rows[#rows + 1] = { id = made.created.id, job = want.job, amount = amount, change = 'added' }
+            order.frequency = 'Daily'
+            local found
+            for _, o in ipairs(all) do
+                if same_order(o, order) then found = o break end
+            end
+            local row = { job = want.label, amount = order.amount_total }
+            if found then
+                row.id, row.change = found.id, 'already there'
+                if found.amount_total ~= order.amount_total then
+                    row.change = 'was ' .. found.amount_total
+                    found.amount_total, found.amount_left = order.amount_total, order.amount_total
+                end
+                -- the limits grow with the population
+                for i, c in ipairs(order.item_conditions) do
+                    local have = found.item_conditions[i - 1]
+                    if have and have.compare_val ~= c.value then
+                        have.compare_val = c.value
+                        row.change = 'limits updated'
+                    end
+                end
+            else
+                local made, e = M["workorder.add"]({ order = order }, ctx)
+                if made then
+                    row.id, row.change = made.created.id, 'added'
+                else
+                    skipped[#skipped + 1] = want.label .. ': ' .. tostring(e)
+                end
+            end
+            if row.id then rows[#rows + 1] = row end
         end
+    end
+    if #rows == 0 then
+        return nil, 'no orders set up: ' .. table.concat(skipped, '; ')
+    end
+    if args.name == 'basics' then
+        skipped[#skipped + 1] = 'meals: an order cannot spare seeds and brewing plants, so queue them by hand'
     end
     if not dfhack.units.getUnitByNobleRole('manager') then
         ctx.warn('there is no manager, so these will not run: nobles.assign position=MANAGER unit_id=UNIT')
     end
-    local crafters = 0
-    for _, u in ipairs(dfhack.units.getCitizens()) do
-        if u.status.labors[df.unit_labor.STONE_CRAFT] then crafters = crafters + 1 end
-    end
-    if crafters == 0 then ctx.warn('nobody has the STONE_CRAFT labor') end
-    return { set = args.name, craft_workshops = shops, orders = rows }
+    return { set = args.name, population = pop, orders = rows, skipped = skipped }
 end
 
 M["workorder.cancel"] = function(args, ctx)
@@ -673,7 +781,7 @@ M._meta = {
     ["jobs.suspend"] = { read = false, description = "Suspend or unsuspend a job", params = { "id", "suspended" } },
     ["workorder.list"] = { read = true, description = "List manager work orders" },
     ["workorder.add"] = { read = false, description = "Add a manager work order (wraps DFHack workorder script); requires manager noble in game for orders to run. Generic construct jobs require material_category (e.g. [\"wood\"]) or material token; rejects malformed 'unknown material' orders. Supports frequency (OneTime/Daily/Monthly/Seasonally/Yearly) and conditional item_conditions, e.g. [{condition='LessThan',value=20,item_type='DRINK'}] or [{condition='LessThan',value=2,item_type='BARREL',flags=['empty']}]", params = { "order", "job", "amount_total", "frequency", "item_conditions", "material_category", "material", "item_type", "item_subtype", "reaction", "workshop_id" } },
-    ["workorder.apply_set"] = { read = false, description = "Set up standing manager orders; name=exports: daily rock crafts and mugs sized to the craft workshops, while 10+ usable boulders remain. Safe to run again", params = { "name" } },
+    ["workorder.apply_set"] = { read = false, description = "Set up standing manager orders for the workshops the fort has. name=basics: drink, pots, beds, doors, chests, charcoal, soap, clothes, sized to the population; name=exports: daily rock crafts and mugs. Safe to run again", params = { "name", "population" } },
     ["workorder.cancel"] = { read = false, description = "Cancel a manager work order by id, or every order with all=true", params = { "id", "all" } },
 }
 

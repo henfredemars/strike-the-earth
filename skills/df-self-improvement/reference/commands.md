@@ -130,6 +130,7 @@ bin/dfctl nobles.manager_status                 # want ready: true
 bin/dfctl workorder.add job=MakeBarrel amount_total=2 material_category='["wood"]'
 bin/dfctl workorder.add job=CustomReaction reaction=BREW_DRINK_FROM_PLANT amount_total=1 frequency=Daily item_conditions='[{"condition":"AtMost","value":100,"item_type":"DRINK"}]'
 bin/dfctl workorder.list
+bin/dfctl workorder.apply_set name=basics       # drink, pots, beds, doors, chests, charcoal, soap, clothes; rerun as the fort grows
 bin/dfctl workorder.apply_set name=exports      # standing daily rock crafts and mugs; rerun after adding workshops
 ```
 

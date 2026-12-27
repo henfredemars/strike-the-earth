@@ -482,6 +482,13 @@ def attention_lines(before, now):
         todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "
                     + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
     todo += stone_lines(now.get("stone") or {})
+    brew, pop = now.get("brewing") or {}, now.get("population", 0)
+    if brew.get("stills"):
+        if brew.get("order_limit") is None:
+            todo.append("no standing drink order: workorder.apply_set name=basics")
+        elif brew["order_limit"] < 4 * pop:
+            todo.append(f"the drink order stops at {brew['order_limit']}, too low for {pop} dwarves: "
+                        "workorder.apply_set name=basics")
     total = {r["kind"]: r["count"] for r in now.get("alerts") or []}
     old = {r["kind"]: r["count"] for r in before.get("alerts") or []}
     fresh = total.get("COMBAT", 0) - old.get("COMBAT", 0)

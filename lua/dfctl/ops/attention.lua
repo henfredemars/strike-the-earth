@@ -133,6 +133,29 @@ local function stone(citizens)
     return out
 end
 
+-- Whether the manager keeps drink coming, and up to what stock.
+local function brewing()
+    local out = { stills = 0 }
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Still
+            and b:getBuildStage() >= b:getMaxBuildStage() then
+            out.stills = out.stills + 1
+        end
+    end
+    for _, o in ipairs(df.global.world.manager_orders.all) do
+        if o.job_type == df.job_type.CustomReaction and o.reaction_name:find('^BREW_DRINK') then
+            local limit = 0   -- no condition: it never stops
+            for _, c in ipairs(o.item_conditions) do
+                if c.item_type == df.item_type.DRINK then limit = c.compare_val end
+            end
+            if o.frequency ~= df.workquota_frequency_type.OneTime then
+                out.order_limit = math.max(out.order_limit or 0, limit == 0 and 1000000 or limit)
+            end
+        end
+    end
+    return out
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -157,6 +180,7 @@ M["fort.attention"] = function(args, ctx)
         loose_artifacts = loose_artifacts(),
         alerts = alerts(),
         stone = stone(citizens),
+        brewing = brewing(), population = #citizens,
     }
 end
 
