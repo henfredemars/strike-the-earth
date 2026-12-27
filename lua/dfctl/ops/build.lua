@@ -554,50 +554,48 @@ M["build.link_lever"] = function(args, ctx)
     if not linkable[tname] then
         return nil, 'target building type is not linkable: ' .. tname
     end
-    local function is_built(b)
-        local jobs = 0
-        pcall(function() jobs = #b.jobs end)
-        return jobs == 0
+    local function is_built(x) return x:getBuildStage() >= x:getMaxBuildStage() end
+    if not is_built(lever) then return nil, 'lever must be fully built before linking' end
+    if not is_built(target) then return nil, 'target must be fully built before linking' end
+    for _, j in ipairs(lever.jobs) do
+        if j.job_type == df.job_type.LinkBuildingToTrigger then
+            local ref = dfhack.job.getGeneralRef(j, df.general_ref_type.BUILDING_TRIGGERTARGET)
+            if ref and ref.building_id == target.id then return nil, 'a job to link these is already queued' end
+        end
     end
-    if not is_built(lever) then return nil, 'lever must be fully built before linking (has pending jobs)' end
-    if not is_built(target) then return nil, 'target must be fully built before linking (has pending jobs)' end
     local mechanisms = {}
-    local all = df.global.world.items.all
-    for i = 0, #all - 1 do
-        local it = all[i]
-        if it and it:getType() == df.item_type.TRAPPARTS
-            and not it.flags.forbid and not it.flags.in_job
-            and not it.flags.dump and not it.flags.construction
-        then
-            local held = false
-            pcall(function() held = dfhack.items.getHolderBuilding(it) ~= nil end)
-            if not held then mechanisms[#mechanisms + 1] = it end
+    for _, it in ipairs(df.global.world.items.other.TRAPPARTS) do
+        local f = it.flags
+        if not (f.forbid or f.in_job or f.dump or f.construction or f.in_building or f.trader or f.removed) then
+            mechanisms[#mechanisms + 1] = it
         end
     end
     if #mechanisms < 2 then
         return nil, ('linking needs 2 available mechanisms; found %d (craft mechanisms at a Mechanic\'s workshop)'):format(#mechanisms)
     end
-    local m_lever, m_target = mechanisms[1], mechanisms[2]
-    if not dfhack.items.moveToBuilding(m_lever, lever, 2) then
-        return nil, 'could not move first mechanism into lever'
+    -- the job the lever's own "link" button queues: a dwarf carries the mechanisms over
+    local job = df.job:new()
+    job.job_type = df.job_type.LinkBuildingToTrigger
+    job.pos = { x = target.centerx, y = target.centery, z = target.z }
+    job.general_refs:insert('#', { new = df.general_ref_building_triggertargetst, building_id = target.id })
+    job.general_refs:insert('#', { new = df.general_ref_building_holderst, building_id = lever.id })
+    lever.jobs:insert('#', job)
+    dfhack.job.linkIntoWorld(job, true)
+    local roles = { df.job_role_type.LinkToTarget, df.job_role_type.LinkToTrigger }
+    for i, role in ipairs(roles) do
+        if not dfhack.job.attachJobItem(job, mechanisms[i], role, -1, -1) then
+            dfhack.job.removeJob(job)
+            return nil, 'could not assign a mechanism to the link job'
+        end
     end
-    if not dfhack.items.moveToBuilding(m_target, target, 2) then
-        pcall(function()
-            local tref = dfhack.items.getGeneralRef(m_lever, df.general_ref_type.BUILDING_HOLDER)
-            -- best-effort: leave mechanism in lever; report failure
-        end)
-        return nil, 'could not move second mechanism into target building'
-    end
-    m_target.general_refs:insert('#', { new = df.general_ref_building_triggerst, building_id = lever.id })
-    m_lever.general_refs:insert('#', { new = df.general_ref_building_triggertargetst, building_id = target.id })
-    lever.linked_mechanisms:insert('#', m_target)
-    pcall(function() target.door_flags.operated_by_mechanisms = true end)
+    dfhack.job.checkBuildingsNow()
     local out = {
         lever_id = lever.id,
         lever_name = lever.name ~= '' and util.utf8(tostring(lever.name)) or nil,
         target_id = target.id,
         target_type = tname,
-        mechanisms_used = { m_lever.id, m_target.id },
+        job_id = job.id,
+        queued = true,
     }
     pcall(function() out.revealed = util.auto_reveal(args, { x = lever.centerx, y = lever.centery, z = lever.z }) end)
     return out
@@ -748,7 +746,7 @@ M._meta = {
     ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up" } },
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name" } },
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
-    ["build.link_lever"] = { read = false, description = "Link a lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage) using 2 available mechanisms (player-equivalent link)", params = { "lever_id", "target_id" } },
+    ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id" } },
     ["build.furniture"] = { read = false, description = "Place furniture/doors/traps (player construction job requiring the item)", params = { "type", "x", "y", "z" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },

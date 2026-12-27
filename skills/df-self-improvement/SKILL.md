@@ -206,7 +206,7 @@ keep costing you time. Then follow `reference/tool-building.md`.
 
 | File | Open it when |
 | --- | --- |
-| `reference/commands.md` | You need a command |
+| `reference/commands.md` | You need a command, or want to draw a room or entrance (`plan.check`, `plan.apply`) |
 | `reference/troubleshooting.md` | Something isn't happening, or a job was cancelled |
 | `reference/curriculum.md` | You need the next goal (read one stage) |
 | `reference/industry.md` | You want to make something and need the chain and job names |

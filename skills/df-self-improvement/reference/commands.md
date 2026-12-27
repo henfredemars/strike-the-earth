@@ -164,7 +164,7 @@ later or a performer now; approving a temple or guildhall promises to build it.
 ```bash
 bin/dfctl build.bridge x=X y=Y z=Z width=3 height=1 direction=up
 bin/dfctl build.trap type=Lever x=X y=Y z=Z name="Entry Bridge Lever"
-bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare
+bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare; a dwarf does it
 bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
 bin/dfctl build.trade_depot x=X y=Y z=Z            # 5x5 of clear floor
@@ -172,6 +172,41 @@ bin/dfctl world.depot_access                           # want wagons: true
 ```
 
 **Bridges kill.** Check that nobody stands on or beside one before pulling its lever.
+
+## Your own design: draw it, check it, build it
+
+For rooms, or a whole entrance. Draw one level as text, anchored at the drawing's top-left
+tile, in a file such as `notes/hall.json`:
+
+```json
+{"name": "hall", "x": 105, "y": 93, "z": 161,
+ "rows": ["#######",
+          "..1...a",
+          "#######"]}
+```
+
+| Draw | For |
+| --- | --- |
+| `.` | floor to dig |
+| `>` `<` `X` | stairs down, up, both |
+| `^` | a ramp already there, kept |
+| `#` or space | left alone |
+| `1`-`4` | a drawbridge (a filled rectangle); `a`-`d` the lever that pulls it |
+| `L` | a lever not linked yet |
+| `M` | trade depot, a 5x5 block |
+| `B` `D` `A` `C` `N` `O` `K` | bed, door, table, chair, cabinet, chest, coffin |
+
+```bash
+bin/dfctl --file notes/hall.json plan.check    # faults first; fix the drawing
+bin/dfctl --file notes/hall.json plan.apply    # marks the digging, places what it can
+bin/dfctl plan.apply name=hall                 # again after time has passed, until done=true
+bin/dfctl plan.check name=hall                 # look again: tree roots only show once dug
+```
+
+Buildings are placed before their materials exist, and wait for them. A bridge one tile
+deep rises north, or east if it is tall; choose with `"raise": {"1": "west"}`. Tree roots
+underground mean felling the trees above, which can leave holes in the ceiling: check again
+afterwards. The seal and wagon checks look at this level only.
 
 ## Trade
 

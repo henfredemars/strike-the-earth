@@ -1328,13 +1328,94 @@ def test_link_lever_and_depot_access():
             assert call("test.finish_building", {"id": b["id"]})["data"]["finished"] is True
         call("test.create_item", {"item": "TRAPPARTS", "material": "GRANITE", "count": 2})
         link = call("build.link_lever", {"lever_id": lever["id"], "target_id": bridge["id"]})["data"]
-        assert link["target_type"] == "Bridge" and len(link["mechanisms_used"]) == 2, link
+        assert link["target_type"] == "Bridge" and link["queued"], link
+        # a job for a dwarf, not an instant link
+        jobs = call("jobs.list", {"limit": 1000})["data"]["jobs"]
+        assert link["job_id"] in {j["id"] for j in jobs}, jobs
+        again = call("build.link_lever", {"lever_id": lever["id"], "target_id": bridge["id"]}, expect_ok=False)
+        assert "already queued" in again["error"], again
         access = call("world.depot_access")["data"]
         assert access["depots"] >= 1, access
         assert isinstance(access["wagons"], bool) and isinstance(access["animals"], bool), access
     finally:
         # Built buildings are only queued for deconstruction; fine in the test world.
         for b in (lever, bridge, depot):
+            call("build.remove", {"id": b["id"]})
+
+
+def solid_origin(width, height):
+    """A corner below the surface where a drawing that size is all unexcavated rock."""
+    z = ov_z()
+    info = call("core.status")["data"]["map_size"]
+    for dz in (1, 2, 3, 4):
+        for x in range(10, info["x"] - width - 10, 17):
+            for y in range(10, info["y"] - height - 10, 17):
+                rows = ["." * width] * height
+                r = call("plan.check", {"name": "probe", "x": x - 1, "y": y - 1, "z": z - dz,
+                                        "rows": ["." * (width + 2)] * (height + 2)})["data"]
+                if not r["problems"] and not r["notes"] and r["to_dig"] == (width + 2) * (height + 2):
+                    return x, y, z - dz
+    raise AssertionError("no solid rock found")
+
+
+def test_plan():
+    """plan.check finds faults in a drawing; plan.apply digs and builds it, a stage per call."""
+    leave_menus()
+    x, y, z = solid_origin(9, 7)
+
+    def check(rows, **more):
+        return call("plan.check", dict({"name": "t", "x": x, "y": y, "z": z, "rows": rows}, **more))["data"]
+
+    def said(result, part):
+        assert any(part in p for p in result["problems"]), (part, result)
+
+    said(check(["..Q.."]), "unknown character")
+    said(check(["1.1", "..."]), "rectangle")
+    said(check(["..a.."]), "no bridge 1")
+    said(check(["MMM"]), "5x5")
+    said(check([".....", ".MMMMM", ".MMMMM", ".MMMMM", ".MMMMM", ".MMMMM"]), "wagon")
+    # a lever cut off from its bridge's far side is sealed in; with no bridge in the way it is not
+    sealed = check(["a.1.."])
+    assert not sealed["problems"], sealed
+    call("plan.check", {"name": "never-given"}, expect_ok=False)
+
+    # solid rock is marked for digging, and the drawing is remembered
+    first = call("plan.apply", {"name": "t-room", "x": x, "y": y, "z": z, "rows": ["...", ".B."]})["data"]
+    assert first["marked"] == 6 and not first["done"] and first["waiting"], first
+    again = call("plan.apply", {"name": "t-room"})["data"]
+    assert again["marked"] == 0, again
+    call("designate.rect", {"x": x, "y": y, "z": z, "width": 3, "height": 2, "mode": "clear"})
+
+    # on open floor: furniture, a bridge and its lever are placed, then linked once built
+    sx, sy = find_spot(5, 3)
+    sz = ov_z()
+    said(call("plan.check", {"name": "leak", "x": sx, "y": sy, "z": sz, "rows": ["a.1.."]})["data"], "seal")
+    rows = ["C.A..", "", "a.1.."]
+    plan = {"name": "t-floor", "x": sx, "y": sy, "z": sz, "rows": rows}
+    for item in ("CHAIR", "TABLE", "BOULDER", "TRAPPARTS"):   # planned buildings wait for these
+        call("test.create_item", {"item": item, "material": "INORGANIC:GRANITE", "count": 3})
+    refused = call("plan.apply", plan, expect_ok=False)   # it has a leak
+    assert "anyway=true" in refused["error"], refused
+    placed = call("plan.apply", dict(plan, anyway=True))["data"]
+    assert placed["placed"] == 4 and not placed["done"], placed
+    built = [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
+             if b["pos"]["z"] == sz and sx <= b["pos"]["x"] < sx + 5 and sy <= b["pos"]["y"] < sy + 3]
+    try:
+        assert len(built) == 4, built
+        # the dwarves build them; buildingplan hands out materials only while the game runs
+        ids = {b["id"] for b in built}
+        for _ in range(16):
+            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=1500",
+                            "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
+            waiting = [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
+                       if b["id"] in ids and b["build_stage"] < b["max_build_stage"]]
+            if not waiting:
+                break
+        assert not waiting, waiting
+        linked = call("plan.apply", {"name": "t-floor"})["data"]
+        assert linked["links_queued"] == 1, linked
+    finally:
+        for b in built:
             call("build.remove", {"id": b["id"]})
 
 
@@ -1810,6 +1891,7 @@ def main() -> int:
         ("stone/export orders", test_stone_and_export_orders),
         ("basic orders", test_basic_orders),
         ("long turn", test_long_turn),
+        ("plan drawings", test_plan),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]
