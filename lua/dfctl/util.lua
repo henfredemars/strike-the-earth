@@ -450,4 +450,16 @@ function M.shop_counts()
     return n
 end
 
+-- A living animal of the fort's own: not a merchant's or a visitor's.
+function M.is_fort_animal(u)
+    return dfhack.units.isAlive(u) and not u.flags1.inactive and not u.flags1.merchant and not u.flags1.forest
+        and dfhack.units.isAnimal(u) and dfhack.units.isFortControlled(u)
+end
+
+-- The pasture or pit zone an animal is assigned to, or nil.
+function M.pasture_of(u)
+    local ref = dfhack.units.getGeneralRef(u, df.general_ref_type.BUILDING_CIVZONE_ASSIGNED)
+    return ref and ref.building_id or nil
+end
+
 return M

@@ -182,6 +182,7 @@ local function zone_brief(b)
         assigned_unit_id = assigned,
         location_id = loc_id,
         location_type = loc_id and location_type_name(loc_id) or nil,
+        active = b.spec_sub_flag.active,
     }
 end
 
@@ -243,6 +244,8 @@ M["zone.create"] = function(args, ctx)
     if not bld then return nil, 'cannot place zone: ' .. tostring(berr) end
     local found = find_zone(bld.id)
     if not found then return nil, 'zone was not found after creation' end
+    -- as a zone painted by hand: left off, nobody uses it (no animal is led to a pasture)
+    found.spec_sub_flag.active = true
     if assigned then
         found.assigned_unit_id = assigned
     end
@@ -291,6 +294,83 @@ M["zone.assign_unit"] = function(args, ctx)
     z.assigned_unit_id = uid
     local found = find_zone(id)
     return { id = id, assigned_unit_id = found and found.assigned_unit_id or uid }
+end
+
+-- Undo an animal's pasture, both halves of the link.
+local function release(u)
+    for i = #u.general_refs - 1, 0, -1 do
+        local ref = u.general_refs[i]
+        if ref:getType() == df.general_ref_type.BUILDING_CIVZONE_ASSIGNED then
+            local old = df.building.find(ref.building_id)
+            if old then
+                for j = #old.assigned_units - 1, 0, -1 do
+                    if old.assigned_units[j] == u.id then old.assigned_units:erase(j) end
+                end
+            end
+            u.general_refs:erase(i)
+            ref:delete()
+        end
+    end
+end
+
+M["zone.assign_animal"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local ids = args.unit_ids or { args.unit_id }
+    if type(ids) ~= 'table' or #ids == 0 then return nil, 'give unit_id, or unit_ids as a list' end
+    local zone
+    if args.id ~= nil then
+        local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+        zone = find_zone(id)
+        if not zone then return nil, 'no zone with id ' .. id end
+        if zone:getSubtype() ~= df.civzone_type.Pen then return nil, 'zone ' .. id .. ' is not a Pen/Pasture' end
+    end
+    local units = {}
+    for _, v in ipairs(ids) do
+        local uid, e = util.integer(v, 'unit_id', { min = 0 }); if not uid then return nil, e end
+        local u = util.unit_by_id(uid)
+        if not u or not util.is_fort_animal(u) then return nil, ('unit %d is not an animal of this fort'):format(uid) end
+        if u.flags1.caged or u.flags1.chained then
+            return nil, ('unit %d is caged or chained: free it first'):format(uid)
+        end
+        units[#units + 1] = u
+    end
+    local done = {}
+    for _, u in ipairs(units) do
+        release(u)
+        if zone then
+            u.general_refs:insert('#', { new = df.general_ref_building_civzone_assignedst, building_id = zone.id })
+            zone.assigned_units:insert('#', u.id)
+        end
+        done[#done + 1] = u.id
+    end
+    return { zone_id = zone and zone.id or nil, unit_ids = done }
+end
+
+M["zone.set_active"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local active, ae = util.bool_arg(args.active, 'active', true)
+    if active == nil then return nil, ae end
+    local every, ee = util.bool_arg(args.all, 'all', false)
+    if every == nil then return nil, ee end
+    local zones
+    if every then
+        zones = all_zones()
+    else
+        local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+        local z = find_zone(id)
+        if not z then return nil, 'no zone with id ' .. id end
+        zones = { z }
+    end
+    local changed = {}
+    for _, z in ipairs(zones) do
+        if z.spec_sub_flag.active ~= active then
+            z.spec_sub_flag.active = active
+            changed[#changed + 1] = z.id
+        end
+    end
+    return { active = active, changed = changed }
 end
 
 M["zone.remove"] = function(args, ctx)
@@ -513,6 +593,8 @@ M._meta = {
     ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },
+    ["zone.assign_animal"] = { read = false, description = "Put animals in a Pen/Pasture zone; without id, take them out of theirs", params = { "unit_id or unit_ids", "id (zone)" } },
+    ["zone.set_active"] = { read = false, description = "Switch a zone on or off, as its button does; all=true for every zone", params = { "id", "all=false", "active=true" } },
     ["zone.remove"] = { read = false, description = "Remove a civzone by id", params = { "id" } },
     ["burrow.create"] = { read = false, description = "Create a named burrow", params = { "name" } },
     ["burrow.add_rect"] = { read = false, description = "Add/remove a rectangle of tiles to/from a burrow", params = { "name", "x1", "y1", "z1", "x2", "y2", "z2", "add" } },

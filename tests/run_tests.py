@@ -866,6 +866,48 @@ def test_squad_orders():
     assert order() is None and not call("fort.attention")["data"]["squad_orders"]
 
 
+def test_animals():
+    """units.animals lists the fort's animals; slaughter marks and pastures can be set and undone."""
+    listed = call("units.animals")["data"]
+    assert listed["count"] == len(listed["animals"]) > 0 and listed["by_species"], listed
+    beast = next(a for a in listed["animals"] if a["tame"] and not a.get("pet"))
+
+    def row():
+        return next(a for a in call("units.animals")["data"]["animals"] if a["id"] == beast["id"])
+
+    citizen = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+    call("units.set_slaughter", {"unit_id": citizen}, expect_ok=False)
+    call("units.set_slaughter", {"unit_ids": [beast["id"]]})
+    assert row()["slaughter"] is True
+    call("units.set_slaughter", {"unit_id": beast["id"], "enabled": False})
+    assert not row().get("slaughter")
+
+    x, y = find_spot(4, 4)
+    pens = [call("zone.create", {"type": "Pen", "x": x + dx, "y": y, "z": ov_z(), "width": 2,
+                                 "height": 2})["data"]["id"] for dx in (0, 2)]
+    try:
+        def zone(i):
+            return next(z for z in call("zone.list")["data"]["zones"] if z["id"] == i)
+
+        assert zone(pens[0])["active"] is True, zone(pens[0])
+        call("zone.set_active", {"id": pens[0], "active": False})
+        assert zone(pens[0])["active"] is False and call("fort.attention")["data"]["zones_off"] >= 1
+        assert pens[0] in call("zone.set_active", {"all": True})["data"]["changed"]
+        assert zone(pens[0])["active"] is True and not call("fort.attention")["data"]["zones_off"]
+        call("zone.assign_animal", {"unit_id": citizen, "id": pens[0]}, expect_ok=False)
+        for pen in pens:   # moving leaves only the new pasture
+            call("zone.assign_animal", {"unit_id": beast["id"], "id": pen})
+            assert row()["pasture"] == pen, row()
+        assert lua_line(f"print(#df.building.find({pens[0]}).assigned_units .. '/' .. "
+                        f"#df.building.find({pens[1]}).assigned_units)") == "0/1"
+        assert beast["id"] not in (call("fort.attention")["data"]["unpastured_grazers"] or [])
+        call("zone.assign_animal", {"unit_id": beast["id"]})
+        assert not row().get("pasture"), row()
+    finally:
+        for pen in pens:
+            call("zone.remove", {"id": pen})
+
+
 def test_military_uniform_and_equip():
     squads = call("military.squads")["data"]["squads"]
     if not squads:
@@ -1483,8 +1525,8 @@ def test_plan():
     for item in ("CHAIR", "TABLE", "BOULDER", "TRAPPARTS"):   # planned buildings wait for these
         call("test.create_item", {"item": item, "material": "INORGANIC:GRANITE", "count": 3})
     refused = call("plan.apply", plan, expect_ok=False)   # it has a leak
-    assert "anyway=true" in refused["error"], refused
-    placed = call("plan.apply", dict(plan, anyway=True))["data"]
+    assert "force=true" in refused["error"], refused
+    placed = call("plan.apply", dict(plan, force=True))["data"]
     assert placed["placed"] == 4 and not placed["done"], placed
     built = [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
              if b["pos"]["z"] == sz and sx <= b["pos"]["x"] < sx + 5 and sy <= b["pos"]["y"] < sy + 3]
@@ -1956,6 +1998,7 @@ def main() -> int:
         ("military", test_military),
         ("military uniform/equip", test_military_uniform_and_equip),
         ("squad orders", test_squad_orders),
+        ("animals", test_animals),
         ("fort vitals", test_fort_vitals),
         ("pulse auto-pause", test_pulse),
         ("composite/loud validation", test_composite_and_loud_validation),

@@ -679,7 +679,83 @@ M["units.restore_labors"] = function(args, ctx)
     return { restored = restored, missing = #missing > 0 and missing or nil }
 end
 
+---------------------------------------------------------------- animals
+
+local function animal_row(u)
+    local is = dfhack.units
+    local uses = {}
+    local function use(name, yes) if yes then uses[#uses + 1] = name end end
+    use('grazer', is.isGrazer(u))
+    use('milk', is.isMilkable(u) and is.isAdult(u))
+    use('eggs', is.isEggLayer(u) and is.isAdult(u))
+    use('war', is.isWar(u))
+    use('hunting', is.isHunter(u))
+    use('gelded', is.isGelded(u))
+    return {
+        id = u.id, species = util.utf8(is.getRaceReadableName(u)),
+        sex = is.isFemale(u) and 'female' or is.isMale(u) and 'male' or 'none',
+        age = math.floor(is.getAge(u)), adult = is.isAdult(u), tame = is.isTame(u),
+        pet = u.relationship_ids.PetOwner ~= -1 or nil,
+        uses = #uses > 0 and uses or nil,
+        slaughter = u.flags2.slaughter or nil,
+        pasture = util.pasture_of(u),
+        pos = { x = u.pos.x, y = u.pos.y, z = u.pos.z },
+    }
+end
+
+M["units.animals"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local rows, kinds = {}, {}
+    for _, u in ipairs(df.global.world.units.active) do
+        if util.is_fort_animal(u) then
+            local r = animal_row(u)
+            rows[#rows + 1] = r
+            local k = kinds[r.species] or { male = 0, female = 0, young = 0 }
+            kinds[r.species] = k
+            local key = not r.adult and 'young' or r.sex
+            k[key] = (k[key] or 0) + 1
+        end
+    end
+    table.sort(rows, function(a, b) return a.species < b.species or (a.species == b.species and a.id < b.id) end)
+    return { count = #rows, by_species = kinds, animals = rows }
+end
+
+M["units.set_slaughter"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local enabled, ee = util.bool_arg(args.enabled, 'enabled', true)
+    if enabled == nil then return nil, ee end
+    local ids = args.unit_ids or { args.unit_id }
+    if type(ids) ~= 'table' or #ids == 0 then return nil, 'give unit_id, or unit_ids as a list' end
+    local units = {}
+    for _, v in ipairs(ids) do
+        local id, e = util.integer(v, 'unit_id', { min = 0 }); if not id then return nil, e end
+        local u = util.unit_by_id(id)
+        if not u or not util.is_fort_animal(u) then return nil, ('unit %d is not an animal of this fort'):format(id) end
+        if enabled and not dfhack.units.isTame(u) then return nil, ('unit %d is not tame'):format(id) end
+        if enabled and u.relationship_ids.PetOwner ~= -1 then
+            return nil, ('unit %d is someone\'s pet and cannot be slaughtered'):format(id)
+        end
+        units[#units + 1] = u
+    end
+    local marked = {}
+    for _, u in ipairs(units) do
+        u.flags2.slaughter = enabled
+        marked[#marked + 1] = u.id
+    end
+    local butchers = 0
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Butchers
+            and b:getBuildStage() >= b:getMaxBuildStage() then butchers = butchers + 1 end
+    end
+    if enabled and butchers == 0 then ctx.warn('there is no finished Butchers workshop: build.workshop type=Butchers') end
+    return { unit_ids = marked, slaughter = enabled }
+end
+
 M._meta = {
+    ["units.animals"] = { read = true, description = "The fort's animals: species, sex, age, pet, uses (grazer, milk, eggs, war), slaughter mark and pasture, with counts by species", params = {} },
+    ["units.set_slaughter"] = { read = false, description = "Mark tame animals for slaughter, or unmark them (pets cannot be)", params = { "unit_id or unit_ids", "enabled=true" } },
     ["units.roster"] = { read = true, description = "One row per adult citizen: top skills and levels, enabled labors (labors_off instead when most are on; hauling only counted), squad, noble posts, idle. skill= takes a skill or labor name and lists only those who have it, best first", params = { "skill", "idle" } },
     ["units.suggest_labors"] = { read = true, description = "Labor gaps to consider: essential work no adult has enabled, and skills whose best dwarf has the labor off. Changes nothing", params = {} },
     ["units.list"] = { read = true, description = "List citizens or all units with filters", params = { "citizens", "alive", "labor", "name", "profession", "limit" } },

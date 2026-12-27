@@ -547,16 +547,16 @@ M["plan.apply"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local plan, e = load(args); if not plan then return nil, e end
-    local anyway, ae = util.bool_arg(args.anyway, 'anyway', false)
-    if anyway == nil then return nil, ae end
+    local force, ae = util.bool_arg(args.force, 'force', false)
+    if force == nil then return nil, ae end
     local auto, au = util.bool_arg(args.auto, 'auto', false)
     if auto == nil then return nil, au end
     local ordering, oe = util.bool_arg(args.order, 'order', true)
     if ordering == nil then return nil, oe end
     local report, order, items, links = examine(plan)
     if not plan.saved then
-        if #report.problems > 0 and not anyway then
-            return nil, 'not applied; fix these or give anyway=true: ' .. table.concat(report.problems, '; ')
+        if #report.problems > 0 and not force then
+            return nil, 'not applied; fix these or give force=true: ' .. table.concat(report.problems, '; ')
         end
         local saved, why = save(plan)
         if not saved then return nil, 'could not save the plan: ' .. tostring(why) end
@@ -710,7 +710,7 @@ end
 
 M._meta = {
     ["plan.check"] = { read = true, description = "Check a drawing for faults (digging, sky, tree roots, seal when bridges rise, wagon route to the depot) and count what is left", params = { "name", "x", "y", "z", "rows (first time)", "raise" } },
-    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now, ordering missing furniture and zoning bedrooms; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "anyway=false", "auto=false (place and link only; mark no digging)", "order=true (queue orders for missing furniture and mechanisms)" } },
+    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now, ordering missing furniture and zoning bedrooms; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "force=false", "auto=false (place and link only; mark no digging)", "order=true (queue orders for missing furniture and mechanisms)" } },
     ["plan.list"] = { read = true, description = "Saved drawings for this fort and whether each is finished", params = {} },
     ["plan.drop"] = { read = false, description = "Forget a saved drawing, so turns stop carrying it on", params = { "name" } },
 }

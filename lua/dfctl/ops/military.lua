@@ -623,8 +623,8 @@ end
 
 M["military.kill"] = function(args, ctx)
     local s, e = commandable(args); if not s then return nil, e end
-    local anyway, ae = util.bool_arg(args.anyway, 'anyway', false)
-    if anyway == nil then return nil, ae end
+    local force, ae = util.bool_arg(args.force, 'force', false)
+    if force == nil then return nil, ae end
     local ids = args.unit_ids or { args.unit_id }
     if type(ids) ~= 'table' or #ids == 0 then return nil, 'give unit_id, or unit_ids as a list' end
     local targets = {}
@@ -640,8 +640,8 @@ M["military.kill"] = function(args, ctx)
             return nil, ('unit %d is one of the fort\'s own animals: soldiers ignore an order to kill it'):format(id)
         end
         local hostile = dfhack.units.isDanger(u) or (dfhack.units.isAnimal(u) and not dfhack.units.isTame(u))
-        if not hostile and not anyway then
-            return nil, ('unit %d (%s) is not hostile or wild: a merchant or visitor, or one of their animals. Killing it can start a war; anyway=true if you mean it'):format(
+        if not hostile and not force then
+            return nil, ('unit %d (%s) is not hostile or wild: a merchant or visitor, or one of their animals. Killing it can start a war; force=true if you mean it'):format(
                 id, util.unit_brief(u).name)
         end
         targets[#targets + 1] = u
@@ -666,7 +666,7 @@ end
 
 M._meta = {
     ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z" } },
-    ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "anyway=false (needed for non-hostiles)" } },
+    ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "force=false (needed for non-hostiles)" } },
     ["military.cancel_orders"] = { read = false, description = "Cancel a squad's station or kill order", params = { "squad_id" } },
     ["military.squads"] = { read = true, description = "List fort squads and members" },
     ["military.squad_create"] = { read = false, description = "Create a squad from an available militia assignment", params = { "name" } },

@@ -156,10 +156,23 @@ bin/dfctl military.cancel_orders squad_id=SQUAD         # send them back to thei
 ```
 
 Station unarmed recruits inside, never out to meet an enemy. A merchant or visitor needs
-`anyway=true`, and killing one can start a war. Soldiers won't kill the fort's own animals.
+`force=true`, and killing one can start a war. Soldiers won't kill the fort's own animals.
 
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
+
+Animals:
+
+```bash
+bin/dfctl units.animals                              # species, sex, age, pet, uses, pasture; counts by species
+bin/dfctl zone.create type=Pen x=X y=Y z=Z width=10 height=10      # a pasture, on grass
+bin/dfctl zone.assign_animal id=ZONE unit_ids='[1,2,3]'            # without id= it takes them out
+bin/dfctl units.set_slaughter unit_ids='[4]'                       # enabled=false to unmark
+```
+
+A zone that is switched off is not used: `zone.set_active all=true`. Grazers need grass or
+they starve. Keep a breeding pair or two of a species (one male is
+enough for many females) and butcher surplus males; a Butchers workshop does the work.
 
 ```bash
 bin/dfctl fort.attention brief=true              # wounded, petitions, squad size, unarmed soldiers, loose artifacts, open alerts

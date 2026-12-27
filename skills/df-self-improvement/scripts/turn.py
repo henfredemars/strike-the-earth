@@ -531,6 +531,13 @@ def attention_lines(before, now):
     if soldiers is not None and pop >= SQUAD_FROM and soldiers < pop // PER_SOLDIER:
         todo.append(f"the squad is behind: {count(soldiers, 'soldier')} for {pop} dwarves, want about "
                     f"{pop // PER_SOLDIER}: military.squad_create, military.assign")
+    if now.get("zones_off"):
+        todo.append(f"{count(now['zones_off'], 'zone')} switched off, so unused: zone.set_active all=true")
+    grazers = now.get("unpastured_grazers") or []
+    if grazers:
+        todo.append(f"{count(len(grazers), 'grazing animal')} without a pasture, which can starve "
+                    f"(ids {', '.join(str(i) for i in grazers[:8])}): zone.create type=Pen on grass, "
+                    "zone.assign_animal")
     for o in now.get("squad_orders") or []:
         if o.get("type") == "station":
             p = o["pos"]

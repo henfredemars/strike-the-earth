@@ -133,6 +133,28 @@ local function stone(citizens)
     return out
 end
 
+-- Grazing animals nobody has put on grass. Pets follow their owners, so they are left out.
+local function unpastured()
+    local ids = {}
+    for _, u in ipairs(df.global.world.units.active) do
+        if util.is_fort_animal(u) and dfhack.units.isGrazer(u) and u.relationship_ids.PetOwner == -1
+            and not u.flags1.caged and not u.flags1.chained and not u.flags2.slaughter
+            and not util.pasture_of(u) then
+            ids[#ids + 1] = u.id
+        end
+    end
+    return ids
+end
+
+-- Zones switched off, which nobody uses.
+local function zones_off()
+    local n = 0
+    for _, z in ipairs(df.global.world.buildings.other.ANY_ZONE) do
+        if not z.spec_sub_flag.active then n = n + 1 end
+    end
+    return n
+end
+
 -- Squads left under a station or kill order, which keeps them there until cancelled.
 local function squad_orders()
     local out = {}
@@ -216,6 +238,7 @@ M["fort.attention"] = function(args, ctx)
         wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending,
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
+        unpastured_grazers = unpastured(), zones_off = zones_off(),
         loose_artifacts = loose_artifacts(),
         alerts = alerts(),
         stone = stone(citizens),
