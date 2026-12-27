@@ -127,7 +127,14 @@ def test_world():
     aq = call("world.aquifer", {"action": "list", "x1": 10, "y1": 10, "z1": ov_z(),
                                  "x2": 20, "y2": 20, "z2": ov_z()})["data"]
     assert "aquifer_tiles_before" in aq and aq["dry_run"] is False, aq
+    every = call("world.aquifer", {"action": "list", "all": True})["data"]
+    assert every["aquifer_tiles_before"] == sum(v["tiles"] for v in every["levels"] or []), every
     bad_aq = call("world.aquifer", {"action": "bogus"}, expect_ok=False)
+    # a stair column starting under somebody's feet is reachable however deep it goes
+    at = call("units.list", {"limit": 1})["data"]["units"][0]["position"]
+    col = call("designate.rect", {"mode": "updownstair", "x1": at["x"], "y1": at["y"], "z1": at["z"] - 3,
+                                  "x2": at["x"], "y2": at["y"], "z2": at["z"] - 1, "dry_run": True})["data"]
+    assert col.get("area_reachable") is not False, col
     assert "action" in (bad_aq.get("error") or ""), bad_aq
     rev = call("ui.reveal", {"x": 20, "y": 20, "z": ov_z(), "center": True})["data"]
     assert rev["view"]["z"] == ov_z(), rev

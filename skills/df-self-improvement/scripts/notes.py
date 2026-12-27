@@ -102,6 +102,7 @@ def main(argv):
     try:
         if argv == ["checkpoint"]:
             checkpoint(notes, "" if sys.stdin.isatty() else sys.stdin.read())
+            (notes / ".checkpoint-stamp").touch()   # turn.py stops asking for this season
         trim(notes)
     except ValueError as e:
         print(f"nothing changed: {e}", file=sys.stderr)

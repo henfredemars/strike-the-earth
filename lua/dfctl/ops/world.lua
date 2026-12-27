@@ -373,11 +373,35 @@ M["world.aquifer"] = function(args, ctx)
     if all == nil then return nil, 'all must be boolean' end
     local sx, sy, sz = dfhack.maps.getTileSize()
     if all then
-        if action == 'drain' and not dry then
+        -- count per level, looking only in blocks the game marks as holding aquifer
+        local function count_all()
+            local by_z, total = {}, 0
+            for _, block in ipairs(df.global.world.map.map_blocks) do
+                if block.flags.has_aquifer then
+                    local p = block.map_pos
+                    for dx = 0, 15 do
+                        for dy = 0, 15 do
+                            if dfhack.maps.isTileAquifer({ x = p.x + dx, y = p.y + dy, z = p.z }) then
+                                by_z[p.z] = (by_z[p.z] or 0) + 1
+                                total = total + 1
+                            end
+                        end
+                    end
+                end
+            end
+            local levels = {}
+            for z, n in pairs(by_z) do levels[#levels + 1] = { z = z, tiles = n } end
+            table.sort(levels, function(a, b) return a.z > b.z end)
+            return total, levels
+        end
+        local before, levels = count_all()
+        if action == 'drain' and not dry and before > 0 then
             local ok, err = pcall(dfhack.run_command, 'aquifer', 'drain', '--all', '-q')
             if not ok then return nil, 'aquifer drain failed: ' .. tostring(err) end
         end
-        return { action = action, all = true, dry_run = dry, drained = dry and 0 or nil }
+        local after = count_all()
+        return { action = action, all = true, dry_run = dry, levels = levels,
+            aquifer_tiles_before = before, aquifer_tiles_after = after, drained = before - after }
     end
     local p1, p2 = bounds_from_args(args)
     if not p1 then return nil, p2 end

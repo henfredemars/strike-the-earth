@@ -12,7 +12,8 @@ where possible.
 - Check biome, climate, water, soil, wood, ore and evil before committing: a flaw
   such as a glacier can doom a fort months later.
 - Aquifers may always be drained with `world.aquifer` (see `AGENTS.md`). Damp
-  stone cancels digging: drain, designate again, and check the counts.
+  stone cancels digging: drain with `all=true` (a partial drain floods the fort),
+  designate again, and check the counts.
 
 ## Start
 

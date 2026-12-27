@@ -39,9 +39,10 @@ the `HAUL_*` labors for one or two civilians.
 ## Nobody is digging
 
 1. No Dig jobs after a pulse? The tiles can't be reached yet, or are already floor.
-2. "Damp stone" notice? Digging was cancelled near water. Drain the aquifer
-   (allowed) over the area, e.g.
-   `bin/dfctl world.aquifer action=drain x=X y=Y z=Z radius=10`, then designate again.
+2. "Damp stone" notice? Digging was cancelled near water. Drain every aquifer
+   (allowed): `bin/dfctl world.aquifer action=drain all=true`, then designate again.
+   Don't drain only a small area: the rest flows in. Draining does not remove water
+   that is already there.
 3. A miner listed in `fort.vitals` -> `work_equipment.miners_without_claim` has no
    pick. Run `bin/dfctl units.equip_work_detail detail=Miners unit_id=UNIT`. It
    keeps everyone's labors as they were. Never click the labor screen yourself.

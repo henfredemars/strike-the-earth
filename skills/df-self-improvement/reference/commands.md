@@ -184,6 +184,25 @@ build.furniture type=Bed x=X y=Y z=Z
 build.furniture type=Bed x=X+2 y=Y z=Z
 ```
 
+**Stairs.** Dig `updownstair`; through rock you can keep going down for ever. Only the
+top, on the surface, is a `downstair`. (A plain `upstair` can't be extended, and is
+only needed when *building* stairs up into open air.) One command marks a whole column.
+
+**Go deeper for stone** (tested). The top levels are often soil. `X Y Z` is the top
+of the stairs, on the surface:
+
+```
+world.aquifer action=drain all=true
+s = designate.rect mode=updownstair x1=X y1=Y z1=Z-6 x2=X y2=Y+1 z2=Z-1 priority=1
+wait days=4 for=$s
+```
+
+Then dig a room beside the stairs at a lower level (`room = designate.rect mode=mine ...`)
+and check `items.list type=BOULDER`. No boulders means it is still soil: go lower.
+
+**Water:** `world.aquifer action=list all=true` shows what is left, by level. A dig
+that warns `AQUIFER` holds time: drain, and resend the waits.
+
 **A new fort: the first three turns** (tested). Run `bin/dfctl units.list` for a
 dwarf's `position` (x, y, z), then
 `bin/dfctl world.find_spot x=.. y=.. z=.. radius=20 width=3 height=3` for a clear
@@ -195,15 +214,17 @@ wood or other key skill from `bin/dfctl units.roster`, then run alone:
 
 Turn 1: wood, then stairs. A room can only be marked once something dug touches
 it, so the stairs go first. Hunting and fishing are turned off because those
-dwarves wander outside alone.
+dwarves wander outside alone. Draining every aquifer first (allowed) means no dig
+can flood; surface water stays.
 
 ```
+world.aquifer action=drain all=true
 units.set_work_detail_mode detail=Hunters mode=NobodyDoesThis
 units.set_work_detail_mode detail=Fisherdwarves mode=NobodyDoesThis
 build.remove id=0
 designate.trees count=10
 designate.rect mode=downstair x=X y=Y z=Z width=1 height=2 priority=1
-stairs = designate.rect mode=upstair x=X y=Y z=Z-1 width=1 height=2 priority=1
+stairs = designate.rect mode=updownstair x=X y=Y z=Z-1 width=1 height=2 priority=1
 wait days=6 for=$stairs
 room = designate.rect mode=mine x=X+1 y=Y-3 z=Z-1 width=7 height=7 priority=2
 wait days=4 for=$room

@@ -203,6 +203,22 @@ local function apply_mode(pos, flags, mode, start_pos, check_reach)
     return true
 end
 
+-- Aquifer tiles that would leak into a dig: in or beside the rectangle, or right
+-- above it. Hidden tiles count: draining aquifers is allowed (AGENTS.md).
+local function aquifer_near(p1, p2)
+    local n = 0
+    for z = p1.z, p2.z + 1 do
+        local pad = z <= p2.z and 1 or 0
+        for x = p1.x - pad, p2.x + pad do
+            for y = p1.y - pad, p2.y + pad do
+                local pos = { x = x, y = y, z = z }
+                if dfhack.maps.getTileFlags(pos) and dfhack.maps.isTileAquifer(pos) then n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
 local function do_rect(args, ctx, override_mode)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -231,6 +247,11 @@ local function do_rect(args, ctx, override_mode)
     end
     local preflight = nil
     if DIG_MODES[mode] then
+        local wet = aquifer_near(p1, p2)
+        if wet > 0 then
+            ctx.warn(('AQUIFER: %d water-bearing tiles in, beside or above this dig; it will flood. '
+                .. 'Drain first: world.aquifer action=drain all=true'):format(wet))
+        end
         preflight = dig_preflight()
         if preflight.miners_with_mine_labor == 0 then
             ctx.warn('no citizens have MINE labor enabled; dig designations will not be worked until a miner is enabled')
@@ -266,7 +287,7 @@ local function do_rect(args, ctx, override_mode)
             for x = p1.x, p2.x do
                 if area_reachable then break end
                 for y = p1.y, p2.y do
-                    if util.reachable_from_fort({ x = x, y = y, z = p1.z + 1 })
+                    if util.reachable_from_fort({ x = x, y = y, z = p2.z + 1 })   -- above the top
                         or util.reachable_from_fort({ x = x, y = y, z = p1.z - 1 }) then
                         area_reachable = true
                         break

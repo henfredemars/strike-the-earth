@@ -43,7 +43,11 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            " is visiting.", "is visiting",
            "attracted no migrants this season", "You have struck ",
            "You have found ", "has created a masterpiece",
-           "has formed a ", "has grown attached to "]
+           "has formed a ", "has grown attached to ",
+           # weather and seasons
+           "The weather has cleared", "snow storm has come", "It has started raining",
+           "It has started snowing", "Spring has arrived", "It is now summer",
+           "Autumn has come", "Winter is upon you"]
 BLOCKED = {"core.pulse", "core.save"}
 # Steps that queue work or change the fort (used for the batching advice).
 WORK_PREFIXES = ("workshop.add_job", "workorder.add", "designate.", "build.",
@@ -165,6 +169,8 @@ class Turn:
                             "yet (dig stairs or a corridor first, wait, then designate again)")
         for w in warnings:
             print(f"       WARNING: {w}")
+        if any(w.startswith("AQUIFER") for w in warnings):
+            return "aquifer"
         return bool(warnings)
 
     def fill(self, line):
@@ -221,8 +227,14 @@ class Turn:
                 continue
             self.names.pop(name, None)
             try:
-                if self.step(line) and guarded(op, raw):
+                result = self.step(line)
+                if result == "aquifer":
+                    hold = "a dig touches an aquifer (drain it: world.aquifer action=drain all=true)"
+                elif result and guarded(op, raw):
                     hold = f"'{op}' gave a WARNING"
+                elif op == "world.aquifer" and raw.get("action") == "drain" and raw.get("all") == "true" \
+                        and raw.get("dry_run") != "true" and hold and "aquifer" in hold:
+                    hold = None
             except (Stop, ValueError) as e:
                 print(f"  FAIL {line}\n       {e}")
                 not_done.append(line)
@@ -459,6 +471,27 @@ def report(a, seen, b, notices, ticks, share=None):
                 print(f"  ... and {len(items) - 12} more: bin/dfctl core.announcements limit=200")
 
 
+def plain_days(turn, lines):
+    """Days that are sure to pass: waits with no for=, which can't end early."""
+    parsed = [turn.parse(x) for x in lines]
+    return sum(float(raw.get("days", 2)) for _, op, raw in parsed if op == "wait" and "for" not in raw)
+
+
+def checkpoint_due(root, profile, date, now):
+    """True from the start of a new season until notes.py writes a checkpoint."""
+    record = root / "run" / f"turn-season-{profile or 'main'}.json"
+    season = date["year"] * 4 + date["month"] // 3
+    try:
+        old = json.loads(record.read_text())
+    except (OSError, ValueError):
+        old = {"season": season, "since": 0}   # first turn: nothing to report yet
+    since = old["since"] if old["season"] == season else now
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(json.dumps({"season": season, "since": since}))
+    stamp = root / "notes" / ".checkpoint-stamp"
+    return since > (stamp.stat().st_mtime if stamp.exists() else 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--days", type=float, default=0, help=f"days to run after the steps, 0 to {MAX_DAYS:g}")
@@ -485,6 +518,10 @@ def main():
                     raise Stop(f"use: wait days=N [for=$name or for=\"Job type\"], N up to {MAX_DAYS:g}")
             elif op not in known:
                 raise Stop(f"unknown operation: {op}")
+        total = plain_days(turn, lines) + ns.days
+        if total > MAX_DAYS:
+            raise Stop(f"this turn asks for {total:g} days (wait days=N lines plus --days); "
+                       f"the limit is {MAX_DAYS:g}. Use one or the other")
         before, seen = turn.look()
         if any(turn.parse(x)[2].get("for") == "Dig" for x in lines if turn.parse(x)[1] == "wait"):
             rows = turn.need("jobs.list", {"type": "Dig", "limit": 2000})["data"]["jobs"] or []
@@ -507,6 +544,9 @@ def main():
     try:
         after, notices = turn.look()
         report(before, seen, after, notices, turn.ticks, turn.idle_share())
+        if checkpoint_due(root, ns.profile, after["date"], time.time()):
+            print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
+                  "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
         undone = turn.unfinished_work()
         if undone:
             print("UNFINISHED")

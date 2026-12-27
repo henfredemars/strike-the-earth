@@ -19,8 +19,9 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 ## Stage 1: First two seasons
 
 New fort? Start with the three tested turns in `commands.md` ("A new fort"), then
-tick off what is left. The top layers are often soil: farm there, and dig one or
-two levels deeper for the stone that crafts and dining furniture need.
+tick off what is left. The top layers are often soil: farm there, and then go
+deeper for the stone that crafts and dining furniture need (`commands.md`, "Go deeper
+for stone").
 
 - [ ] Wagon taken apart (`build.remove`) for wood
 - [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners

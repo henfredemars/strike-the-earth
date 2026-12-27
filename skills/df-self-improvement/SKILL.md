@@ -23,7 +23,8 @@ during a pulse.
    No spawning, teleporting, revealing the map, or editing stats. Only exception,
    in every fort: draining aquifers with `world.aquifer`. Cheats are for the `test` fort only.
    Never run `reveal hell` anywhere.
-2. **Let time pass only with `turn.py` (below).**
+2. **Let time pass only with `turn.py` (below).** Never loop it from a script of your
+   own: read every report yourself.
 3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, then the wiki.
 4. **Keep playing until the user says stop or hold.** Saving or reporting is not a
    reason to stop. If you need a decision, make a safe, reversible choice, write
@@ -70,6 +71,9 @@ EOF
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or
   a `room = designate.rect ...`. It says so if it was cancelled instead.
+- One call takes at most 6 days: `wait days=N` lines and `--days` add up. Waits with
+  `for=` run slower, so only about 5 days of them fit; resend what is left.
+- When the report says `CHECKPOINT DUE`, do "Every season" (below) before the next turn.
 - `for="Dig"` waits for the whole fort's new Dig jobs, so it won't end beside a bulk dig.
 
 **1. PICK** from the last report (first turn: run it with `--days 0` and no steps).
