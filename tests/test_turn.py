@@ -309,6 +309,32 @@ def a_squad_behind_the_population_is_said():
     assert lines(0, 100).endswith("military.squad_create, military.assign")
 
 
+def saved_plans_are_carried_on_and_reported():
+    class Plans(turn.Turn):
+        def __init__(self):
+            super().__init__(ROOT, None)
+            self.asked = []
+
+        def op(self, name, args=None, wait=False):
+            self.asked.append((name, args))
+            if name == "plan.list":
+                return {"ok": True, "data": {"plans": [{"name": "hall", "done": False}, {"name": "old", "done": True},
+                                                       {"name": "rooms", "done": False}]}}
+            if args["name"] == "hall":
+                return {"ok": True, "data": {"name": "hall", "done": False, "waiting": ["tiles still to be dug (4)"],
+                                             "problems": ["tree roots"]}}
+            return {"ok": True, "data": {"name": "rooms", "done": True, "waiting": [], "problems": []}}
+
+    t = Plans()
+    t.advance_plans()
+    assert [a for n, a in t.asked if n == "plan.apply"] == [{"name": "hall", "auto": True}, {"name": "rooms", "auto": True}]
+    text = "\n".join(t.plan_lines())
+    assert "plan hall: tiles still to be dug (4). PROBLEMS: tree roots" in text and "plan rooms is finished" in text, text
+    assert "old" not in text
+    wait = t.target({"name": "rooms", "waiting": [], "done": False})
+    assert wait() is True
+
+
 def stone_limit_is_named():
     base = {"usable": 50, "miners": 2, "picks": 2, "crafters": 2, "craft_workshops": 1,
             "idle_craft_workshops": 1, "craft_orders": 0}
@@ -368,7 +394,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

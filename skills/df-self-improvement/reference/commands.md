@@ -199,9 +199,14 @@ tile, in a file such as `notes/hall.json`:
 ```bash
 bin/dfctl --file notes/hall.json plan.check    # faults first; fix the drawing
 bin/dfctl --file notes/hall.json plan.apply    # marks the digging, places what it can
-bin/dfctl plan.apply name=hall                 # again after time has passed, until done=true
+bin/dfctl plan.drop name=hall                  # give it up; turns stop carrying it on
 bin/dfctl plan.check name=hall                 # look again: tree roots only show once dug
 ```
+
+`turn.py` carries every unfinished plan on as time passes and lists it under UNFINISHED,
+so apply a drawing once, as a step. To wait for it: `hall = plan.apply name=hall`, then
+`wait days=N for=$hall`. Turns never re-mark digging: if marks were cancelled (damp stone),
+look first, then run `plan.apply name=hall` yourself.
 
 Buildings are placed before their materials exist, and wait for them. A bridge one tile
 deep rises north, or east if it is tall; choose with `"raise": {"1": "west"}`. Tree roots

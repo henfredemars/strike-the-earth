@@ -21,9 +21,17 @@ end
 
 ---------------------------------------------------------------- the drawing
 
-local function path_for(name)
-    local site = df.global.plotinfo.site_id
-    return ('%s/%s-%d-%s.json'):format(PLAN_DIR, dfhack.world.ReadWorldFolder(), site, name)
+local function fort_prefix()
+    return ('%s-%d-'):format(dfhack.world.ReadWorldFolder(), df.global.plotinfo.site_id)
+end
+
+local function path_for(name) return PLAN_DIR .. '/' .. fort_prefix() .. name .. '.json' end
+
+local function save(plan)
+    dfhack.filesystem.mkdir_recursive(PLAN_DIR)
+    local copy = {}
+    for k, v in pairs(plan) do if k ~= 'saved' then copy[k] = v end end
+    return util.write_file(path_for(plan.name), util.json.encode(copy))
 end
 
 -- The drawing given now, or the one saved under this name.
@@ -369,17 +377,22 @@ M["plan.apply"] = function(args, ctx)
     local plan, e = load(args); if not plan then return nil, e end
     local anyway, ae = util.bool_arg(args.anyway, 'anyway', false)
     if anyway == nil then return nil, ae end
+    local auto, au = util.bool_arg(args.auto, 'auto', false)
+    if auto == nil then return nil, au end
     local report, order, items, links = examine(plan)
     if not plan.saved then
         if #report.problems > 0 and not anyway then
             return nil, 'not applied; fix these or give anyway=true: ' .. table.concat(report.problems, '; ')
         end
-        dfhack.filesystem.mkdir_recursive(PLAN_DIR)
-        local saved, why = util.write_file(path_for(plan.name), util.json.encode(plan))
+        local saved, why = save(plan)
         if not saved then return nil, 'could not save the plan: ' .. tostring(why) end
     end
     local z, waiting = plan.z, {}
     local function wait(why) waiting[why] = (waiting[why] or 0) + 1 end
+
+    for _, t in ipairs(order) do
+        if t.ground == 'root' then wait('tree roots in the way') end
+    end
 
     local designate = require('dfctl.ops.designate')['designate.rect']
     local marked, run = 0, nil
@@ -393,7 +406,10 @@ M["plan.apply"] = function(args, ctx)
     for _, t in ipairs(order) do
         if t.dig then
             wait('tiles still to be dug')
-            if dfhack.maps.getTileFlags(t.x, t.y, z).dig == df.tile_dig_designation.No then
+            local unmarked = dfhack.maps.getTileFlags(t.x, t.y, z).dig == df.tile_dig_designation.No
+            if unmarked and auto then
+                wait(('tiles no longer marked for digging (damp? see the notices); plan.apply name=%s marks them again'):format(plan.name))
+            elseif unmarked then
                 local mode = STAIRS[t.ch] or 'mine'
                 if run and (run.y ~= t.y or run.x + run.n ~= t.x or run.mode ~= mode) then mark() end
                 run = run or { x = t.x, y = t.y, n = 0, mode = mode }
@@ -456,9 +472,15 @@ M["plan.apply"] = function(args, ctx)
                 local result, err = build['build.link_lever']({ lever_id = lever.id, target_id = bridge.id,
                     auto_reveal = false }, ctx)
                 if result then queued = queued + 1 end
-                wait(result and 'lever link queued' or ('lever link: ' .. tostring(err)))
+                local under_way = result or tostring(err):find('already queued', 1, true)
+                wait(under_way and 'lever link queued' or ('lever link: ' .. tostring(err)))
             end
         end
+    end
+
+    if not next(waiting) and not plan.done then
+        plan.done = true
+        save(plan)
     end
 
     local list = {}
@@ -469,9 +491,33 @@ M["plan.apply"] = function(args, ctx)
         next = #list > 0 and ('after time has passed: plan.apply name=' .. plan.name) or nil }
 end
 
+M["plan.list"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local prefix, out = fort_prefix(), {}
+    for _, f in ipairs(dfhack.filesystem.listdir(PLAN_DIR) or {}) do
+        if f:sub(1, #prefix) == prefix and f:match('%.json$') then
+            local ok, plan = pcall(util.read_json, PLAN_DIR .. '/' .. f)
+            if ok and type(plan) == 'table' then out[#out + 1] = { name = plan.name, done = plan.done == true } end
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return { plans = out }
+end
+
+M["plan.drop"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1, maxlen = 40 }); if not name then return nil, e end
+    if not name:match('^[%w_-]+$') or not os.remove(path_for(name)) then return nil, 'no saved plan "' .. name .. '"' end
+    return { dropped = name, note = 'marks and buildings already placed stay' }
+end
+
 M._meta = {
     ["plan.check"] = { read = true, description = "Check a drawing for faults (digging, sky, tree roots, seal when bridges rise, wagon route to the depot) and count what is left", params = { "name", "x", "y", "z", "rows (first time)", "raise" } },
-    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "anyway=false" } },
+    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "anyway=false", "auto=false (place and link only; mark no digging)" } },
+    ["plan.list"] = { read = true, description = "Saved drawings for this fort and whether each is finished", params = {} },
+    ["plan.drop"] = { read = false, description = "Forget a saved drawing, so turns stop carrying it on", params = { "name" } },
 }
 
 return M

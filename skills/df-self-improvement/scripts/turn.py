@@ -61,7 +61,7 @@ BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.clo
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
 # Steps that queue work or change the fort (used for the batching advice).
-WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "designate.", "build.",
+WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "designate.", "build.", "plan.apply",
                  "stockpile.create", "stockpile.set_categories", "zone.create",
                  "zone.assign_unit", "military.")
 
@@ -95,6 +95,7 @@ class Turn:
         self.old_jobs = set()   # Dig jobs that existed when the turn began
         # sums of count x ticks over every look, for idle shares
         self.idle = self.dwarves = self.empty = self.shops = 0
+        self.plans = {}         # name -> the latest plan.apply reply for each unfinished drawing
 
     def op(self, name, args=None, wait=False):
         quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
@@ -228,8 +229,11 @@ class Turn:
                 except Unfinished as e:
                     unfinished = True
                     print(f"  WAIT {e}")
-                    self.explain("Construct Building" if made and "bounds" not in made
-                                 else "Dig" if made else job)
+                    if made and "waiting" in made:
+                        print(f"       waiting on: {'; '.join(self.plans.get(made['name'], made)['waiting'])}")
+                    else:
+                        self.explain("Construct Building" if made and "bounds" not in made
+                                     else "Dig" if made else job)
                 except (Stop, ValueError) as e:
                     return e, not_done + [x for x in todo[i:] if x in lines]
                 continue
@@ -254,9 +258,32 @@ class Turn:
                     hold = f"'{op}' failed"
         return None, not_done
 
+    # ---- saved drawings ----
+    def advance_plans(self):
+        """Place and link whatever each unfinished drawing is now ready for."""
+        for p in (self.op("plan.list").get("data") or {}).get("plans") or []:
+            if not p["done"]:
+                r = self.op("plan.apply", {"name": p["name"], "auto": True})
+                self.plans[p["name"]] = r.get("data") or {"waiting": [f"could not go on: {r.get('error')}"]}
+
+    def plan_lines(self):
+        out = []
+        for name, p in sorted(self.plans.items()):
+            text = f"plan {name} is finished" if p.get("done") else f"plan {name}: {'; '.join(p.get('waiting') or [])}"
+            if p.get("problems"):
+                text += f". PROBLEMS: {'; '.join(p['problems'])}"
+            out.append(text)
+        return out
+
     # ---- waits ----
     def target(self, made):
         """A check that says whether what one step created is finished."""
+        if "waiting" in made and "name" in made:   # a plan.apply step
+            def planned():
+                r = self.need("plan.apply", {"name": made["name"], "auto": True})["data"]
+                self.plans[made["name"]] = r
+                return r["done"]
+            return planned
         if "bounds" in made:
             return self.dug(made)
         if "id" not in made:
@@ -327,6 +354,7 @@ class Turn:
                 texts = [x["text"] for x in res.get("notices") or []]
                 raise Stop("NOTICE: " + " | ".join(texts))
             v, _ = self.look()
+            self.advance_plans()
             self.sample(v, ran)
             self.check(v0, v)
             if self.long:
@@ -789,7 +817,8 @@ def main():
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
-        undone = turn.unfinished_work()
+        turn.advance_plans()
+        undone = turn.plan_lines() + turn.unfinished_work()
         if undone:
             print("UNFINISHED")
             for x in undone:

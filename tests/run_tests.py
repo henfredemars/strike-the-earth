@@ -1385,6 +1385,13 @@ def test_plan():
     again = call("plan.apply", {"name": "t-room"})["data"]
     assert again["marked"] == 0, again
     call("designate.rect", {"x": x, "y": y, "z": z, "width": 3, "height": 2, "mode": "clear"})
+    # an automatic pass never marks digging again: the game may have cancelled it for damp
+    auto = call("plan.apply", {"name": "t-room", "auto": True})["data"]
+    assert auto["marked"] == 0 and any("no longer marked" in w for w in auto["waiting"]), auto
+    assert {"name": "t-room", "done": False} in call("plan.list")["data"]["plans"]
+    call("plan.drop", {"name": "t-room"})
+    assert "t-room" not in {p["name"] for p in call("plan.list")["data"]["plans"] or []}
+    call("plan.drop", {"name": "t-room"}, expect_ok=False)
 
     # on open floor: furniture, a bridge and its lever are placed, then linked once built
     sx, sy = find_spot(5, 3)
