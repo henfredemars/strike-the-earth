@@ -429,4 +429,25 @@ function M.approx(n)
     return math.max(10, math.floor(n / step + 0.5) * step)
 end
 
+-- Finished workshops and furnaces, counted by kind.
+function M.shop_counts()
+    local n = {}
+    for _, b in ipairs(df.global.world.buildings.all) do
+        local t, name = b:getType(), nil
+        if t == df.building_type.Workshop then
+            local st = b:getSubtype()
+            if st == df.workshop_type.Custom then
+                local def = df.building_def.find(b:getCustomType())
+                name = def and def.code
+            else
+                name = df.workshop_type[st]
+            end
+        elseif t == df.building_type.Furnace then
+            name = df.furnace_type[b:getSubtype()]
+        end
+        if name and b:getBuildStage() >= b:getMaxBuildStage() then n[name] = (n[name] or 0) + 1 end
+    end
+    return n
+end
+
 return M

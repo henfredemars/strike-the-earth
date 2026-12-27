@@ -8,6 +8,18 @@ local FURNITURE = { B = 'Bed', D = 'Door', A = 'Table', C = 'Chair', N = 'Cabine
 local KEEP = { ['#'] = true, [' '] = true, ['?'] = true, ['-'] = true, ['"'] = true, ['T'] = true,
     ['v'] = true, ['@'] = true }
 local PLAN_DIR = '/opt/df-run/plans'
+-- what is made for a drawing when the fort is short of it: the item, and where it can be made
+local WOOD, STONE = { shop = 'Carpenters', material_category = { 'wood' } }, { shop = 'Masons', material = 'INORGANIC' }
+local MAKE = {
+    Bed = { item = 'BED', job = 'ConstructBed', WOOD },
+    Door = { item = 'DOOR', job = 'ConstructDoor', STONE, WOOD },
+    Table = { item = 'TABLE', job = 'ConstructTable', STONE, WOOD },
+    Chair = { item = 'CHAIR', job = 'ConstructThrone', STONE, WOOD },
+    Cabinet = { item = 'CABINET', job = 'ConstructCabinet', STONE, WOOD },
+    Box = { item = 'BOX', job = 'ConstructChest', STONE, WOOD },
+    Coffin = { item = 'COFFIN', job = 'ConstructCoffin', STONE, WOOD },
+    mechanism = { item = 'TRAPPARTS', job = 'ConstructMechanisms', { shop = 'Mechanics', material = 'INORGANIC' } },
+}
 local AROUND = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } }
 
 local function key(x, y) return x .. ',' .. y end
@@ -54,6 +66,31 @@ local function load(args)
     for i, r in ipairs(args.rows) do rows[i] = tostring(r); width = math.max(width, #rows[i]) end
     if #rows > 100 or width > 100 then return nil, 'a drawing is at most 100x100' end
     return { name = name, x = pos.x, y = pos.y, z = pos.z, rows = rows, raise = raise }
+end
+
+-- The room a bed is alone in: a rectangle of the drawing, closed off by a door.
+local function bedroom(tiles, bed)
+    local seen, queue, door, beds = { [key(bed.x, bed.y)] = true }, { { bed.x, bed.y } }, false, 0
+    local x1, y1, x2, y2 = bed.x, bed.y, bed.x, bed.y
+    local head = 1
+    while head <= #queue do
+        local x, y = queue[head][1], queue[head][2]
+        head = head + 1
+        if #queue > 100 then return nil end
+        if tiles[key(x, y)].ch == 'B' then beds = beds + 1 end
+        x1, y1, x2, y2 = math.min(x1, x), math.min(y1, y), math.max(x2, x), math.max(y2, y)
+        for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+            local nx, ny = x + d[1], y + d[2]
+            local t = tiles[key(nx, ny)]
+            if t and t.ch == 'D' then door = true
+            elseif t and not seen[key(nx, ny)] then
+                seen[key(nx, ny)] = true
+                queue[#queue + 1] = { nx, ny }
+            end
+        end
+    end
+    local w, h = x2 - x1 + 1, y2 - y1 + 1
+    if door and beds == 1 and w * h == #queue then return { x = x1, y = y1, width = w, height = h } end
 end
 
 -- Tiles to be dug or built, and the things to put on them.
@@ -123,7 +160,10 @@ local function parse(plan, problems)
             else problems[#problems + 1] = ('lever %s has no bridge %s'):format(string.char(96 + l.bridge), l.bridge) end
         end
     end
-    for _, s in ipairs(singles) do items[#items + 1] = s end
+    for _, s in ipairs(singles) do
+        if s.type == 'Bed' then s.room = bedroom(tiles, s) end
+        items[#items + 1] = s
+    end
     return tiles, order, items, links
 end
 
@@ -345,8 +385,13 @@ local function examine(plan)
         end
         if not l.done then unlinked = unlinked + 1 end
     end
+    local furniture = {}
+    for _, it in ipairs(items) do
+        if MAKE[it.type] and not it.building then furniture[it.type] = (furniture[it.type] or 0) + 1 end
+    end
     local report = { name = plan.name, problems = problems, notes = notes, to_dig = to_dig,
-        unbuilt = unbuilt, unlinked = unlinked, mechanisms_needed = 2 * unlinked }
+        unbuilt = unbuilt, unlinked = unlinked, mechanisms_needed = 2 * unlinked,
+        furniture = next(furniture) and furniture or nil }
     for _, it in ipairs(items) do
         if it.type == 'Lever' and not it.building then report.mechanisms_needed = report.mechanisms_needed + 1 end
     end
@@ -362,6 +407,14 @@ end
 
 ---------------------------------------------------------------- building it
 
+-- Still waiting for buildingplan to give it its item: suspended, but nothing is wrong.
+local function planned(b)
+    local ok, bp = pcall(require, 'plugins.buildingplan')
+    if not ok then return false end
+    local found, yes = pcall(bp.isPlannedBuilding, b)
+    return found and yes and true or false
+end
+
 local function plan_it(id)
     local ok, bp = pcall(require, 'plugins.buildingplan')
     local b = df.building.find(id)
@@ -369,6 +422,125 @@ local function plan_it(id)
         pcall(bp.addPlannedBuilding, b)
         pcall(bp.scheduleCycle)
     end
+end
+
+---------------------------------------------------------------- what has to be made
+
+local function saved_plans()
+    local prefix, out = fort_prefix(), {}
+    for _, f in ipairs(dfhack.filesystem.listdir(PLAN_DIR) or {}) do
+        if f:sub(1, #prefix) == prefix and f:match('%.json$') then
+            local ok, plan = pcall(util.read_json, PLAN_DIR .. '/' .. f)
+            if ok and type(plan) == 'table' then out[#out + 1] = plan end
+        end
+    end
+    return out
+end
+
+-- Items not yet claimed: placed buildings still without one, and drawn things not yet placed,
+-- over every unfinished drawing, so that two drawings don't count on the same spare.
+local function needed()
+    local need = {}
+    local function add(kind, n) need[kind] = (need[kind] or 0) + n end
+    for _, b in ipairs(df.global.world.buildings.all) do
+        local t = df.building_type[b:getType()]
+        if t == 'Trap' then t = 'mechanism' end
+        if MAKE[t] and b:getBuildStage() < b:getMaxBuildStage() and (#b.jobs == 0 or #b.jobs[0].items == 0) then
+            add(t, 1)
+        end
+    end
+    for _, plan in ipairs(saved_plans()) do
+        if not plan.done then
+            local _, _, items, links = parse(plan, {})
+            for _, it in ipairs(items) do
+                it.building = existing(it, plan.z)
+                if not it.building then
+                    if it.type == 'Lever' then add('mechanism', 1)
+                    elseif MAKE[it.type] then add(it.type, 1) end
+                end
+            end
+            for _, l in ipairs(links) do
+                local lever, bridge = l.lever.building, l.bridge.building
+                local under_way = false
+                if lever then
+                    for _, job in ipairs(lever.jobs) do
+                        under_way = under_way or job.job_type == df.job_type.LinkBuildingToTrigger
+                    end
+                    for _, m in ipairs(lever.linked_mechanisms) do
+                        local ref = dfhack.items.getGeneralRef(m, df.general_ref_type.BUILDING_HOLDER)
+                        under_way = under_way or (bridge ~= nil and ref ~= nil and ref.building_id == bridge.id)
+                    end
+                end
+                if not under_way then add('mechanism', 2) end
+            end
+        end
+    end
+    return need
+end
+
+local function spare(kind)
+    local want, n = df.item_type[MAKE[kind].item], 0
+    for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
+        local f = it.flags
+        if it:getType() == want and not (f.in_building or f.construction or f.forbid or f.dump or f.trader
+                or f.removed or f.garbage_collect) then
+            local ref = dfhack.items.getSpecificRef(it, df.specific_ref_type.JOB)
+            local claimed = ref and ref.data.job.job_type == df.job_type.ConstructBuilding
+            local mat = kind == 'Box' and dfhack.matinfo.decode(it)
+            local bag = mat and not (mat.material.flags.IS_STONE or mat.material.flags.IS_METAL
+                or mat.material.flags.WOOD or mat.material.flags.IS_GLASS)
+            if not claimed and not bag then n = n + it:getStackSize() end
+        end
+    end
+    return n
+end
+
+local function on_order(job)
+    local n = 0
+    for _, o in ipairs(df.global.world.manager_orders.all) do
+        if o.job_type == df.job_type[job] and o.frequency == df.workquota_frequency_type.OneTime then
+            n = n + o.amount_left
+        end
+    end
+    return n
+end
+
+-- Order what these kinds are short of. Returns what was ordered, and notes on what is coming or can't be.
+local function order_furniture(kinds, ctx)
+    local need, shops = needed(), util.shop_counts()
+    local ordered, notes = {}, {}
+    local coming = false
+    for _, kind in ipairs(util.sorted_keys(kinds)) do
+        local make = MAKE[kind]
+        local queued = on_order(make.job)
+        local short = (need[kind] or 0) - spare(kind) - queued
+        if short > 0 then
+            local how
+            for _, way in ipairs(make) do
+                if shops[way.shop] then how = way break end
+            end
+            if not how then
+                notes[#notes + 1] = ('short %d %s: build a %s workshop'):format(short, kind:lower(), make[1].shop)
+            else
+                local made, err = require('dfctl.ops.jobs')['workorder.add']({ order = { job = make.job,
+                    amount_total = short, material = how.material, material_category = how.material_category } }, ctx)
+                if made then
+                    ordered[kind] = short
+                    queued = queued + short
+                else
+                    notes[#notes + 1] = ('short %d %s: %s'):format(short, kind:lower(), tostring(err))
+                end
+            end
+        end
+        if queued > 0 then
+            coming = true
+            notes[#notes + 1] = ('%d %s on order'):format(queued, kind:lower())
+        end
+    end
+    if coming and not dfhack.units.getUnitByNobleRole('manager') then
+        notes[#notes + 1] = 'no manager, so orders will not run: nobles.assign position=MANAGER unit_id=UNIT'
+    end
+    return ordered, notes
 end
 
 M["plan.apply"] = function(args, ctx)
@@ -379,6 +551,8 @@ M["plan.apply"] = function(args, ctx)
     if anyway == nil then return nil, ae end
     local auto, au = util.bool_arg(args.auto, 'auto', false)
     if auto == nil then return nil, au end
+    local ordering, oe = util.bool_arg(args.order, 'order', true)
+    if ordering == nil then return nil, oe end
     local report, order, items, links = examine(plan)
     if not plan.saved then
         if #report.problems > 0 and not anyway then
@@ -420,7 +594,7 @@ M["plan.apply"] = function(args, ctx)
     mark()
 
     local build = require('dfctl.ops.build')
-    local placed = 0
+    local placed, zoned = 0, 0
     for _, it in ipairs(items) do
         if not it.building then
             local ready = true
@@ -457,8 +631,16 @@ M["plan.apply"] = function(args, ctx)
             end
         elseif it.building:getBuildStage() < it.building:getMaxBuildStage() then
             local job = #it.building.jobs > 0 and it.building.jobs[0]
-            wait(it.type .. (job and job.flags.suspend and ' is suspended: short of materials, or something in the way'
-                or ' placed, not yet built'))
+            if planned(it.building) then
+                wait(it.type .. ' placed, waiting for its item')
+            else
+                wait(it.type .. (job and job.flags.suspend and ' is suspended: short of materials, or something in the way'
+                    or ' placed, not yet built'))
+            end
+        elseif it.room and #(dfhack.buildings.findCivzonesAt({ x = it.x, y = it.y, z = z }) or {}) == 0 then
+            local result, err = require('dfctl.ops.zone')['zone.create']({ type = 'Bedroom', x = it.room.x,
+                y = it.room.y, z = z, width = it.room.width, height = it.room.height }, ctx)
+            if result then zoned = zoned + 1 else wait('bedroom zone: ' .. tostring(err)) end
         end
     end
 
@@ -478,6 +660,23 @@ M["plan.apply"] = function(args, ctx)
         end
     end
 
+    local ordered = {}
+    if ordering then
+        local kinds = {}
+        for _, it in ipairs(items) do
+            if not (it.building and it.building:getBuildStage() >= it.building:getMaxBuildStage()) then
+                if it.type == 'Lever' then kinds.mechanism = true
+                elseif MAKE[it.type] then kinds[it.type] = true end
+            end
+        end
+        if report.unlinked > 0 then kinds.mechanism = true end
+        if next(kinds) then
+            local notes
+            ordered, notes = order_furniture(kinds, ctx)
+            for _, n in ipairs(notes) do wait(n) end
+        end
+    end
+
     if not next(waiting) and not plan.done then
         plan.done = true
         save(plan)
@@ -487,6 +686,7 @@ M["plan.apply"] = function(args, ctx)
     for why, n in pairs(waiting) do list[#list + 1] = n > 1 and ('%s (%d)'):format(why, n) or why end
     table.sort(list)
     return { name = plan.name, marked = marked, placed = placed, links_queued = queued,
+        zoned = zoned, ordered = next(ordered) and ordered or nil,
         waiting = list, done = #list == 0, problems = report.problems,
         next = #list > 0 and ('after time has passed: plan.apply name=' .. plan.name) or nil }
 end
@@ -494,13 +694,8 @@ end
 M["plan.list"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local prefix, out = fort_prefix(), {}
-    for _, f in ipairs(dfhack.filesystem.listdir(PLAN_DIR) or {}) do
-        if f:sub(1, #prefix) == prefix and f:match('%.json$') then
-            local ok, plan = pcall(util.read_json, PLAN_DIR .. '/' .. f)
-            if ok and type(plan) == 'table' then out[#out + 1] = { name = plan.name, done = plan.done == true } end
-        end
-    end
+    local out = {}
+    for _, plan in ipairs(saved_plans()) do out[#out + 1] = { name = plan.name, done = plan.done == true } end
     table.sort(out, function(a, b) return a.name < b.name end)
     return { plans = out }
 end
@@ -515,7 +710,7 @@ end
 
 M._meta = {
     ["plan.check"] = { read = true, description = "Check a drawing for faults (digging, sky, tree roots, seal when bridges rise, wagon route to the depot) and count what is left", params = { "name", "x", "y", "z", "rows (first time)", "raise" } },
-    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "anyway=false", "auto=false (place and link only; mark no digging)" } },
+    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now, ordering missing furniture and zoning bedrooms; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "anyway=false", "auto=false (place and link only; mark no digging)", "order=true (queue orders for missing furniture and mechanisms)" } },
     ["plan.list"] = { read = true, description = "Saved drawings for this fort and whether each is finished", params = {} },
     ["plan.drop"] = { read = false, description = "Forget a saved drawing, so turns stop carrying it on", params = { "name" } },
 }

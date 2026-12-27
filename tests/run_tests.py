@@ -1378,6 +1378,28 @@ def test_plan():
     sealed = check(["a.1.."])
     assert not sealed["problems"], sealed
     call("plan.check", {"name": "never-given"}, expect_ok=False)
+    assert check(["B#B", "D#D"])["furniture"] == {"Bed": 2, "Door": 2}
+
+    # what the fort lacks is ordered once, however often the plan is applied
+    def orders(job):
+        return [o for o in call("workorder.list")["data"]["orders"] or [] if o["job"] == job]
+    before = {o["id"] for o in orders("ConstructCabinet")}
+    wanted = {"name": "t-order", "x": x, "y": y, "z": z, "rows": ["NNNNNNNNN"] * 5}
+    one = call("plan.apply", wanted)["data"]
+    two = call("plan.apply", {"name": "t-order"})["data"]
+    try:
+        assert not two.get("ordered"), (one, two)
+        if one.get("ordered"):
+            assert any("cabinet on order" in w for w in two["waiting"]), two
+            assert len({o["id"] for o in orders("ConstructCabinet")} - before) == 1, (one, two)
+        else:   # no workshop to order from
+            assert any("build a Masons workshop" in w for w in one["waiting"]), one
+    finally:
+        for o in orders("ConstructCabinet"):
+            if o["id"] not in before:
+                call("workorder.cancel", {"id": o["id"]})
+        call("plan.drop", {"name": "t-order"})
+        call("designate.rect", {"x": x, "y": y, "z": z, "width": 9, "height": 5, "mode": "clear"})
 
     # solid rock is marked for digging, and the drawing is remembered
     first = call("plan.apply", {"name": "t-room", "x": x, "y": y, "z": z, "rows": ["...", ".B."]})["data"]

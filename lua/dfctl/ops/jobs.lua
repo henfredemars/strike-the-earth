@@ -567,26 +567,6 @@ M["workorder.add"] = function(args, ctx)
 end
 
 -- Repeating orders the manager can be left to run.
-local function shop_counts()
-    local n = {}
-    for _, b in ipairs(df.global.world.buildings.all) do
-        local t, name = b:getType(), nil
-        if t == df.building_type.Workshop then
-            local st = b:getSubtype()
-            if st == df.workshop_type.Custom then
-                local def = df.building_def.find(b:getCustomType())
-                name = def and def.code
-            else
-                name = df.workshop_type[st]
-            end
-        elseif t == df.building_type.Furnace then
-            name = df.furnace_type[b:getSubtype()]
-        end
-        if name and b:getBuildStage() >= b:getMaxBuildStage() then n[name] = (n[name] or 0) + 1 end
-    end
-    return n
-end
-
 -- does the fort hold anything of this item type that can be brewed?
 local function can_brew(kind)
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
@@ -686,7 +666,7 @@ M["workorder.apply_set"] = function(args, ctx)
         pop, e = util.integer(args.population, 'population', { min = 1, max = 500 })
         if not pop then return nil, e end
     end
-    local shops = shop_counts()
+    local shops = util.shop_counts()
     local all = df.global.world.manager_orders.all
     local rows, skipped = {}, {}
     for _, want in ipairs(set(pop, shops)) do

@@ -208,6 +208,24 @@ so apply a drawing once, as a step. To wait for it: `hall = plan.apply name=hall
 `wait days=N for=$hall`. Turns never re-mark digging: if marks were cancelled (damp stone),
 look first, then run `plan.apply name=hall` yourself.
 
+Ten bedrooms around a corridor. Each is bed, chest, door; dig stairs down to the corridor's
+level first, next to one end of it:
+
+```json
+{"name": "bedrooms", "x": 40, "y": 50, "z": 161,
+ "rows": ["B#B#B#B#B",
+          "O#O#O#O#O",
+          "D#D#D#D#D",
+          ".........",
+          "D#D#D#D#D",
+          "O#O#O#O#O",
+          "B#B#B#B#B"]}
+```
+
+`plan.apply` queues one-off manager orders for furniture and mechanisms the fort is short of
+(`order=false` to stop that), so it needs a manager and the workshops it names. A bed that is
+alone in a room with a door gets its Bedroom zone once built; beds sharing a room don't.
+
 Buildings are placed before their materials exist, and wait for them. A bridge one tile
 deep rises north, or east if it is tall; choose with `"raise": {"1": "west"}`. Tree roots
 underground mean felling the trees above, which can leave holes in the ceiling: check again
