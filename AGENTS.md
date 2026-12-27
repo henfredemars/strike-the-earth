@@ -72,7 +72,8 @@ operations stay out of the real-fortress catalog. Cheat tools are not wrapped.
 
 - **Pause is sacred.** Inspect state before and after every action; verify
   pause state rather than assuming it.
-- **Bounded turns only:** let time pass through `skills/df-self-improvement/scripts/turn.py`, up to 6 days per call. It stops at once on any non-routine
+- **Bounded turns only:** let time pass through `skills/df-self-improvement/scripts/turn.py`, up to 6 days per call, or up to 28 as a background turn that `turn.py`
+  allows only while the fort is stable. It stops at once on any non-routine
   notice; read its report and decide before the next turn. In danger (enemies,
   moving bridges, opening caverns, flooding) use `--days 0.1` turns. Never a
   blind autoplay loop; never leave the game running away from the keyboard.

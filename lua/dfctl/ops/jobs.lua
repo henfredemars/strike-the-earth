@@ -632,7 +632,7 @@ local SETS = {
             if can_brew(kind) then
                 add(label, 'Still', { job = 'CustomReaction', reaction = reaction,
                     amount_total = math.max(1, math.ceil(pop / 25)),
-                    item_conditions = { when('AtMost', 5 * pop, { item_type = 'DRINK' }) } })
+                    item_conditions = { when('AtMost', 10 * pop, { item_type = 'DRINK' }) } })
             else
                 add(label, 'Still', nil)
             end

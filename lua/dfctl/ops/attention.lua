@@ -135,7 +135,7 @@ end
 
 -- Whether the manager keeps drink coming, and up to what stock.
 local function brewing()
-    local out = { stills = 0 }
+    local out = { stills = 0, manager = dfhack.units.getUnitByNobleRole('manager') ~= nil }
     for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
         if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Still
             and b:getBuildStage() >= b:getMaxBuildStage() then
@@ -156,13 +156,27 @@ local function brewing()
     return out
 end
 
+-- Dangerous creatures the player can see on the map and that are loose.
+local function hostiles()
+    local n = 0
+    for _, u in ipairs(df.global.world.units.active) do
+        if dfhack.units.isAlive(u) and dfhack.units.isDanger(u) and not u.flags1.caged
+            and not u.flags1.hidden_in_ambush and dfhack.units.isVisible(u) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local wounded, soldiers = {}, {}
+    local wounded, soldiers, stressed = {}, {}, 0
     local citizens = dfhack.units.getCitizens()
     for _, u in ipairs(citizens) do
         wounded[#wounded + 1] = hurt(u)
+        -- the two worst of the faces the player sees
+        if dfhack.units.getStressCategory(u) <= 1 then stressed = stressed + 1 end
         if u.military.squad_id >= 0 then soldiers[#soldiers + 1] = unarmed(u) end
     end
     local hospital = false
@@ -174,7 +188,7 @@ M["fort.attention"] = function(args, ctx)
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
-        wounded = wounded, hospital = hospital,
+        wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending,
         soldiers_missing_gear = soldiers,
         loose_artifacts = loose_artifacts(),

@@ -200,7 +200,20 @@ M["test.set_artifact"] = function(args, ctx)
     return { test_only = true, id = id, artifact = on }
 end
 
+M["test.set_stack"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local item = df.item.find(id)
+    if not item then return nil, 'no item with id ' .. id end
+    local n, ne = util.integer(args.size, 'size', { min = 1, max = 10000 }); if not n then return nil, ne end
+    local before = item:getStackSize()
+    item:setStackSize(n)
+    return { test_only = true, id = id, size = n, was = before }
+end
+
 M._meta = {
+    ["test.set_stack"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how many an item stack holds", params = { "id", "size" } },
     ["test.set_bookkeeper"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how far the bookkeeper's counting has got", params = { "precision" } },
     ["test.move_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: put an item on any tile", params = { "id", "x", "y", "z" } },
     ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },

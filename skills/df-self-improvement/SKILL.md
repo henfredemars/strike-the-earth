@@ -72,8 +72,12 @@ EOF
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or
   a `room = designate.rect ...`. It says so if it was cancelled instead.
-- One call takes at most 6 days: `wait days=N` lines and `--days` add up. Waits with
-  `for=` run slower, so only about 5 days of them fit; resend what is left.
+- An ordinary call takes at most 6 days: `wait days=N` lines and `--days` add up. Waits
+  with `for=` run slower, so only about 5 days of them fit; resend what is left.
+- **Long turn** (7 to 28 days), for a calm fort: both order sets in place, food and drink
+  healthy, nobody wounded, nothing hostile in sight. It runs in the background; call
+  `python3 $T --wait` until it prints the report. Don't start anything else meanwhile.
+  It stops by itself at any notice or new trouble. Don't write your own turn loop.
 - When the report says `CHECKPOINT DUE`, do "Every season" (below) before the next turn.
 - `for="Dig"` waits for the whole fort's new Dig jobs, so it won't end beside a bulk dig.
 

@@ -264,7 +264,7 @@ def only_plain_waits_count_toward_the_day_limit():
 
 
 def weather_is_routine():
-    for text in ("The weather has cleared.", "A snow storm has come.", "Autumn has come."):
+    for text in ("Autumn has arrived on the calendar.", "The weather has cleared.", "A snow storm has come.", "Autumn has come."):
         assert any(r in text for r in turn.ROUTINE), text
     assert not any(r in "It is raining blood!" for r in turn.ROUTINE)
 
@@ -315,8 +315,41 @@ def outgrown_drink_order_is_said():
     def lines(**brewing):
         return "\n".join(turn.attention_lines({}, {"brewing": brewing, "population": 40})[0])
     assert "no standing drink order" in lines(stills=1)
-    assert "stops at 100" in lines(stills=1, order_limit=100)
-    assert lines(stills=1, order_limit=200) == "" and lines(stills=0) == ""
+    assert "stops at 200" in lines(stills=1, order_limit=200)
+    assert lines(stills=1, order_limit=400) == "" and lines(stills=0) == ""
+
+
+def long_turns_need_a_stable_fort():
+    def fort(drink=999, idle=0):
+        return {"population": {"alive": 10}, "warnings": [], "operations": {"idle_citizens": idle},
+                "supplies": {"drinks_units": drink, "food_units_total": 999}}
+    calm = {"brewing": {"order_limit": 100, "manager": True}, "hostiles": 0, "wounded": [], "stressed": 0, "petitions_pending": 0}
+    assert turn.unstable(fort(), calm) == []
+    for vitals, change in ((fort(drink=1), {}), (fort(), {"brewing": {}}), (fort(), {"brewing": {"order_limit": 100}}), (fort(), {"hostiles": 1}),
+                           (fort(), {"wounded": [{"id": 1}]})):
+        assert turn.unstable(vitals, dict(calm, **change)), change
+    assert turn.worsened(fort(), fort(), calm, calm) is None
+    for change in ({"hostiles": 1}, {"wounded": [{"id": 1}]}, {"stressed": 1}, {"petitions_pending": 1}):
+        assert turn.worsened(fort(), fort(), calm, dict(calm, **change)), change
+    assert turn.worsened(fort(), fort(), dict(calm, stone={"usable": 50}), dict(calm, stone={"usable": 4}))
+    assert turn.worsened(fort(), fort(idle=5), calm, calm)
+    assert turn.worsened(fort(idle=8), fort(idle=8), calm, calm) is None
+
+
+def only_one_turn_at_a_time():
+    with tempfile.TemporaryDirectory() as tmp:
+        lock, log = turn.turn_files(pathlib.Path(tmp), "test")
+        held = turn.take(lock)
+        assert held and turn.take(lock) is None
+        log.write_text("so far\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            turn.follow(lock, log, budget=0)
+        assert "so far" in out.getvalue() and "STILL RUNNING" in out.getvalue()
+        held.close()
+        again = turn.take(lock)
+        assert again
+        again.close()
 
 
 def play_site(lines, **kw):
@@ -326,7 +359,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

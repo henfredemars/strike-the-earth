@@ -12,7 +12,9 @@ leave harmless fixtures behind. They never target the main profile.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import signal
 import subprocess
 import sys
 import time
@@ -1600,6 +1602,7 @@ def test_attention():
     leave_menus()
     a = call("fort.attention")["data"]
     assert isinstance(a["hospital"], bool), a
+    assert a["hostiles"] >= 0 and a["stressed"] >= 0, a
     citizens = call("units.list", {"limit": 2000})["data"]["units"]
     squad = {u["id"] for u in citizens if u.get("squad_id", -1) >= 0}
     assert {u["id"] for u in a["soldiers_missing_gear"] or []} <= squad, a
@@ -1683,9 +1686,75 @@ def test_basic_orders():
     assert any(o["change"] != "already there" for o in bigger), bigger
     brewing = call("fort.attention")["data"]["brewing"]
     if "drink from plants" in made or "drink from fruit" in made:
-        assert brewing["order_limit"] == 600, brewing
+        assert brewing["order_limit"] == 1200, brewing
     for i in set(made.values()) - kept:
         call("workorder.cancel", {"id": i})
+
+
+def test_long_turn():
+    """A background turn over 6 days: refused for a shaky fort, run for a calm one,
+    stopped by a notice, and paused if killed."""
+    import re
+    turn = [sys.executable, str(ROOT / "skills/df-self-improvement/scripts/turn.py"), "--profile", PROFILE]
+
+    def run(*args):
+        return subprocess.run(turn + list(args), input="", capture_output=True, text=True, timeout=200)
+
+    def finish(first):
+        out = first.stdout
+        while "STILL RUNNING" in out:
+            out = run("--wait").stdout
+        return out
+
+    def paused():
+        return call("core.status")["data"]["paused"]
+
+    leave_menus()
+    out = finish(run("--days", "8"))
+    stocked = "not stable enough" not in out
+    pop = len(call("units.list", {"limit": 2000})["data"]["units"])
+    wood = call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 30})["data"]["ids"]
+    for kind, need in (("DRINK", 100), ("PLANT", 100)):
+        rows = call("items.list", {"type": kind, "limit": 3000})["data"]["items"]
+        row = next(r for r in rows if not (r["forbidden"] or r["trader"]))
+        call("test.set_stack", {"id": row["id"], "size": need * pop})
+    order = call("workorder.add", {"order": {
+        "job": "CustomReaction", "reaction": "BREW_DRINK_FROM_PLANT", "amount_total": 1, "frequency": "Daily",
+        "item_conditions": [{"condition": "AtMost", "value": 20 * pop, "item_type": "DRINK"}]}})["data"]["created"]["id"]
+    call("nobles.assign", {"position": "MANAGER",
+                           "unit_id": call("units.list", {"limit": 1})["data"]["units"][0]["id"]})
+    still = None
+    if not call("fort.attention")["data"]["brewing"]["stills"]:
+        x, y = find_spot(3, 3, *floor_grid())
+        call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
+        still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": ov_z()})["data"]["id"]
+        call("test.finish_building", {"id": still})
+    assert wood and (stocked or still is not None or pop), out
+
+    out = finish(run("--days", "8"))
+    assert "LONG TURN started" in out and "not stable" not in out, out
+    days = float(re.search(r"\((\d+\.\d) days passed\), paused", out)[1])
+    assert days >= 7.9 or "STOPPED" in out, out
+    assert paused(), out
+
+    child = subprocess.Popen(turn + ["--days", "20"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    time.sleep(8)
+    call("test.announce", {"text": "A test goblin waves."})
+    out = child.communicate(timeout=200)[0]
+    while "STILL RUNNING" in out:
+        out = run("--wait").stdout
+    assert "test goblin" in out and paused(), out
+
+    child = subprocess.Popen(turn + ["--days", "20"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    pid = int(re.search(r"process (\d+)", child.stdout.readline())[1])
+    time.sleep(8)
+    second = run("--days", "1")
+    assert "still running" in second.stdout, second.stdout
+    os.kill(pid, signal.SIGKILL)
+    child.communicate(timeout=60)
+    time.sleep(15)   # the game's own timer ends the day it was running
+    assert paused(), "the game kept running after the turn was killed"
+    call("workorder.cancel", {"id": order})
 
 
 def test_every_op_has_a_passing_call():
@@ -1737,6 +1806,7 @@ def main() -> int:
         ("petitions", test_petitions),
         ("stone/export orders", test_stone_and_export_orders),
         ("basic orders", test_basic_orders),
+        ("long turn", test_long_turn),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

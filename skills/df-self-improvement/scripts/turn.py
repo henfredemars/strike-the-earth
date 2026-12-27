@@ -14,21 +14,26 @@ $name is its id, at=$name its x y z, $name.key any other field. A step that fail
 is skipped, with any step that needs its result, and the rest of the turn goes on.
 No time passes if a defence step (military, burrow, lever, lock) failed or warned.
 A notice or other danger while time runs stops everything, paused.
+More than 6 days (up to 28) is a long turn: only for a stable fort, run in the
+background. Read it with: turn.py --wait
 It only runs ordinary dfctl operations, so the fair-play rules are unchanged.
 """
 import argparse
+import fcntl
 import json
 import os
 import pathlib
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
 
 DAY = 1200            # ticks
 CHUNK = 1200          # look at the fort at least once a day
-MAX_DAYS = 6.0        # per call
+MAX_DAYS = 6.0        # per ordinary call
+LONG_DAYS = 28.0      # per long turn
 BUDGET = 95.0         # wall seconds; most agent shells stop a command at 120
 LOW_DRINK = 5         # per citizen
 LOW_FOOD = 10
@@ -47,7 +52,7 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            # weather and seasons
            "The weather has cleared", "snow storm has come", "It has started raining",
            "It has started snowing", "Spring has arrived", "It is now summer",
-           "Autumn has come", "Winter is upon you"]
+           "Autumn has come", "Winter is upon you", "has arrived on the calendar"]
 BLOCKED = {"core.pulse", "core.save"}
 # Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
 BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui",
@@ -85,6 +90,7 @@ class Turn:
         self.names = {}
         self.t0 = time.monotonic()
         self.ticks = 0
+        self.long = False       # a long turn: no time budget, stricter stops
         self.old_jobs = set()   # Dig jobs that existed when the turn began
         # sums of count x ticks over every look, for idle shares
         self.idle = self.dwarves = self.empty = self.shops = 0
@@ -294,10 +300,16 @@ class Turn:
         left = int(days * DAY)
         self.clear_screen()
         v0, _ = self.look()
+        if self.long:
+            a0 = self.need("fort.attention")["data"]
+            why = unstable(v0, a0)
+            if why:
+                raise Stop(f"not stable enough for a long turn: {'; '.join(why)}. "
+                           f"Fix that, or ask for at most {MAX_DAYS:g} days")
         if target and target():
             return
         while left > 0:
-            if time.monotonic() - self.t0 > BUDGET - 15:
+            if not self.long and time.monotonic() - self.t0 > BUDGET - 15:
                 raise Stop("out of time for one call; run again to continue")
             n = min(left, 300 if job or target else CHUNK)
             res = self.need("core.pulse", {"ticks": n, "seconds": max(5, n // 40),
@@ -316,6 +328,15 @@ class Turn:
             v, _ = self.look()
             self.sample(v, ran)
             self.check(v0, v)
+            if self.long:
+                why = worsened(v0, v, a0, self.need("fort.attention")["data"])
+                if why:
+                    raise Stop(why)
+                day = self.ticks // DAY
+                if day and day % 7 == 0 and ran:
+                    s = v["supplies"]
+                    print(f"  ... day {day}: drink {s['drinks_units']}, food {s['food_units_total']}, "
+                          f"idle {v['operations']['idle_citizens']}", flush=True)
             if target and target():
                 return
             if job and not self.jobs_left(job, v):
@@ -483,10 +504,12 @@ def attention_lines(before, now):
                     + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
     todo += stone_lines(now.get("stone") or {})
     brew, pop = now.get("brewing") or {}, now.get("population", 0)
+    if brew.get("order_limit") is not None and brew.get("manager") is False:
+        todo.append("there are work orders but no manager: nobles.assign position=MANAGER unit_id=UNIT")
     if brew.get("stills"):
         if brew.get("order_limit") is None:
             todo.append("no standing drink order: workorder.apply_set name=basics")
-        elif brew["order_limit"] < 4 * pop:
+        elif brew["order_limit"] < 8 * pop:
             todo.append(f"the drink order stops at {brew['order_limit']}, too low for {pop} dwarves: "
                         "workorder.apply_set name=basics")
     total = {r["kind"]: r["count"] for r in now.get("alerts") or []}
@@ -496,6 +519,45 @@ def attention_lines(before, now):
         todo.append(f"{count(fresh, 'new combat report')}: core.announcements, and see who is hurt")
     named = ", ".join(f"{k} {total[k]}" for k in ALERTS if k in total)
     return todo, named or None
+
+
+def unstable(vitals, attention):
+    """Why this fort shouldn't be left to run for long; empty if it may."""
+    pop = vitals["population"]["alive"]
+    s = vitals["supplies"]
+    why = [w for w in vitals["warnings"] if not w.startswith("excluded")]
+    if s["drinks_units"] < LOW_DRINK * pop:
+        why.append("drink is low")
+    if s["food_units_total"] < LOW_FOOD * pop:
+        why.append("food is low")
+    limit = (attention.get("brewing") or {}).get("order_limit")
+    if limit is None or limit < 8 * pop:
+        why.append("no drink order big enough (workorder.apply_set name=basics)")
+    if not (attention.get("brewing") or {}).get("manager"):
+        why.append("no manager to run the orders (nobles.assign position=MANAGER)")
+    if attention.get("hostiles"):
+        why.append(f"{attention['hostiles']} hostile creatures in sight")
+    if attention.get("wounded"):
+        why.append("someone is wounded")
+    return why
+
+
+def worsened(v0, v, a0, a):
+    """Something a long turn should stop for that no notice need announce."""
+    if a.get("hostiles", 0) > a0.get("hostiles", 0):
+        return "a hostile creature came into sight"
+    if {u["id"] for u in a.get("wounded") or []} - {u["id"] for u in a0.get("wounded") or []}:
+        return "someone was wounded"
+    if a.get("petitions_pending", 0) > a0.get("petitions_pending", 0):
+        return "a new petition is waiting"
+    if a.get("stressed", 0) > a0.get("stressed", 0):
+        return "another dwarf became badly stressed"
+    pop = v["population"]["alive"]
+    if v["operations"]["idle_citizens"] * 2 >= pop > v0["operations"]["idle_citizens"] * 2:
+        return "half the fort has run out of work"
+    if (a.get("stone") or {}).get("usable", 99) < 10 <= (a0.get("stone") or {}).get("usable", 0):
+        return "crafters have run out of usable stone: queue digging"
+    return None
 
 
 def stone_lines(s):
@@ -592,18 +654,79 @@ def checkpoint_due(root, profile, date, now):
     return since > (stamp.stat().st_mtime if stamp.exists() else 0)
 
 
+def turn_files(root, profile):
+    if not profile:
+        try:
+            profile = os.environ.get("DF_PROFILE") or (root / "run/active-profile").read_text().strip()
+        except OSError:
+            pass
+    stem = root / "run" / f"turn-{profile or 'main'}"
+    return stem.with_suffix(".lock"), stem.with_suffix(".log")
+
+
+def take(lock):
+    """The open lock file if no turn holds it, else None. Freed when its holders exit."""
+    lock.parent.mkdir(exist_ok=True)
+    f = lock.open("a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def start_background(lines, held, log):
+    with log.open("w") as out:
+        child = subprocess.Popen([sys.executable, "-u", __file__, *sys.argv[1:], "--detached"],
+                                 stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, text=True,
+                                 pass_fds=[held.fileno()], start_new_session=True)
+    child.stdin.write("".join(x + "\n" for x in lines))
+    child.stdin.close()
+    print(f"LONG TURN started in the background (process {child.pid})", flush=True)
+
+
+def follow(lock, log, budget=BUDGET - 10):
+    """Show a background turn's report once it ends, or how far it has got."""
+    end = time.monotonic() + budget
+    while True:
+        free = take(lock)
+        if free:
+            free.close()
+            text = log.read_text(errors="replace") if log.exists() else "no background turn to show"
+            print(text)
+            return 1 if re.search(r"^(STOPPED|NOT DONE)", text, re.M) else 0
+        if time.monotonic() > end:
+            print(log.read_text(errors="replace"), end="")
+            print("STILL RUNNING: call turn.py --wait")
+            return 0
+        time.sleep(2)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--days", type=float, default=0, help=f"days to run after the steps, 0 to {MAX_DAYS:g}")
+    ap.add_argument("--days", type=float, default=0,
+                    help=f"days to run after the steps, 0 to {LONG_DAYS:g}; over {MAX_DAYS:g} runs in the background")
+    ap.add_argument("--wait", action="store_true", help="wait for a background turn and show its report")
+    ap.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--ok-warnings", action="store_true", help="let time pass even if a step gave a warning")
     ap.add_argument("--profile", choices=["main", "test"])
     ns = ap.parse_args()
-    if not 0 <= ns.days <= MAX_DAYS:
-        ap.error(f"--days must be between 0 and {MAX_DAYS:g}")
+    if not 0 <= ns.days <= LONG_DAYS:
+        ap.error(f"--days must be between 0 and {LONG_DAYS:g}")
     # This script lives in <project>/skills/<skill>/scripts/, possibly reached through a link.
     root = pathlib.Path(os.environ.get("DF_ROOT") or pathlib.Path(__file__).resolve().parents[3])
+    lock, log = turn_files(root, ns.profile)
+    if ns.wait:
+        return follow(lock, log)
     lines = [] if sys.stdin.isatty() else [x.strip() for x in sys.stdin]
     lines = [x for x in lines if x and not x.startswith("#")]
+    held = None
+    if not ns.detached:   # a background turn inherits its parent's lock
+        held = take(lock)
+        if not held:
+            print("STOPPED before doing anything: a turn is still running; see it with turn.py --wait")
+            return 1
     turn = Turn(root, ns.profile)
 
     try:
@@ -619,9 +742,21 @@ def main():
             elif op not in known | BUTTONS:
                 raise Stop(f"unknown operation: {op}")
         total = plain_days(turn, lines) + ns.days
-        if total > MAX_DAYS:
+        if total > LONG_DAYS:
             raise Stop(f"this turn asks for {total:g} days (wait days=N lines plus --days); "
-                       f"the limit is {MAX_DAYS:g}. Use one or the other")
+                       f"the limit is {LONG_DAYS:g}. Use one or the other")
+        turn.long = total > MAX_DAYS
+        if turn.long and not ns.detached:
+            start_background(lines, held, log)
+            held.close()   # the background turn still holds the lock
+            return follow(lock, log)
+        if turn.long:
+            def stop(*_):
+                turn.op("core.pause")
+                print("STOPPED: the turn was killed; the game is paused", flush=True)
+                os._exit(1)
+            signal.signal(signal.SIGTERM, stop)
+            signal.signal(signal.SIGINT, stop)
         before, seen = turn.look()
         noticed = turn.attention()
         if any(turn.parse(x)[2].get("for") == "Dig" for x in lines if turn.parse(x)[1] == "wait"):
