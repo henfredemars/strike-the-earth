@@ -754,7 +754,94 @@ M["core.clear_announcements"] = function(args, ctx)
     }
 end
 
+-- The buttons of Labor > Standing orders. Each list gives the setting for the stored value 0, 1, 2...
+-- as read off that screen's own labels.
+local OFF_ON, KEEP_DUMP = { 'off', 'on' }, { 'save', 'dump' }
+local FORBID, PETITION = { 'claim', 'forbid', 'sieges' }, { 'reject', 'prompt', 'accept' }
+local STANDING = {
+    auto_loom = { 'Workshops', { 'off', 'dyed', 'all' } },
+    use_dyed_cloth = { 'Workshops', { 'any', 'dyed' } },
+    auto_collect_webs = { 'Workshops', OFF_ON },
+    auto_slaughter = { 'Workshops', OFF_ON },
+    auto_butcher = { 'Workshops', OFF_ON },
+    auto_fishery = { 'Workshops', OFF_ON },
+    auto_kitchen = { 'Workshops', OFF_ON },
+    auto_tan = { 'Workshops', OFF_ON },
+    gather_animals = { 'Hauling', OFF_ON },
+    gather_food = { 'Hauling', OFF_ON },
+    gather_furniture = { 'Hauling', OFF_ON },
+    gather_bodies = { 'Hauling', OFF_ON },
+    gather_minerals = { 'Hauling', OFF_ON },
+    gather_wood = { 'Hauling', OFF_ON },
+    gather_refuse = { 'Refuse', OFF_ON },
+    gather_refuse_outside = { 'Refuse', OFF_ON },
+    gather_vermin_remains = { 'Refuse', OFF_ON },
+    dump_corpses = { 'Refuse', KEEP_DUMP },
+    dump_skulls = { 'Refuse', KEEP_DUMP },
+    dump_bones = { 'Refuse', KEEP_DUMP },
+    dump_shells = { 'Refuse', KEEP_DUMP },
+    dump_skins = { 'Refuse', KEEP_DUMP },
+    dump_hair = { 'Refuse', KEEP_DUMP },
+    dump_other = { 'Refuse', KEEP_DUMP },
+    forbid_used_ammo = { 'Forbidding', FORBID },
+    forbid_own_dead = { 'Forbidding', FORBID },
+    forbid_own_dead_items = { 'Forbidding', FORBID },
+    forbid_other_nohunt = { 'Forbidding', FORBID },
+    forbid_other_dead_items = { 'Forbidding', FORBID },
+    forbid_floor_and_wall_cleaning = { 'Forbidding', FORBID },
+    forbid_trap_cleaning = { 'Forbidding', FORBID },
+    forbid_rearming_traps = { 'Forbidding', FORBID },
+    forbid_cages_from_sprung_traps = { 'Forbidding', FORBID },
+    forbid_toppled_building_items = { 'Forbidding', FORBID },
+    petition_citizenship = { 'Petitions', PETITION },
+    petition_resident_performer = { 'Petitions', PETITION },
+    petition_resident_monster_hunter = { 'Petitions', PETITION },
+    petition_resident_mercenary = { 'Petitions', PETITION },
+    petition_resident_scholar = { 'Petitions', PETITION },
+    petition_resident_sanctuary = { 'Petitions', PETITION },
+    job_cancel_announce = { 'Other', { 'none', 'some', 'most', 'all' } },
+    ignore_damp_stone = { 'Other', { 'cancel', 'continue' } },
+    ignore_warm_stone = { 'Other', { 'cancel', 'continue' } },
+    farmer_harvest = { 'Other', { 'farmers', 'everyone' } },
+    mix_food = { 'Other', OFF_ON },
+    zoneonly_drink = { 'Other', { 'prefer', 'only' } },
+    zoneonly_fish = { 'Other', { 'prefer', 'only' } },
+}
+
+local function setting_of(name)
+    return STANDING[name][2][df.global['standing_orders_' .. name] + 1]
+end
+
+M["core.standing_orders"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = {}
+    for _, name in ipairs(util.sorted_keys(STANDING)) do
+        out[#out + 1] = { name = name, tab = STANDING[name][1], setting = setting_of(name),
+            choices = table.concat(STANDING[name][2], '|') }
+    end
+    return { orders = out }
+end
+
+M["core.set_standing_order"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name, e = util.str(args.name, 'name', { minlen = 1 }); if not name then return nil, e end
+    if not STANDING[name] then return nil, 'no standing order "' .. name .. '": see core.standing_orders' end
+    local choices = STANDING[name][2]
+    for i, word in ipairs(choices) do
+        if word == tostring(args.setting) then
+            local before = setting_of(name)
+            df.global['standing_orders_' .. name] = i - 1
+            return { name = name, before = before, setting = setting_of(name) }
+        end
+    end
+    return nil, ('setting for %s must be one of: %s'):format(name, table.concat(choices, ', '))
+end
+
 M._meta = {
+    ["core.standing_orders"] = { read = true, description = "The Standing orders screen: each order's tab, current setting and choices", params = {} },
+    ["core.set_standing_order"] = { read = false, description = "Change one standing order, as its button does", params = { "name", "setting" } },
     ["core.status"] = { read = true, description = "World/fort status, pause state, date, map size, screen, window, mouse" },
     ["core.catalog"] = { read = true, description = "List available dfctl operations" },
     ["core.pause"] = { read = false, description = "Pause the game" },

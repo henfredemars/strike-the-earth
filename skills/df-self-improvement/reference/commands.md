@@ -161,6 +161,13 @@ Station unarmed recruits inside, never out to meet an enemy. A merchant or visit
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 
+Standing orders (the game's own automation switches):
+
+```bash
+bin/dfctl core.standing_orders brief=true                             # every order, its setting and choices
+bin/dfctl core.set_standing_order name=auto_collect_webs setting=off  # keep off: it sends civilians into danger
+```
+
 Animals:
 
 ```bash

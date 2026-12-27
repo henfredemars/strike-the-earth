@@ -908,6 +908,27 @@ def test_animals():
             call("zone.remove", {"id": pen})
 
 
+def test_standing_orders():
+    """Each standing order reads and sets as its button's setting."""
+    def all_orders():
+        return {o["name"]: o for o in call("core.standing_orders")["data"]["orders"]}
+
+    before = all_orders()
+    assert len(before) > 40 and all(o["setting"] in o["choices"].split("|") for o in before.values()), before
+    webs = before["auto_collect_webs"]["setting"]
+    try:
+        r = call("core.set_standing_order", {"name": "auto_collect_webs", "setting": "off"})["data"]
+        assert r["before"] == webs and r["setting"] == "off", r
+        assert lua_line("print(df.global.standing_orders_auto_collect_webs)") == "0"
+        call("core.set_standing_order", {"name": "forbid_own_dead", "setting": "sieges"})
+        assert lua_line("print(df.global.standing_orders_forbid_own_dead)") == "2"
+    finally:
+        for name in ("auto_collect_webs", "forbid_own_dead"):
+            call("core.set_standing_order", {"name": name, "setting": before[name]["setting"]})
+    call("core.set_standing_order", {"name": "auto_collect_webs", "setting": "maybe"}, expect_ok=False)
+    call("core.set_standing_order", {"name": "nonsense", "setting": "on"}, expect_ok=False)
+
+
 def test_military_uniform_and_equip():
     squads = call("military.squads")["data"]["squads"]
     if not squads:
@@ -1999,6 +2020,7 @@ def main() -> int:
         ("military uniform/equip", test_military_uniform_and_equip),
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
+        ("standing orders", test_standing_orders),
         ("fort vitals", test_fort_vitals),
         ("pulse auto-pause", test_pulse),
         ("composite/loud validation", test_composite_and_loud_validation),
