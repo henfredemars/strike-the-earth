@@ -59,15 +59,23 @@ ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on pu
            "It has started snowing", "Spring has arrived", "It is now summer",
            "Autumn has come", "Winter is upon you", "has arrived on the calendar"]
 BLOCKED = {"core.pulse", "core.save"}
-# Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
+# Host-side UI macros that bin/dfctl runs itself, so they are not in the catalog.
 BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
-           "petitions.answer_ui", "diplomacy.meet_ui", "diplomacy.finish_ui"}
+           "petitions.answer_ui", "diplomacy.meet_ui", "diplomacy.finish_ui",
+           "nobles.rooms_ui", "zone.assign_role_ui", "zone.recognize_high_priest_ui"}
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
 # Steps that queue work or change the fort (used for the batching advice).
-WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "designate.", "build.", "plan.apply",
-                 "stockpile.create", "stockpile.set_categories", "zone.create",
-                 "zone.assign_unit", "military.")
+WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "workorder.cancel",
+                 "designate.", "build.", "plan.apply",
+                 "stockpile.create", "stockpile.set_categories", "stockpile.configure", "stockpile.link", "stockpile.remove",
+                 "zone.create", "zone.assign_unit", "zone.assign_animal", "zone.assign_priest",
+                 "zone.assign_role_ui", "zone.recognize_high_priest_ui", "zone.set_active", "zone.remove",
+                 "burrow.", "military.", "nobles.assign", "nobles.vacate",
+                 "units.set_labor", "units.assign_work_detail", "units.set_work_detail_mode",
+                 "units.apply_preset", "units.set_slaughter",
+                 "kitchen.set_cooking", "trade.haul", "trade.call_broker", "trade.offer_ui",
+                 "petitions.answer_ui", "diplomacy.request", "diplomacy.finish_ui")
 
 
 # If one of these fails or warns, the fort may be less safe than the plan assumed,
@@ -90,7 +98,7 @@ def summary(parsed, days):
         kind = raw.get("type", "")
         if op == "designate.trees":
             text = "fell trees"
-        elif op == "designate.plants":
+        elif op == "designate.gather":
             text = "gather plants"
         elif op.startswith("designate.") and raw.get("mode") != "clear" and op != "designate.progress":
             text = "dig"

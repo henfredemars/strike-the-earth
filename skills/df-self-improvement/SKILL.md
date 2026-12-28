@@ -70,12 +70,15 @@ EOF
 - A step is any line from `commands.md` without `bin/dfctl`.
 - A step `goal house the migrants before winter` is shown on screen to whoever is watching
   and kept until you change it. Send it when your aim changes.
-- The trade buttons (`trade.open_ui`, `trade.offer_ui`...) work as steps too.
+- All `*_ui` commands work as steps too. Commands that take `--file` (such as a new
+  `plan.apply`) run with `bin/dfctl` outside `turn.py` first.
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or
   a `room = designate.rect ...`. It says so if it was cancelled instead.
-- An ordinary call takes at most 6 days: `wait days=N` lines and `--days` add up. Waits
-  with `for=` run slower, so only about 5 days of them fit; resend what is left.
+- An ordinary call takes at most 6 plain days: `wait days=N` lines (without `for=`) and
+  `--days` add up—use `--days 0` when `wait` lines already cover the turn, or total > 6
+  switches into a long turn. Waits with `for=` run slower, so only about 5 days of them
+  fit; resend what is left.
 - **Long turn** (7 to 28 days), for a calm fort: both order sets in place, food and drink
   healthy, nobody wounded, nothing hostile in sight. It runs in the background; call
   `python3 $T --wait` until it prints the report. Don't start anything else meanwhile.
@@ -90,7 +93,7 @@ Take the first line that is true, then add work for the lines below it too:
 | --- | --- | --- |
 | 1 | Attack, death, injury, flooding, someone going berserk | Emergency: see below |
 | 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
-| 2b | Wounded, a petition waiting, or the squad small or without gear | Deal with it this turn: `reference/commands.md`, People |
+| 2b | Wounded, a petition waiting, or the squad small or without gear | Deal with it this turn: `reference/commands.md` (People, Build) |
 | 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
 | 4 | Food is low | Plant or `designate.gather`. Don't cook seeds or crops. |
 | 5 | More beds needed | Make and place beds |
@@ -190,11 +193,11 @@ To end a session: do steps 3 and 4, then `bin/df-down`.
 Fewer than half of peak population alive means the fort has **failed**. Pause and
 write its postmortem in `notes/FORT_POSTMORTEMS.md` (template inside), looking for
 early causes as well as the final blow. Put the top 1-3 rules in the playbook. Then
-start a new one and tell the user you did:
-
-```bash
-bin/df-down && bin/df-up && python3 tests/create_test_fort.py --main
-```
+back up the failed fort (`bin/df-save`), stop (`bin/df-down`), and start a new one
+(prefer a new site in the same world when possible; if creating a new world, move the
+old save out of `saves/` first so `bin/df-open` loads the new fort, then follow
+`reference/embark.md` with `python3 tests/create_test_fort.py --main --choose-site`),
+and tell the user you did.
 
 Losing is fine; losing the same way twice is not.
 

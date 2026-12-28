@@ -15,7 +15,8 @@ bin/dfctl ui.click x=COL y=ROW                           # column and row in tha
 3. Click the site, then "Embark", then the map, then "Confirm" if a warning box appears.
 4. `python3 tests/create_test_fort.py --main --finish` arrives and saves, paused.
 
-Right click zooms out. Without `--choose-site` the script takes whatever is highlighted.
+Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without
+`--choose-site` the script takes whatever is highlighted.
 
 **What to prefer** (guidelines; say in `notes/EXPANSION_PLAN.md` what you chose and why):
 

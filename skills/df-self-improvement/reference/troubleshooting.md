@@ -33,8 +33,8 @@ A workshop needs a dwarf with **its own** labor. `BUILD_CONSTRUCTION` is not eno
 | Quern | MILLER | Ashery | POTASH_MAKING, LYE_MAKING |
 | MetalsmithsForge, MagmaForge | FORGE_WEAPON, FORGE_ARMOR, FORGE_FURNITURE, METAL_CRAFT | | |
 
-If walls, bridges, levers or furniture stay unbuilt: turn on `BUILD_CONSTRUCTION` and
-the `HAUL_*` labors for one or two civilians.
+If levers or traps stay unbuilt, turn on `MECHANIC`. If walls, bridges or furniture
+stay unbuilt, turn on `BUILD_CONSTRUCTION` and the `HAUL_*` labors for one or two civilians.
 
 ## Nobody is digging
 
@@ -75,7 +75,8 @@ For something urgent, skip the manager and use `workshop.add_job`.
 4. **Stop cooking plants and seeds.** Cooking destroys seeds, so nothing can regrow.
 5. Is the food stockpile full? Harvests then rot in the field. Add a stockpile.
 6. Emergency: turn on `HERBALIST` for several dwarves and
-   `designate.gather count=80`. There is no slaughter command yet.
+   `designate.gather count=80`. You can also butcher surplus livestock (`units.animals`,
+   `units.set_slaughter`, plus a `Butchers` workshop).
 
 ## The game won't pulse or save
 

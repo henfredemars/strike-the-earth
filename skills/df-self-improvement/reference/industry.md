@@ -23,8 +23,12 @@ time in a fort is walking.
 
 **Buy what you can't make** (anvil first): see the Trade section of `commands.md`.
 
-**Gaps (no command yet):** butchering, fishing and hunting areas, cooking and
-brewing restrictions, stone-use permissions.
+**Butchering & kitchen controls:** mark surplus animals with `units.set_slaughter`
+(needs a `Butchers` workshop), and keep seeds out of meals with `kitchen.set_cooking`
+(both in `commands.md`).
+
+**Gaps (no command yet):** fishing and hunting areas, brewing restrictions,
+stone-use permissions.
 
 **Order of effort:** drink and food, then beds and furniture, then trade goods and
 traps, then cloth, then metal. Metal needs ore and fuel, so it comes late.

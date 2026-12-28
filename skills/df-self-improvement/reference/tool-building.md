@@ -32,7 +32,10 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
    `M._meta`. Lua is loaded once: after every edit, restart the test game
    (`bin/df-down --profile test && bin/df-up --test && bin/df-open --test`).
    While working, `python3 tests/run_tests.py <part of a group name>` runs just that group.
-5. **Run everything:** `python3 tests/run_tests.py`, then `python3 tests/test_bin.py`. Fix the cause of any failure.
+5. **Run the affected tests:** `python3 tests/run_tests.py <group>` for changed ops
+   (the full suite is slow; run it only for broad changes), `python3 tests/test_bin.py`
+   for `bin/` changes, and `python3 tests/test_turn.py` / `python3 tests/test_notes.py`
+   for skill script changes (no container needed). Fix the cause of any failure.
    Never weaken a test to make it pass.
 6. **Swap back:** `bin/df-down --profile test && bin/df-up && bin/df-open`.
    Try the new operation on the real fort, as a player would.

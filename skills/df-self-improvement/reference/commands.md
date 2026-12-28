@@ -4,7 +4,7 @@ Run from the project folder. `X Y Z` are map coordinates and `UNIT`, `BLD`, `JOB
 and so on are ids: take real ones from your own fort.
 
 - Form: `bin/dfctl <operation> key=value ...`. Lists need quotes: `labors='["MINE"]'`.
-- Find any other operation: `bin/dfctl catalog | grep -i -A8 '"description".*WORD'`
+- Find any other operation: `bin/dfctl catalog | grep -i WORD`
 - A name ending in `_ui` works through the game's screen, so it may move the view or
   close an open panel.
 - `x,y` is the top-left corner. `z` is the level; a lower number is deeper.
@@ -57,6 +57,7 @@ Try this before reading source or writing Lua:
 bin/dfctl jobs.explain id=JOB
 bin/dfctl jobs.explain building_id=BLD
 bin/dfctl jobs.explain item_id=ITEM
+bin/dfctl jobs.cancel id=JOB                    # cancel a stale or unwanted job
 ```
 
 ## What did I do before?
@@ -92,12 +93,15 @@ that size nearby: dig one, or search with a larger `radius`.
 bin/dfctl build.workshop type=Craftsdwarfs x=X y=Y z=Z
 bin/dfctl build.furniture type=Bed x=X y=Y z=Z       # Table Chair Door Coffin...
 bin/dfctl build.construction type=Wall x=X y=Y z=Z   # Floor Ramp ...
-bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3 crop="plump helmet"
-bin/dfctl build.farm_set_crop id=PLOT crop="plump helmet"   # then check build.list type=FarmPlot
+bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3
+bin/dfctl build.farm_set_crop id=PLOT crop="plump helmet"   # once built; then check build.list type=FarmPlot
 bin/dfctl stockpile.create x=X y=Y z=Z width=5 height=5 categories='["all"]'
+bin/dfctl stockpile.list                             # ids and categories; stockpile.remove id=ID removes
 bin/dfctl zone.create type=Dormitory x=X y=Y z=Z width=5 height=5
 bin/dfctl zone.create type=Office x=X y=Y z=Z width=3 height=3 assigned_unit_id=UNIT
-bin/dfctl build.remove id=0                              # deconstruct
+bin/dfctl zone.create type=MeetingHall location=hospital x=X y=Y z=Z width=5 height=5   # also tavern|temple|library
+bin/dfctl zone.assign_unit id=ZONE unit_id=UNIT      # assign a bedroom or office; zone.remove id=ZONE removes
+bin/dfctl build.remove id=0                          # deconstruct
 ```
 
 **Stockpiles:** `categories` takes broad names (`food`, `wood`, `stone`, `goods`...) or
@@ -148,6 +152,7 @@ bin/dfctl nobles.manager_status                 # want ready: true
 bin/dfctl workorder.add job=MakeBarrel amount_total=2 material_category='["wood"]'
 bin/dfctl workorder.add job=CustomReaction reaction=BREW_DRINK_FROM_PLANT amount_total=1 frequency=Daily item_conditions='[{"condition":"AtMost","value":100,"item_type":"DRINK"}]'
 bin/dfctl workorder.list
+bin/dfctl workorder.cancel id=ORDER             # or all=true
 bin/dfctl workorder.apply_set name=basics       # drink, pots, beds, doors, chests, charcoal, soap, clothes; rerun as the fort grows
 bin/dfctl workorder.apply_set name=exports      # standing daily rock crafts and mugs; rerun after adding workshops
 ```
@@ -159,10 +164,22 @@ Raise the drink `value` as the fort grows. Use `AtMost`; `LessThan` did not trig
 ```bash
 bin/dfctl units.set_labor id=UNIT labors='["BREWER","PLANT"]' enabled=true
 bin/dfctl units.apply_preset preset=stonecrafter unit_ids='[UNIT]'
+bin/dfctl nobles.list vacant_only=true            # exact position codes (MANAGER, BROKER, CHIEF_MEDICAL_DWARF...)
 bin/dfctl nobles.assign position=MANAGER unit_id=UNIT
-bin/dfctl units.profile id=UNIT                  # personality, for picking soldiers
+bin/dfctl nobles.vacate position=BROKER
+bin/dfctl units.profile id=UNIT                   # personality, for picking soldiers or nobles
+```
+
+Military setup and gear:
+
+```bash
+bin/dfctl military.squads
+bin/dfctl military.squad_create name="Axe Guard"
+bin/dfctl military.assign squad_id=SQUAD unit_id=UNIT               # military.unassign unit_id=UNIT removes
+bin/dfctl military.assign_barracks squad_id=SQUAD building_id=ZONE train=true
+bin/dfctl military.set_routine squad_id=SQUAD routine=constant_training   # off_duty, staggered, constant_training, ready
 bin/dfctl military.set_uniform squad_id=SQUAD template_id=1 weapon_subtype="battle axe"   # copy a uniform template to a squad, lock one weapon type
-bin/dfctl military.equip unit_id=UNIT item_id=ITEM   # assign a specific item to that unit's uniform slot
+bin/dfctl military.equip unit_id=UNIT item_id=ITEM                  # assign a specific item to that unit's uniform slot
 ```
 
 Squad orders, one per squad at a time, held until cancelled:
@@ -328,6 +345,16 @@ bin/dfctl world.depot_access                           # want wagons: true
 
 **Bridges kill.** Check that nobody stands on or beside one before pulling its lever.
 
+Civilian-alert burrow (keep **nobody assigned** to it; add new safe rooms as the fort grows):
+
+```bash
+bin/dfctl burrow.create name="Safe"
+bin/dfctl burrow.add_rect name="Safe" x1=X1 y1=Y1 z1=Z x2=X2 y2=Y2 z2=Z   # add=false removes
+bin/dfctl burrow.civalert name="Safe" enabled=true        # register for civilian alerts
+bin/dfctl burrow.civalert active=true                     # sound alarm; active=false clears
+bin/dfctl burrow.list
+```
+
 ## Your own design: draw it, check it, build it
 
 For rooms, or a whole entrance. Draw one level as text, anchored at the drawing's top-left
@@ -352,16 +379,18 @@ tile, in a file such as `notes/hall.json`:
 | `B` `D` `A` `C` `N` `O` `K` | bed, door, table, chair, cabinet, chest, coffin |
 
 ```bash
-bin/dfctl --file notes/hall.json plan.check    # faults first; fix the drawing
-bin/dfctl --file notes/hall.json plan.apply    # marks the digging, places what it can
+bin/dfctl --file notes/hall.json plan.check    # faults first; fix the drawing (does not save)
+bin/dfctl --file notes/hall.json plan.apply    # saves the plan, marks the digging, places what it can
 bin/dfctl plan.drop name=hall                  # give it up; turns stop carrying it on
 bin/dfctl plan.check name=hall                 # look again: tree roots only show once dug
 ```
 
-`turn.py` carries every unfinished plan on as time passes and lists it under UNFINISHED,
-so apply a drawing once, as a step. To wait for it: `hall = plan.apply name=hall`, then
-`wait days=N for=$hall`. Turns never re-mark digging: if marks were cancelled (damp stone),
-look first, then run `plan.apply name=hall` yourself.
+`turn.py` does not take `--file`: run `bin/dfctl --file notes/hall.json plan.apply` once
+outside `turn.py` to save and start the drawing. After that, `turn.py` carries every
+unfinished plan on as time passes and lists it under UNFINISHED. To wait for a saved plan
+inside `turn.py`: `hall = plan.apply name=hall`, then `wait days=N for=$hall`. Turns never
+re-mark digging: if marks were cancelled (damp stone), look first, then run
+`plan.apply name=hall` yourself.
 
 ### Bedrooms
 
@@ -427,7 +456,7 @@ bin/dfctl ui.press key=LEAVESCREEN     # close a panel that blocks pulsing or sa
 ```
 
 Let time pass with `turn.py`, not `core.pulse`: a raw pulse skips every "cancels"
-notice, even "Interrupted by Goblin". One day is 1200 ticks, about 9 seconds.
+notice, even "Interrupted by Goblin". One day is 1200 ticks, about 6 seconds.
 
 ## Ready-made turns
 
@@ -500,7 +529,7 @@ hence the order: ramp, tunnel, stairs, rooms.
 dig stairs straight down as a temporary way in, get everyone below, then build the
 real entrance and seal the temporary one (`build.construction type=Floor`).
 
-Turn 1: wood, then the entrance. Hunting and fishing are turned off because those
+Turn 1 (run with `--days 0`): wood, then the entrance. Hunting and fishing are turned off because those
 dwarves wander outside alone. Draining every aquifer first (allowed) means no dig
 can flood; surface water stays. Replace each `...` with your own design; `X Y` is
 then the top tile of your stairs, at `Z-1`.
@@ -518,16 +547,18 @@ wait days=4 for=$tunnel
 stairs = designate.rect mode=updownstair x=X y=Y z=Z-1 width=1 height=2 priority=1
 wait days=3 for=$stairs
 room = designate.rect mode=mine x=X+1 y=Y-3 z=Z-1 width=7 height=7 priority=2
+wait days=4 for=$room
 ```
 
 Once the depot's 5x5 is dug out (not just marked), `build.trade_depot x=.. y=.. z=Z-1`
 at its top-left tile, then check `world.depot_access` says `wagons: true`.
 
-`turn.py` takes at most 6 days at once; resend what it lists as NOT DONE. The room
-positions in turns 2 and 3 assume the fort spreads east of the stairs; move them
+Turns 1 and 2 have several `for=` waits and may hit the per-call wall-time limit if
+digging takes long: pass `--days 0` and resend whatever `turn.py` lists under `NOT DONE`.
+The room positions in turns 2 and 3 assume the fort spreads east of the stairs; move them
 to suit your design.
 
-Turn 2: farm (needs soil), still, carpenter, storage, dormitory dig. A workshop
+Turn 2 (run with `--days 0`): farm (needs soil), still, carpenter, storage, dormitory dig. A workshop
 queue holds 10 jobs. Barrels come before brewing: the starting ones are full.
 
 ```
@@ -544,7 +575,9 @@ workshop.add_job building_id=$carp job="construct bed" count=7
 wait days=4 for=$dorm
 ```
 
-Turn 3: beds and drink. `STILL` is the still's id from turn 2.
+Turn 3 (run with `--days 0`): beds and drink. `STILL` is the still's id from turn 2.
+Any bed still being crafted will fail placement and appear under `NOT DONE`—resend those
+lines next turn, and queue an 8th bed for a spare.
 
 ```
 wait days=2

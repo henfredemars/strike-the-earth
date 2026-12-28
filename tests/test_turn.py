@@ -339,10 +339,12 @@ def grazers_without_a_pasture_are_said():
 
 
 def the_turn_is_summed_up_and_the_goal_asked_for():
-    steps = [(None, "designate.rect", {}), (None, "build.workshop", {"type": "Still"}),
+    steps = [(None, "designate.rect", {}), (None, "designate.gather", {}), (None, "build.workshop", {"type": "Still"}),
              (None, "units.list", {}), (None, "plan.apply", {"name": "hall"})]
-    assert turn.summary(steps, 3) == "dig; build Still; build the hall plan; then 3 days pass"
+    assert turn.summary(steps, 3) == "dig; gather plants; build Still; build the hall plan; then 3 days pass"
     assert turn.summary([(None, "fort.vitals", {})], 0) == ""
+    for ui_op in ("nobles.rooms_ui", "zone.assign_role_ui", "zone.recognize_high_priest_ui"):
+        assert ui_op in turn.BUTTONS, ui_op
     assert "none set" in turn.goal_line({})
     assert turn.goal_line({"goal": "beds", "goal_age_days": 2}) == "GOAL: beds (set 2 days ago)"
     assert turn.stale_goal({"goal": "beds", "goal_age_days": 55}) is None
