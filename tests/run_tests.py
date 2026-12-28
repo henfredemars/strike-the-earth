@@ -1663,8 +1663,13 @@ def test_trade():
     call("trade.close_ui")
     if not status().get("depot"):
         x, y = find_spot(5, 5)
+        call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 3})
         call("build.trade_depot", {"x": x, "y": y, "z": ov_z()})
-        call("test.command", {"command": "build-now", "args": []})
+        # The dwarves build it: build-now skips a building until materials are attached.
+        def built(_):
+            return all(b["build_stage"] == b["max_build_stage"]
+                       for b in call("build.list", {"type": "TradeDepot"})["data"]["buildings"])
+        run_until("trade depot never built", built)
     def fresh(s):
         return any(c["state"] in ("Approaching", "AtDepot") and c["days_left"] >= 12 for c in s["caravans"])
 

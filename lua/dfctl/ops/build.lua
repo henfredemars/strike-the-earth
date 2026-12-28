@@ -262,6 +262,25 @@ local function place_furnace(args, ctx)
     return out
 end
 
+-- Free logs, blocks, bars and ordinary boulders: what a building is made of.
+local function warn_if_short(ctx, need, what)
+    local have = 0
+    for _, name in ipairs({ 'WOOD', 'BLOCKS', 'BAR', 'BOULDER' }) do
+        for _, it in ipairs(df.global.world.items.other[name]) do
+            local f = it.flags
+            local economic = name == 'BOULDER' and it.mat_type == 0
+                and df.global.plotinfo.economic_stone[it.mat_index]
+            if not (economic or f.forbid or f.in_building or f.construction or f.trader
+                    or f.garbage_collect or f.removed) then
+                have = have + 1
+                if have >= need then return end
+            end
+        end
+    end
+    ctx.warn(('%s needs %d building material(s) and only %d is free: unless more turns up, the game '
+        .. 'cancels the job and the building vanishes. Fell trees or mine stone first'):format(what, need, have))
+end
+
 M["build.workshop"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -345,6 +364,7 @@ M["build.trade_depot"] = function(args, ctx)
     local out = building_brief(bld)
     out.type_name = 'TradeDepot'
     out.reachable = true
+    warn_if_short(ctx, 3, 'a trade depot')
     reveal_building(args, bld, out)
     return out
 end
@@ -511,6 +531,7 @@ M["build.bridge"] = function(args, ctx)
     local out = building_brief(bld)
     out.type_name = 'Bridge'
     out.direction_name = dname
+    warn_if_short(ctx, 1, 'a bridge')
     reveal_building(args, bld, out)
     return out
 end
