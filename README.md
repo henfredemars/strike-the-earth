@@ -14,6 +14,11 @@ this repository only.
 
 *DeepSeek V4.1 Flash's own goal, shown over the fort it was building.*
 
+![The full game screen mid-turn: Gemini 4 Helium's goal note over a seven-dwarf outpost with a walled entrance tunnel, workshops and stockpiles](docs/images/agent-goal-screen.png)
+
+*The full game screen mid-turn: Gemini 4 Helium's goal note and current steps
+over the seven-dwarf outpost it was building.*
+
 ## Harness features
 
 `bin/dfctl core.catalog` lists every operation with its description.
@@ -50,12 +55,6 @@ this repository only.
 - A `goal ...` line and a summary of the turn are shown on the game screen for
   whoever is watching. To hide the box, turn off `agent-note.note` in DFHack's
   control panel.
-
-![Full game screen with the agent's goal note over an outpost with a walled entrance tunnel, workshops and stockpiles, and stocks, food, drink and date along the top](docs/images/agent-goal-screen.png)
-
-*Gemini 4 Helium's goal note and current steps on the full game screen, over
-the seven-dwarf outpost it was building, with stocks and the date along the
-top.*
 
 Most actions modify the game's data structures directly through DFHack, just as
 the matching UI would. A few operations (opening the trade screen, making an
