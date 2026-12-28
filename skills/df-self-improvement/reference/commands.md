@@ -242,7 +242,15 @@ the petition's `profession_hall`. Then furnish until `zone.locations` shows the 
 cannot build.
 
 `zone.assign_role_ui` fills a location's post (TAVERN_KEEPER, PERFORMER and the others its
-screen lists). No command appoints a priest yet: deny a petition that needs one.
+screen lists).
+
+**Priests:** `zone.assign_priest location=ID unit_id=UNIT` recognizes the priesthood and
+appoints an adult follower of the temple's religion. It needs a temple dedicated to a religion, worth 2,000 (a
+shrine is not enough), with 10 worshippers; `zone.locations` shows the religion, members
+and priests. Precious-metal statues (gold, platinum) and artifacts on display reach the
+value with far fewer pieces than ordinary furniture. The game recounts the value only
+every week or so. No command appoints a high priest
+(temple complex, 10,000).
 
 ## Defense and depot
 

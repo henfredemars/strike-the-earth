@@ -1914,6 +1914,38 @@ def test_kitchen_nobles_locations():
     call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
     assert any(s["unit_id"] == dwarf["id"] for s in taverns()[0]["staff"])
 
+    # a priest: only a temple to a religion, a follower, and only once it has the value
+    temples = lambda: [l for l in call("zone.locations")["data"]["locations"] if l["type"] == "TEMPLE"]
+    priest = {"unit_id": dwarf["id"]}
+    r = call("zone.assign_priest", {"location": tavern["id"], **priest}, expect_ok=False)
+    assert "organized religion" in r["error"], r
+    had = {l["id"] for l in temples()}
+    x, y = find_spot(3, 3)
+    call("zone.create", {"type": "MeetingHall", "location": "temple", "x": x, "y": y, "z": ov_z(),
+                         "width": 3, "height": 3})
+    tid = next(l for l in temples() if l["id"] not in had)["id"]
+    # test-only edits: dedicate it to a religion, and make the dwarf follow that religion
+    religion = lua_line(
+        "for _,e in ipairs(df.global.world.entities.all) do if e.type==df.historical_entity_type.Religion "
+        "and #e.positions.own>0 then for _,l in ipairs(df.global.world.world_data.active_site[0].buildings) do "
+        f"if l.id=={tid} then l.deity_type=df.religious_practice_type.RELIGION_ENID l.deity_data.Religion=e.id "
+        "end end print(e.id) break end end")
+    r = call("zone.assign_priest", {"location": tid, **priest}, expect_ok=False)
+    assert "follows" in r["error"], r
+    lua_line(f"local u=df.unit.find({dwarf['id']}) df.historical_figure.find(u.hist_figure_id).entity_links:insert('#',"
+             f"{{new=df.histfig_entity_link_memberst,entity_id={religion},link_strength=100}}) print('ok')")
+    r = call("zone.assign_priest", {"location": tid, **priest}, expect_ok=False)
+    assert "until it is a temple" in r["error"], r
+    # ten worshippers are more than the test fort has: put the empty post there directly
+    lua_line(f"local r=df.historical_entity.find({religion}) local a=df.entity_position_assignment:new() "
+             "a.id=r.positions.next_assignment_id r.positions.next_assignment_id=a.id+1 "
+             "a.position_id=r.positions.own[0].id a.st_id=df.global.plotinfo.site_id a.histfig=-1 a.histfig2=-1 "
+             "r.positions.assignments:insert('#',a) print('ok')")
+    assert call("zone.assign_priest", {"location": tid, **priest})["data"]["recognized_now"] is False
+    holy = next(l for l in temples() if l["id"] == tid)["priesthood"]
+    assert [p["unit_id"] for p in holy["priests"]] == [dwarf["id"]] and holy["members"] >= 1, holy
+    assert call("zone.assign_priest", {"location": tid, **priest})["data"]["already"] is True
+
 
 def test_furniture_needs_an_item():
     """Placing more furniture than the fort has is refused, not left to be cancelled."""

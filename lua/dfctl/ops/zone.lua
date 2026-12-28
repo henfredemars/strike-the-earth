@@ -614,6 +614,50 @@ local function staff(id)
     return out
 end
 
+-- A temple to an organized religion can have a priest. The post belongs to the
+-- religion, under its own title, not to the fort's nobles or the staff list.
+local function religion_of(l)
+    if df.abstract_building_type[l:getType()] ~= 'TEMPLE'
+            or l.deity_type ~= df.religious_practice_type.RELIGION_ENID then return nil end
+    local r = df.historical_entity.find(l.deity_data.Religion)
+    if not r then return nil end
+    for i, p in ipairs(r.positions.own) do
+        if p.code == 'PRIEST' then return r, p, i end
+    end
+    return r
+end
+
+local function is_member(u, religion)
+    local hf = df.historical_figure.find(u.hist_figure_id)
+    for _, link in ipairs(hf and hf.entity_links or {}) do
+        if link.entity_id == religion.id then return true end
+    end
+    return false
+end
+
+local function members(religion)
+    local n = 0
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if is_member(u, religion) then n = n + 1 end
+    end
+    return n
+end
+
+local function priesthood(l)
+    local r, pos = religion_of(l)
+    if not r then return nil end
+    local out = { religion = util.utf8(dfhack.translation.translateName(r.name, true)),
+        title = pos and util.utf8(pos.name[0]), members = members(r), priests = {} }
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        for _, held in ipairs(dfhack.units.getNoblePositions(u) or {}) do
+            if held.entity.id == r.id and held.position.code == 'PRIEST' then
+                out.priests[#out.priests + 1] = { unit_id = u.id, name = util.unit_name(u) }
+            end
+        end
+    end
+    return out
+end
+
 function M._locations()
     local out = {}
     for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
@@ -622,7 +666,8 @@ function M._locations()
             if ok and c then
                 out[#out + 1] = { id = l.id, type = df.abstract_building_type[l:getType()],
                     name = util.utf8(dfhack.translation.translateName(l:getName(), true)),
-                    value = c.location_value, zones = #c.building_ids, staff = staff(l.id) }
+                    value = c.location_value, zones = #c.building_ids, staff = staff(l.id),
+                    priesthood = priesthood(l) }
             end
         end
     end
@@ -636,8 +681,98 @@ M['zone.locations'] = function(args, ctx)
     return { count = #out, locations = out }
 end
 
+-- What the temple's "Recognize priesthood" button writes: an empty post in the
+-- religion, tied to this site, and the religion's link to the site.
+local function recognize(r, pos, pos_index)
+    local sid = df.global.plotinfo.site_id
+    local a = df.entity_position_assignment:new()
+    a.id = r.positions.next_assignment_id
+    r.positions.next_assignment_id = a.id + 1
+    a.position_id, a.position_vector_idx, a.st_id = pos.id, pos_index, sid
+    a.histfig, a.histfig2, a.squad_id, a.ab_id, a.assigned_army_controller_id = -1, -1, -1, -1, -1
+    a.vassal_of_entity_id, a.vassal_of_position_profile_id = -1, -1
+    r.positions.assignments:insert('#', a)
+    for _, link in ipairs(r.site_links) do
+        if link.target == sid then return a end
+    end
+    local site = df.world_site.find(sid)
+    local link = df.entity_site_link:new()
+    link.target, link.entity_id, link.type, link.link_strength = sid, r.id, 4, 100
+    link.target_site_x, link.target_site_y = site.pos.x, site.pos.y
+    link.entity_cache_index, link.position_profile_id, link.start_hr, link.end_hr = -1, -1, -1, -1
+    link.last_checked_army_year, link.last_checked_army_year_tick = -1, -1
+    link.flags.residence, link.flags.base_of_operation = true, true
+    r.site_links:insert('#', link)     -- the entity and the site share the one record
+    site.entity_links:insert('#', link)
+    return a
+end
+
+local function appoint(r, pos, a, hf)
+    a.histfig, a.histfig2 = hf.id, hf.id
+    require('dfctl.ops.nobles')._add_responsibilities(r, pos, a)
+    hf.entity_links:insert('#', { new = df.histfig_entity_link_positionst, entity_id = r.id,
+        entity_vector_idx = -1, assignment_id = a.id, assignment_vector_idx = -1,
+        link_strength = 100, start_year = df.global.cur_year })
+    hf.flags.chatworthy, hf.flags.never_cull = true, true
+    df.global.world.history.events:insert('#', { new = df.history_event_add_hf_entity_linkst,
+        id = df.global.hist_event_next_id, year = df.global.cur_year, seconds = df.global.cur_year_tick,
+        civ = r.id, histfig = hf.id, link_type = df.histfig_entity_link_type.POSITION, position_id = pos.id,
+        appointer_hfid = -1, promise_to_hfid = -1 })
+    df.global.hist_event_next_id = df.global.hist_event_next_id + 1
+    r.flags.evaluate_position_profile_activity = true
+    df.global.world.flags.an_entity_has_evaluate_position_profile_activity = true
+end
+
+M['zone.assign_priest'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.location, 'location', { min = 0 }); if not id then return nil, e end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local place
+    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
+        if l.id == id and not l.flags.DOES_NOT_EXIST then place = l end
+    end
+    if not place then return nil, 'no location with id ' .. id .. ' (see zone.locations)' end
+    local name = util.utf8(dfhack.translation.translateName(place:getName(), true))
+    local r, pos, pos_index = religion_of(place)
+    if not (r and pos) then
+        return nil, name .. ' is not a temple to an organized religion, so it can have no priest'
+    end
+    local u = util.unit_by_id(uid)
+    local hf = u and df.historical_figure.find(u.hist_figure_id)
+    if not (u and hf and dfhack.units.isCitizen(u) and dfhack.units.isAdult(u) and is_member(u, r)) then
+        return nil, 'unit ' .. uid .. " is not an adult citizen who follows the temple's religion"
+    end
+
+    local post
+    for _, a in ipairs(r.positions.assignments) do
+        if a.position_id == pos.id and a.st_id == df.global.plotinfo.site_id then post = a end
+    end
+    local out = { location = name, title = util.utf8(pos.name[0]), unit_id = uid, name = util.unit_name(u),
+        recognized_now = post == nil }
+    if post and post.histfig == hf.id then
+        out.already = true
+        return out
+    elseif post and post.histfig ~= -1 then
+        return nil, name .. ' already has a priest; replacing one is not supported'
+    end
+    if not post then
+        local c = place:getContents()
+        if c.location_tier < 1 then
+            return nil, ('%s offers no priest until it is a temple (worth 2000): the game has it at %d, '
+                .. 'and recounts only every week or so'):format(name, c.location_value)
+        end
+        local n = members(r)
+        if n < 10 then return nil, ('%s needs 10 worshippers for a priest and has %d'):format(name, n) end
+        post = recognize(r, pos, pos_index)
+    end
+    appoint(r, pos, post, hf)
+    return out
+end
+
 M._meta = {
-    ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role_ui)', params = {} },
+    ['zone.assign_priest'] = { read = false, description = "Give a temple's religion its priest: recognizes the priesthood if needed (temple worth 2000, 10 worshippers) and appoints an adult follower", params = { "location", "unit_id" } },
+    ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role_ui, zone.assign_priest); a temple to a religion also shows its priesthood', params = {} },
     ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },

@@ -46,6 +46,8 @@ local function add_responsibilities(e, def, a)
     end
 end
 
+M._add_responsibilities = add_responsibilities
+
 local function remove_responsibilities(e, def, a)
     for resp, held in pairs(def.responsibilities) do
         if held then
@@ -226,7 +228,7 @@ M["nobles.assign"] = function(args, ctx)
         civ = e.id,
         histfig = hf.id,
         link_type = df.histfig_entity_link_type.POSITION,
-        position_id = a.id,
+        position_id = def.id,   -- the position, not the assignment
     })
     df.global.hist_event_next_id = df.global.hist_event_next_id + 1
 

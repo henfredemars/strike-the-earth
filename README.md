@@ -223,7 +223,9 @@ version change: `military.squad_create` can only succeed once per world.
   on next year's caravan. On a test copy the meeting stayed pending and its screen
   never opened, so there was nothing to build against. The turn report and
   troubleshooting now say how to keep the leader free for it.
-- No command appoints a priest (`zone.assign_role_ui` covers location staff).
+- No command appoints a high priest, and `zone.create` can dedicate a temple to a
+  religion only through a petition. A priest cannot be replaced yet, and the tests
+  cannot reach the ten worshippers that recognizing a priesthood needs.
 - Never tried against a real case: a temple dedicated with `zone.create petition=ID`,
   and the promised temple or guildhall entries in `petitions.list`.
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
