@@ -67,6 +67,28 @@ def caravan_is_reported_and_message_boxes_are_closed():
     assert "A caravan has arrived." in out.getvalue() and "trade.close_ui" in t.ran, (out.getvalue(), t.ran)
 
 
+def open_screens_are_closed_but_not_a_meeting():
+    class Screen(turn.Turn):
+        def __init__(self, *focus):
+            super().__init__(ROOT, None)
+            self.focus, self.keys = list(focus), 0
+
+        def op(self, name, args=None, wait=False):
+            if name == "core.status":
+                return {"ok": True, "data": {"focus": self.focus[0]}}
+            if name == "ui.press":
+                self.keys += 1
+                self.focus = self.focus[1:] or self.focus
+            return {"ok": True, "data": {}}
+
+    for focus, keys in ((("dwarfmode/Default",), 0), (("dwarfmode/Stocks/dwarfmode/Help", "dwarfmode/Default"), 1),
+                        (("dwarfmode/Diplomacy/Requests",), 0), (("title",), 4)):
+        t = Screen(*focus)
+        with contextlib.redirect_stdout(io.StringIO()):
+            t.clear_screen()
+        assert t.keys == keys, (focus, t.keys)
+
+
 def failed_step_skips_only_its_dependents():
     lines = ["a = build.workshop type=Still", "workshop.add_job building_id=$a job=x",
              "designate.trees count=5", "wait days=1"]
@@ -421,7 +443,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

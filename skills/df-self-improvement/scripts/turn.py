@@ -445,11 +445,18 @@ class Turn:
             raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
 
     def clear_screen(self):
-        """Time can't pass behind a message box or the trade screen."""
+        """Time can't pass behind a message box, the trade screen or an open menu."""
         for text in (self.op("ui.dismiss_popup").get("data") or {}).get("text") or []:
             print(f"  MESSAGE (now closed): {' '.join(text.split())}")
         if (self.op("trade.status").get("data") or {}).get("trade_screen_open"):
             self.op("trade.close_ui")
+        # Escape closes help boxes, alerts and menus; a meeting waits on a choice
+        for _ in range(4):
+            focus = str((self.op("core.status").get("data") or {}).get("focus") or "dwarfmode/Default")
+            if focus == "dwarfmode/Default" or "Diplomacy" in focus:
+                return
+            print(f"  CLOSED an open screen: {focus}")
+            self.op("ui.press", {"key": "LEAVESCREEN"})
 
     def trade_line(self):
         """What to do about a caravan, while there is one."""

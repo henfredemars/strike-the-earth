@@ -1,0 +1,43 @@
+#!/bin/bash
+# Put a snapshot made by bin/df-save back as a profile's save folder.
+#   bin/df-restore backups/main-saves-....tar.gz          into the real fort
+#   bin/df-restore --test backups/meetings/....tar.gz     into the test profile
+# The saves it replaces are moved into backups/, not deleted. The game must be
+# stopped. A snapshot of test saves is never restored into the real fort.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# the real fort unless --test is given, whatever profile was last used
+DF_PROFILE=main
+if [ "${1:-}" = "--test" ]; then DF_PROFILE=test; shift; fi
+# shellcheck source=bin/df-common.sh
+. "$ROOT/bin/df-common.sh"
+die() { echo "df-restore: $*" >&2; exit 1; }
+
+[ $# -eq 1 ] || die "usage: bin/df-restore [--test] SNAPSHOT.tar.gz"
+archive=$1
+[ -f "$archive" ] || die "no such snapshot: $archive"
+if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = true ]; then
+    die "$CONTAINER is running: stop it first (podman stop $CONTAINER), after saving anything you want to keep"
+fi
+
+names=$(tar -tzf "$archive") || die "cannot read $archive"
+top=$(printf '%s\n' "$names" | cut -d/ -f1 | sort -u)
+case "$top" in
+    saves) ;;
+    test-saves) [ "$DF_PROFILE" = test ] || die "these are test saves: they never go into the real fort (use --test)" ;;
+    *) die "not a df-save snapshot (expected one folder, saves/ or test-saves/)" ;;
+esac
+if printf '%s\n' "$names" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then die "unsafe paths in $archive"; fi
+if tar -tvzf "$archive" | grep -q '^[lh]'; then die "links in $archive"; fi
+
+mkdir -p "$ROOT/backups"
+work=$(mktemp -d "$ROOT/backups/.restore-XXXXXX")
+trap 'rm -rf "$work"' EXIT
+tar -C "$work" -xzf "$archive"
+if [ -e "$SAVE_DIR" ]; then
+    aside="$ROOT/backups/${DF_PROFILE}-replaced-$(date +%Y%m%d-%H%M%S)"
+    mv "$SAVE_DIR" "$aside"
+    echo "previous saves moved to $aside"
+fi
+mv "$work/$top" "$SAVE_DIR"
+echo "restored $archive into $SAVE_DIR"

@@ -506,9 +506,9 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def snapshot_meeting(container: str) -> str:
-    """Archive the fort as it is just before a meeting is opened. Some meetings
-    happen once in a fort's life, and a copy is what lets them be studied."""
+def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
+    """Archive the fort as it is now, under backups/<folder>/. For things the
+    harness cannot do yet, or that happen once: a copy is what lets them be studied."""
     r = rpc_call(container, "core.save", {})
     if not r.get("ok"):
         raise RuntimeError(r.get("error") or "core.save failed")
@@ -526,7 +526,8 @@ def snapshot_meeting(container: str) -> str:
     made = re.search(r"(/\S+\.tar\.gz)", done.stdout)
     if done.returncode or not made:
         raise RuntimeError(done.stderr.strip() or "bin/df-save made no archive")
-    kept = ROOT / "backups" / "meetings" / pathlib.Path(made.group(1)).name
+    name = pathlib.Path(made.group(1)).name
+    kept = ROOT / "backups" / folder / (f"{tag}-{name}" if tag else name)
     kept.parent.mkdir(parents=True, exist_ok=True)
     pathlib.Path(made.group(1)).rename(kept)
     return str(kept.relative_to(ROOT))
@@ -581,7 +582,7 @@ def run_meeting_macro(container: str, op: str) -> dict:
                 if focus != "dwarfmode/Default":
                     raise RuntimeError(f"close the open screen first (it is {focus})")
                 try:
-                    kept["snapshot"] = snapshot_meeting(container)
+                    kept["snapshot"] = snapshot_fort(container, "meetings")
                 except (RuntimeError, OSError) as exc:
                     kept["snapshot_error"] = str(exc)   # the meeting matters more
                 press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
@@ -611,6 +612,23 @@ def run_meeting_macro(container: str, op: str) -> dict:
         raise RuntimeError("the meeting did not end; finish it in the browser view")
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc), "data": {"said": said, **kept}}
+
+
+def keep_once(container: str, folder: str, tag: str) -> dict:
+    """One copy per situation the harness may need to study later."""
+    have = sorted((ROOT / "backups" / folder).glob(f"{tag}-*.tar.gz"))
+    if have:
+        return {}
+    try:
+        return {"snapshot": snapshot_fort(container, folder, tag)}
+    except (RuntimeError, OSError) as exc:
+        return {"snapshot_error": str(exc)}
+
+
+def stalled_guildhalls(data: dict) -> list:
+    """Promised guildhalls with nothing left to do that the game has not counted."""
+    return [a for a in data.get("agreements") or [] if a.get("wants") == "GUILDHALL"
+            and str((a.get("missing") or [""])[0]).startswith("nothing seen")]
 
 
 def run_petition_macro(container: str, args: dict) -> dict:
@@ -644,6 +662,9 @@ def run_petition_macro(container: str, args: dict) -> dict:
         if not row:
             ids = ", ".join(str(p["id"]) for p in rows) or "none"
             return {"ok": False, "error": f"no pending petition with id {args.get('id')!r} (pending: {ids})"}
+        kept = {}
+        if answer == "approve" and row.get("wants") == "GUILDHALL":
+            kept = keep_once(container, "petitions", f"guildhall-{row['id']}-asked")
         if not before.get("screen_open"):
             focus = data("core.status").get("focus")
             if focus != "dwarfmode/Default":
@@ -660,7 +681,7 @@ def run_petition_macro(container: str, args: dict) -> dict:
         if any(p["id"] == row["id"] for p in data("petitions.list").get("petitions") or []):
             raise RuntimeError(f"pressed {buttons[answer]}, but the petition is still waiting")
         return {"ok": True, "data": {"answered": row["id"], "answer": answer, "kind": row.get("kind"),
-                                     "who": row.get("who")}}
+                                     "who": row.get("who"), **kept}}
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -824,6 +845,16 @@ def invoke(argv: list | None = None) -> tuple:
         return {"ok": False, "error": f"container {container} is not running (start with bin/df-up"
                 + (" --test)" if profile == "test" else ")")}, 2, False
     response.setdefault("ok", False)
+    if op == "fort.attention" and response.get("ok"):
+        # the turn report asks this every turn, so a stall is caught when it happens
+        for a in stalled_guildhalls(response.get("data") or {}):
+            response["data"].update(keep_once(container, "petitions", f"guildhall-{a['id']}-uncounted"))
+        # a waiting meeting may be opened by hand, past diplomacy.meet_ui and its copy
+        dip = (response.get("data") or {}).get("diplomat") or {}
+        if dip.get("ready"):
+            year = (rpc_call(container, "core.status", {}).get("data") or {}).get("date", {}).get("year")
+            who = re.sub(r"\W+", "-", str(dip.get("visitor"))).strip("-")[:40]
+            response["data"].update(keep_once(container, "meetings", f"waiting-y{year}-{who}"))
 
     def rpc_quiet(opname: str, opargs: dict):
         try:

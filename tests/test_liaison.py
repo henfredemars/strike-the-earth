@@ -31,6 +31,10 @@ def call(op, args=None, expect_ok=True):
 
 def check():
     assert call("diplomacy.status")["waiting"], "the saved fort has no meeting waiting"
+    seen = ROOT / call("fort.attention")["snapshot"]   # kept even if opened by hand
+    assert seen.stat().st_size > 1_000_000
+    assert "snapshot" not in call("fort.attention"), "one copy per meeting"
+    seen.unlink()
     met = call("diplomacy.meet_ui")
     snapshot = ROOT / met["snapshot"]
     assert snapshot.stat().st_size > 1_000_000, met

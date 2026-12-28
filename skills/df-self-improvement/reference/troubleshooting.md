@@ -79,8 +79,10 @@ For something urgent, skip the manager and use `workshop.add_job`.
 
 ## The game won't pulse or save
 
-`panel_obscures_map: true` means a menu is open: `ui.press key=LEAVESCREEN`. If a
-pop-up won't close, use the browser view (`bin/df-url`).
+`panel_obscures_map: true` means a menu, help box or alert is open:
+`ui.press key=LEAVESCREEN` closes it (the turn loop does this by itself). A meeting
+screen needs `diplomacy.finish_ui` instead. If something still will not close, use
+the browser view (`bin/df-url`).
 
 ## Unhappy dwarves
 

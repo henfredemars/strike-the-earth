@@ -148,6 +148,7 @@ step in.
 | `bin/df-open [--test]` | Load the latest save, paused |
 | `bin/df-down [--profile main\|test]` | Save and stop |
 | `bin/df-save` | Snapshot the save folder into `backups/` |
+| `bin/df-restore [--test] SNAPSHOT` | Put a snapshot back (game stopped); the replaced saves are kept |
 | `bin/df-status`, `bin/df-logs`, `bin/df-url` | State, logs, browser address |
 | `bin/dfctl <op> [key=value…]` | Run one operation; `bin/dfctl catalog` lists them |
 | `bin/dflog [op=…] [last=N]` | Search the action log, one line per call |
@@ -218,7 +219,6 @@ version change: `military.squad_create` can only succeed once per world.
 
 - Trading and petitions still depend on clicking the screen in places.
 - Stockpiles can be edited by category preset only.
-- Some of the game's forced-pause popups need the browser view.
 - The liaison's meeting has commands (`diplomacy.*`), but no command chooses a land
   holder (baron and up) in the rare meetings that ask for one, and that case is
   untried. When reviewing this list, look in `backups/meetings/` (a copy of the fort
@@ -230,8 +230,8 @@ version change: `military.squad_create` can only succeed once per world.
   cannot reach the ten worshippers that recognizing a priesthood needs.
 - Guildhall promises have not been seen kept. A faked guild's hall worth 2,259 still
   read "No established guild"; a real guild petition is needed to learn what else
-  counts. Temple promises work: recognizing the priesthood keeps them
+  counts. When reviewing this list, look in `backups/petitions/`: the fort is
+  copied there when a guildhall is approved, and again if it stalls. Temple promises work: recognizing the priesthood keeps them
   (`zone.assign_priest` does this), checked by hand on a copy of a real fort.
-- Restoring a snapshot is manual: stop, then unpack it over the save folder.
 - Last, after the items above: a pass for code quality, simplification and
   readability.

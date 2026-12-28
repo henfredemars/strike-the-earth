@@ -2145,10 +2145,16 @@ def test_petitions():
         pid = call("test.create_petition", {"kind": kind})["data"]["id"]
         row = {p["id"]: p for p in call("petitions.list")["data"]["petitions"]}[pid]
         assert row["wants"] == kind.upper() and row["needs_value"] == 2000, row
-        call("petitions.answer_ui", {"id": pid, "answer": "approve"})
+        answered = call("petitions.answer_ui", {"id": pid, "answer": "approve"})["data"]
+        if kind == "guildhall":   # a copy is kept, to develop from a real one
+            copy = ROOT / answered["snapshot"]
+            assert copy.stat().st_size > 1_000_000, answered
+            copy.unlink()
         promised = {p["id"]: p for p in call("petitions.list")["data"]["promised"]}
         assert pid in promised and not {first, second} & set(promised), promised
-        assert "zone.create" in promised[pid]["missing"][0], promised[pid]
+        # an earlier run may have left a matching place in this world
+        if "best_value" not in promised[pid]:
+            assert "zone.create" in promised[pid]["missing"][0], promised[pid]
         x, y = find_spot(3, 3)
         args = dict(extra, x=x, y=y, z=ov_z(), width=3, height=3)
         if kind == "temple":

@@ -238,8 +238,35 @@ def df_down():
     run("dfctl", "core.status", rc=2)
 
 
+def df_restore():
+    backups, saves = ROOT / "backups", ROOT / "test-saves"
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        (d / "test-saves" / "region9").mkdir(parents=True)
+        (d / "test-saves" / "region9" / "world.sav").write_text("x")
+        good, bad = d / "good.tar.gz", d / "bad.tar.gz"
+        with tarfile.open(good, "w:gz") as t:
+            t.add(d / "test-saves", "test-saves")
+        with tarfile.open(bad, "w:gz") as t:
+            t.add(d / "test-saves", "elsewhere")
+        assert "never go into the real fort" in run("df-restore", good, rc=1)
+        assert "not a df-save snapshot" in run("df-restore", "--test", bad, rc=1)
+        run("df-restore", "--test", d / "missing.tar.gz", rc=1)
+        # swap the small stand-in in, then put the test world back
+        before = set(backups.glob("test-replaced-*"))
+        run("df-restore", "--test", good)
+        aside = (set(backups.glob("test-replaced-*")) - before).pop()
+        try:
+            assert (saves / "region9" / "world.sav").read_text() == "x"
+            assert any(aside.rglob("world.sav")), "the old saves were not kept"
+        finally:
+            shutil.rmtree(saves)
+            aside.rename(saves)
+
+
 TESTS = [df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
-         df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down]
+         df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down,
+         df_restore]   # last: it needs the game stopped
 
 
 def main() -> int:

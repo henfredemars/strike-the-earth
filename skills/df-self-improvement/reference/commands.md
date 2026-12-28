@@ -240,7 +240,8 @@ bin/dfctl diplomacy.finish_ui                   # done: what was requested and w
 
 Before opening the box, `meet_ui` saves the game and keeps a copy in
 `backups/meetings/`, so a meeting can be studied later on a test copy. Never
-load one over the real fort.
+load one over the real fort. A copy is also kept when the turn report first sees
+a meeting waiting, in case the box is opened some other way.
 
 Requests can only be set while the request page is open. There is no command
 for the rare meetings where you choose a land holder (a baron and up);
@@ -271,7 +272,7 @@ failed mandate can get dwarves punished. Make the items early (`workorder.add`).
 | Petition | Approving means | Done when |
 | --- | --- | --- |
 | Residency | A visitor joins the fort | At once |
-| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`) | `petitions.list` gives `missing` for each promise |
+| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`). Guildhalls have not been seen counted: copies of the fort are kept in `backups/petitions/` | `petitions.list` gives `missing` for each promise |
 | Priest or other post | Appoint a member to that position | The post is filled |
 
 For a temple or guildhall: dig a room, `zone.create type=MeetingHall location=temple petition=ID`
