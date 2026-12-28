@@ -90,7 +90,6 @@ that size nearby: dig one, or search with a larger `radius`.
 
 ```bash
 bin/dfctl build.workshop type=Craftsdwarfs x=X y=Y z=Z
-# the item must exist and be unclaimed, or it is refused (plan.apply orders its own)
 bin/dfctl build.furniture type=Bed x=X y=Y z=Z       # Table Chair Door Coffin...
 bin/dfctl build.construction type=Wall x=X y=Y z=Z   # Floor Ramp ...
 bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3 crop="plump helmet"
@@ -103,6 +102,11 @@ bin/dfctl build.remove id=0                              # deconstruct
 
 **A new farm plot has no crop**, even with `crop=` on `build.farm_plot`. Wait until
 it is built, then `build.farm_set_crop`.
+
+**Every `build.` placement needs its materials free now**, or it is refused: not
+in another building, forbidden, a trader's, or promised to an unfinished one.
+Make or gather them first. `plan.apply` instead waits for them, and orders
+missing furniture and mechanisms.
 
 Workshops need the right labor, not just a builder: see `troubleshooting.md`.
 

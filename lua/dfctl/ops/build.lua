@@ -229,6 +229,117 @@ local function reveal_building(args, bld, out)
     return out
 end
 
+-- The game's menus only offer a building the fort has the items for. DF accepts
+-- the placement anyway, then cancels it when a dwarf finds nothing to use.
+
+local function free_items()
+    local out = {}
+    for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
+        local f = it.flags
+        if not (f.forbid or f.in_job or f.in_building or f.construction or f.trader or f.garbage_collect
+                or f.removed or f.dump or f.hostile or f.on_fire or f.rotten) then
+            local x, y, z = dfhack.items.getPosition(it)
+            if x and dfhack.maps.isTileVisible(x, y, z) then out[#out + 1] = it end
+        end
+    end
+    return out
+end
+
+local function suits(filter, item)
+    local t = item:getType()
+    -- isSuitableItem lets anything through for some parts (slabs, for one)
+    if filter.item_type >= 0 and t ~= filter.item_type then return false end
+    if filter.has_tool_use >= 0 then
+        local found = false
+        for _, use in ipairs(item.subtype.tool_use) do found = found or use == filter.has_tool_use end
+        if not found then return false end
+    end
+    if filter.flags2.non_economic and t == df.item_type.BOULDER and item:getMaterial() == 0
+            and df.global.plotinfo.economic_stone[item:getMaterialIndex()] ~= 0 then
+        return false
+    end
+    return dfhack.job.isSuitableItem(filter, t, item:getSubtype())
+        and dfhack.job.isSuitableMaterial(filter, item:getMaterial(), item:getMaterialIndex(), t)
+end
+
+-- Take up to `need` suitable items out of the pool; returns how many it found.
+local function take(pool, filter, need)
+    local got = 0
+    for i = #pool, 1, -1 do
+        if got >= need then break end
+        if suits(filter, pool[i]) then
+            got = got + pool[i]:getStackSize()
+            pool[i] = pool[#pool]
+            pool[#pool] = nil
+        end
+    end
+    return got
+end
+
+-- What a building's construction job still lacks: { filter, count } per part.
+local function still_needed(b)
+    local out = {}
+    if b:getBuildStage() >= b:getMaxBuildStage() then return out end
+    for _, job in ipairs(b.jobs) do
+        if job.job_type == df.job_type.ConstructBuilding then
+            for i, filter in ipairs(job.job_items.elements) do
+                local need = filter.quantity
+                for _, ref in ipairs(job.items) do
+                    if ref.job_item_idx == i then need = need - 1 end
+                end
+                if need > 0 then out[#out + 1] = { filter = filter, count = need } end
+            end
+        end
+    end
+    return out
+end
+
+-- Why the fort can't supply this newly placed building, or nil. Items that
+-- unfinished buildings are still waiting for are theirs.
+local function shortage(bld)
+    local mine = still_needed(bld)
+    if #mine == 0 then return nil end
+    local claims = {}
+    for _, b in ipairs(df.global.world.buildings.all) do
+        if b.id ~= bld.id then
+            for _, claim in ipairs(still_needed(b)) do claims[#claims + 1] = claim end
+        end
+    end
+    -- fire-safe claims first, so ordinary ones don't use up the stone they need
+    table.sort(claims, function(a, b)
+        return a.filter.flags2.fire_safe and not b.filter.flags2.fire_safe
+    end)
+    local pool = free_items()
+    local promised = 0
+    for _, claim in ipairs(claims) do promised = promised + take(pool, claim.filter, claim.count) end
+    for _, part in ipairs(mine) do
+        local got = take(pool, part.filter, part.count)
+        if got < part.count then
+            local kind = df.item_type[part.filter.item_type]
+            local what = kind and kind ~= 'NONE' and kind:lower() or
+                ((part.filter.flags2.fire_safe and 'fire-safe ' or '')
+                    .. 'building material (logs, blocks, bars or ordinary boulders)')
+            return ('needs %d %s, %d unclaimed (%d item(s) already promised to unfinished buildings). '
+                .. 'Make or gather it first, or draw it in a plan (plan.apply), which waits for items')
+                :format(part.count, what, got, promised)
+        end
+    end
+end
+
+-- Place a building, unless the fort lacks what it is made of.
+local function construct(ctx, what, info)
+    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, info)
+    if not ok then return nil, 'construct ' .. what .. ' failed: ' .. tostring(bld) end
+    if not bld then return nil, 'cannot place ' .. what .. ': ' .. tostring(berr) end
+    -- plan.apply hands its placements to buildingplan, which waits for items
+    local why = not ctx.will_wait and shortage(bld)
+    if why then
+        dfhack.buildings.deconstruct(bld)
+        return nil, what .. ' ' .. why
+    end
+    return bld
+end
+
 local function place_furnace(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -247,12 +358,11 @@ local function place_furnace(args, ctx)
     local height; height, e = util.integer(args.height or 3, 'height', { min = 3, max = 3 }); if not height then return nil, e end
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'furnace', {
         type = df.building_type.Furnace, subtype = subtype,
         pos = pos, width = width, height = height,
     })
-    if not ok then return nil, 'construct furnace failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place furnace: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = type_name
     out.furnace_type = type_name
@@ -260,25 +370,6 @@ local function place_furnace(args, ctx)
     out.reachable = true
     reveal_building(args, bld, out)
     return out
-end
-
--- Free logs, blocks, bars and ordinary boulders: what a building is made of.
-local function warn_if_short(ctx, need, what)
-    local have = 0
-    for _, name in ipairs({ 'WOOD', 'BLOCKS', 'BAR', 'BOULDER' }) do
-        for _, it in ipairs(df.global.world.items.other[name]) do
-            local f = it.flags
-            local economic = name == 'BOULDER' and it.mat_type == 0
-                and df.global.plotinfo.economic_stone[it.mat_index]
-            if not (economic or f.forbid or f.in_building or f.construction or f.trader
-                    or f.garbage_collect or f.removed) then
-                have = have + 1
-                if have >= need then return end
-            end
-        end
-    end
-    ctx.warn(('%s needs %d building material(s) and only %d is free: unless more turns up, the game '
-        .. 'cancels the job and the building vanishes. Fell trees or mine stone first'):format(what, need, have))
 end
 
 M["build.workshop"] = function(args, ctx)
@@ -317,9 +408,8 @@ M["build.workshop"] = function(args, ctx)
     local info = { type = df.building_type.Workshop, subtype = subtype,
         pos = pos, width = width, height = height }
     if custom_def then info.custom = custom_def.id end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, info)
-    if not ok then return nil, 'construct workshop failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place workshop: ' .. tostring(berr) end
+    local bld, err = construct(ctx, 'workshop', info)
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = type_name
     if custom_def then out.custom_code = util.utf8(tostring(custom_def.code or '')) end
@@ -356,15 +446,13 @@ M["build.trade_depot"] = function(args, ctx)
     local height; height, e = util.integer(args.height or 5, 'height', { min = 5, max = 5 }); if not height then return nil, e end
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'trade depot', {
         type = df.building_type.TradeDepot, pos = pos, width = width, height = height,
     })
-    if not ok then return nil, 'construct trade depot failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place trade depot: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = 'TradeDepot'
     out.reachable = true
-    warn_if_short(ctx, 3, 'a trade depot')
     reveal_building(args, bld, out)
     return out
 end
@@ -381,12 +469,11 @@ M["build.farm_plot"] = function(args, ctx)
     local fields = {
         room = { x = pos.x, y = pos.y, width = width, height = height, extents = make_extents(width, height) },
     }
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'farm plot', {
         type = df.building_type.FarmPlot,
         pos = pos, width = width, height = height, fields = fields,
     })
-    if not ok then return nil, 'construct farm plot failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place farm plot: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     if args.crop then
         local idx, perr = find_plant(args.crop)
@@ -399,42 +486,6 @@ M["build.farm_plot"] = function(args, ctx)
     end
     reveal_building(args, bld, out)
     return out
-end
-
--- A player can only place furniture the fort has. DF accepts the placement
--- anyway, then cancels it when a dwarf finds nothing to install. Returns why
--- this one would be cancelled, or nil.
-local function nothing_to_place(btype, type_name)
-    local ok, filters = pcall(dfhack.buildings.getFiltersByType, {}, btype, -1, -1)
-    local f = ok and filters and filters[1]
-    if not f or not f.item_type or f.item_type < 0 then return nil end   -- no one item type: cannot tell
-    local function right_kind(item)
-        if item:getType() ~= f.item_type then return false end
-        if not f.has_tool_use then return true end
-        for _, use in ipairs(item.subtype.tool_use) do
-            if use == f.has_tool_use then return true end
-        end
-        return false
-    end
-    local free = 0
-    for _, item in ipairs(df.global.world.items.all) do
-        local g = item.flags
-        if right_kind(item) and not (g.forbid or g.trader or g.in_building or g.in_job or g.construction
-                or g.removed or g.garbage_collect or g.dump or g.hostile or g.on_fire or g.rotten) then
-            free = free + item:getStackSize()
-        end
-    end
-    local need, waiting = f.quantity and f.quantity > 0 and f.quantity or 1, 0
-    for _, b in ipairs(df.global.world.buildings.all) do
-        if b:getType() == btype and b:getBuildStage() < b:getMaxBuildStage()
-                and (#b.jobs == 0 or #b.jobs[0].items == 0) then
-            waiting = waiting + 1
-        end
-    end
-    if free - waiting * need >= need then return nil end
-    return ('no free item for a %s: %d unclaimed, %d placement(s) already waiting for one. Make it first '
-        .. '(workshop.add_job or workorder.add) and wait, or draw it in a plan (plan.apply), which orders it')
-        :format(type_name, free, waiting)
 end
 
 M["build.furniture"] = function(args, ctx)
@@ -451,16 +502,10 @@ M["build.furniture"] = function(args, ctx)
     if btype == nil then return nil, 'building type not available: ' .. type_name end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
-    -- plan.apply hands its placements to buildingplan, which waits for the item
-    if not ctx.will_wait then
-        local why = nothing_to_place(btype, type_name)
-        if why then return nil, why end
-    end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'furniture', {
         type = btype, pos = pos, width = 1, height = 1,
     })
-    if not ok then return nil, 'construct furniture failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place furniture: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = type_name
     reveal_building(args, bld, out)
@@ -479,12 +524,11 @@ M["build.construction"] = function(args, ctx)
     end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'construction', {
         type = df.building_type.Construction, subtype = subtype,
         pos = pos, width = 1, height = 1,
     })
-    if not ok then return nil, 'construct construction failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place construction: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = type_name
     reveal_building(args, bld, out)
@@ -523,15 +567,13 @@ M["build.bridge"] = function(args, ctx)
     if direction == nil then return nil, 'bridge direction enum unavailable: ' .. dname end
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'bridge', {
         type = df.building_type.Bridge, pos = pos, width = width, height = height, direction = direction,
     })
-    if not ok then return nil, 'construct bridge failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place bridge: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = 'Bridge'
     out.direction_name = dname
-    warn_if_short(ctx, 1, 'a bridge')
     reveal_building(args, bld, out)
     return out
 end
@@ -550,11 +592,10 @@ M["build.trap"] = function(args, ctx)
     end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
-    local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
+    local bld, err = construct(ctx, 'trap', {
         type = df.building_type.Trap, subtype = subtype, pos = pos, width = 1, height = 1,
     })
-    if not ok then return nil, 'construct trap failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place trap: ' .. tostring(berr) end
+    if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = tname
     if tname == 'Lever' and args.name then
@@ -800,7 +841,7 @@ M["build.remove"] = function(args, ctx)
 end
 
 M._meta = {
-    ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing materials and a builder", params = { "type", "x", "y", "z", "width=3", "height=3" } },
+    ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing a builder. Like every build placement, refused unless its materials are free", params = { "type", "x", "y", "z", "width=3", "height=3" } },
     ["build.farm_plot"] = { read = false, description = "Place a farm plot rectangle; optional crop sets all seasons (e.g. \"plump helmet\")", params = { "x", "y", "z", "width=3", "height=3", "crop" } },
     ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5" } },
     ["build.farm_set_crop"] = { read = false, description = "Set a farm plot's crop for all seasons or one season (spring/summer/autumn/winter; crop=\"none\" clears)", params = { "id", "crop", "season=all" } },
@@ -810,7 +851,7 @@ M._meta = {
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name" } },
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id" } },
-    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind; refused otherwise)", params = { "type", "x", "y", "z" } },
+    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind)", params = { "type", "x", "y", "z" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
     ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },

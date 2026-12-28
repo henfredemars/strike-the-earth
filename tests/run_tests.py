@@ -273,6 +273,13 @@ def test_units():
     assert not call("units.detail", {"id": 9999999}, expect_ok=False)["ok"]
 
 
+def stock_materials():
+    """Logs, stone and mechanisms to build with: placement is refused without them."""
+    for item, material, count in (("WOOD", "PLANT:OAK:WOOD", 10), ("BOULDER", "INORGANIC:GRANITE", 6),
+                                  ("TRAPPARTS", "INORGANIC:GRANITE", 3)):
+        call("test.create_item", {"item": item, "material": material, "count": count})
+
+
 def find_spot(w, h):
     info = call("core.status")["data"]["map_size"]
     z = ov_z()
@@ -493,6 +500,7 @@ def test_stockpile_and_zone():
 
 
 def test_build_and_jobs():
+    stock_materials()
     z = ov_z()
     x, y = find_spot(3, 3)
     w = call("build.workshop", {"type": "Carpenters", "x": x, "y": y, "z": z})["data"]
@@ -587,6 +595,7 @@ def test_build_and_jobs():
     assert dep["type"] == "TradeDepot" and dep["width"] == 5 and dep["height"] == 5 and dep["jobs"] >= 1, dep
     call("build.remove", {"id": dep["id"]})
     x, y = find_spot(3, 3)
+    stock_materials()   # the buildings above used the first lot up
     fur = call("build.workshop", {"type": "WoodFurnace", "x": x, "y": y, "z": z})["data"]
     assert fur["type"] == "Furnace" and fur["furnace_type"] == "WoodFurnace" and fur["jobs"] >= 1, fur
     bad_fur = call("build.workshop", {"type": "NotAFurnace", "x": x, "y": y, "z": z}, expect_ok=False)
@@ -707,6 +716,7 @@ def test_build_and_jobs():
 
 
 def test_workshop_brew_and_nobles():
+    stock_materials()
     z = ov_z()
     x, y = find_spot(3, 3)
     still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": z})["data"]
@@ -1208,6 +1218,7 @@ def test_composite_and_loud_validation():
 
 
 def test_clothiers_and_trade_telemetry():
+    stock_materials()
     z = ov_z()
     # Clothiers definitions are supplied locally (DFHack 53.18-r1 omits the
     # workshop from its recipe table); verify menu-like definitions and add_job.
@@ -1447,6 +1458,7 @@ def test_ui_input():
 
 
 def test_zone_assign_and_job_suspend():
+    stock_materials()
     z = ov_z()
     x, y = find_spot(2, 2)
     zone = call("zone.create", {"type": "Bedroom", "x": x, "y": y, "z": z, "width": 2, "height": 2})["data"]
@@ -1494,6 +1506,7 @@ def test_stockpile_contents():
 
 
 def test_link_lever_and_depot_access():
+    stock_materials()
     z = ov_z()
     x, y = find_spot(1, 1)
     lever = call("build.trap", {"type": "Lever", "x": x, "y": y, "z": z})["data"]
@@ -1540,6 +1553,7 @@ def solid_origin(width, height):
 
 def test_plan():
     """plan.check finds faults in a drawing; plan.apply digs and builds it, a stage per call."""
+    stock_materials()
     leave_menus()
     x, y, z = solid_origin(9, 7)
 
@@ -1733,6 +1747,7 @@ def test_save():
 
 
 def test_explain():
+    stock_materials()
     bad = call("jobs.explain", {}, expect_ok=False)
     assert "exactly one" in bad["error"], bad
     for key in ("id", "item_id", "building_id"):
@@ -1793,6 +1808,7 @@ def test_supply_counts():
 
 def test_brew_with_pot_only():
     """A large pot is enough to brew in, with every barrel out of use."""
+    stock_materials()
     call("test.create_item", {"item": "TOOL:ITEM_TOOL_LARGE_POT", "material": "INORGANIC:GRANITE"})
     call("test.create_item", {"item": "PLANT_GROWTH", "material": "PLANT:BERRIES_STRAW:FRUIT"})
     x, y = find_spot(3, 3)
@@ -1911,16 +1927,53 @@ def test_furniture_needs_an_item():
             if not r["ok"]:
                 break
             placed.append(r["data"]["id"])
-        assert "no free item for a Slab" in r["error"], r
+        assert "needs 1 slab, 0 unclaimed" in r["error"], r
         call("test.create_item", {"item": "SLAB", "material": "INORGANIC:GRANITE"})
         r = json.loads(place().stdout)
         assert r["ok"], r
         placed.append(r["data"]["id"])
         again = json.loads(place().stdout)
-        assert "1 placement(s)" in again["error"] or "already waiting" in again["error"], again
+        assert "needs 1 slab" in again["error"] and "already promised" in again["error"], again
     finally:
         for i in placed:
             call("build.remove", {"id": i})
+
+
+def test_build_needs_materials():
+    """No placement the fort can't supply: the game would cancel it and the building vanishes."""
+    z = ov_z()
+    held = [i["id"] for kind in ("WOOD", "BLOCKS", "BAR", "BOULDER")
+            for i in call("items.list", {"type": kind, "limit": 1000})["data"]["items"]
+            if not i["forbidden"]]
+    built = []
+
+    def place(op, args, w=1, h=1):
+        x, y = find_spot(w, h)
+        r = json.loads(cli([DFCTL, "--profile", PROFILE, op,
+                            json.dumps({**args, "x": x, "y": y, "z": z})]).stdout)
+        if r["ok"]:
+            built.append(r["data"]["id"])
+        return r
+
+    bridge = {"width": 3, "height": 1, "direction": "up"}
+    try:
+        call("items.set_flag", {"ids": held, "flag": "forbid", "enabled": True})
+        before = call("build.list")["data"]["count"]
+        for op, args, size in (("build.bridge", bridge, (3, 1)), ("build.workshop", {"type": "Masons"}, (3, 3)),
+                               ("build.construction", {"type": "Floor"}, (1, 1))):
+            r = place(op, args, *size)
+            assert not r["ok"] and "building material" in r["error"], (op, r)
+        assert call("build.list")["data"]["count"] == before, "a refused placement left a building"
+        call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD"})
+        r = place("build.trade_depot", {}, 5, 5)
+        assert not r["ok"] and "needs 3" in r["error"] and "1 unclaimed" in r["error"], r
+        assert place("build.bridge", bridge, 3, 1)["ok"]
+        r = place("build.construction", {"type": "Floor"})
+        assert not r["ok"] and "already promised" in r["error"], r   # the log is the bridge's
+    finally:
+        for i in built:
+            call("build.remove", {"id": i})
+        call("items.set_flag", {"ids": held, "flag": "forbid", "enabled": False})
 
 
 def supplies():
@@ -2052,6 +2105,7 @@ def test_petitions():
 
 
 def test_stone_and_export_orders():
+    stock_materials()
     leave_menus()
     before = call("fort.attention")["data"]["stone"]
     call("workorder.apply_set", {"name": "nonsense"}, expect_ok=False)
@@ -2074,6 +2128,7 @@ def test_stone_and_export_orders():
 
 
 def test_basic_orders():
+    stock_materials()
     leave_menus()
     have = {b["id"] for b in call("build.list", {"type": "Workshop", "limit": 1000})["data"]["buildings"]}
     x, y = find_spot(3, 3)
@@ -2233,6 +2288,7 @@ def main() -> int:
         ("looks and alerts", test_looks_and_alerts),
         ("kitchen/nobles/locations", test_kitchen_nobles_locations),
         ("furniture needs an item", test_furniture_needs_an_item),
+        ("build needs materials", test_build_needs_materials),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

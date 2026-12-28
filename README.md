@@ -228,12 +228,6 @@ version change: `military.squad_create` can only succeed once per world.
   and the promised temple or guildhall entries in `petitions.list`.
 - `world.depot_access` missed a bridge blocking the way (reported in Run 3, not
   yet checked).
-- Buildings can be placed without materials, which the game's own menus do not
-  allow; the job is then cancelled and the building vanishes. `build.trade_depot`
-  and `build.bridge` only warn for now. Next fix: refuse in every build command,
-  as `build.furniture` does. Count the materials each building's filters ask for,
-  less those already promised to unfinished buildings (leave `plan.apply`, which
-  waits for items on purpose). Tests that build must then create materials first.
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
 - Last, after the items above: a pass for code quality, simplification and
   readability.

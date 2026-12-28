@@ -595,6 +595,7 @@ M["plan.apply"] = function(args, ctx)
 
     local build = require('dfctl.ops.build')
     local placed, zoned = 0, 0
+    ctx.will_wait = true   -- buildingplan holds each placement until its items exist
     for _, it in ipairs(items) do
         if not it.building then
             local ready = true
@@ -619,9 +620,7 @@ M["plan.apply"] = function(args, ctx)
                     result, err = build['build.trap'](a, ctx)
                 else
                     a.type = it.type
-                    ctx.will_wait = true
                     result, err = build['build.furniture'](a, ctx)
-                    ctx.will_wait = nil
                 end
                 if result then
                     placed = placed + 1
@@ -645,6 +644,8 @@ M["plan.apply"] = function(args, ctx)
             if result then zoned = zoned + 1 else wait('bedroom zone: ' .. tostring(err)) end
         end
     end
+
+    ctx.will_wait = nil
 
     local queued = 0
     for _, l in ipairs(links) do
