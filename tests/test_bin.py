@@ -138,9 +138,6 @@ def dfctl():
     assert picked == [one], picked
     assert "no row has field" in run("dfctl", "units.list", "where=bogus=1", rc=1)
     assert "does not take where" in run("dfctl", "core.pause", "where=a=1", rc=1)
-    # Client macro argument validation (no UI movement without a unit id).
-    bad_equip = run("dfctl", "units.equip_work_detail_ui", "{}", rc=1)
-    assert "unit_id" in bad_equip, bad_equip
 
 
 def dflog():
@@ -253,12 +250,13 @@ def main() -> int:
         run("df-down", "--profile", "test")
     marker = ROOT / "run" / "active-profile"
     previous = marker.read_text() if marker.exists() else None
-    failed = []
+    failed, reasons = [], {}
     commands = {p.name for p in BIN.iterdir() if p.is_file() and p.name != "df-common.sh"}
     untested = commands - {t.__name__.replace("_", "-") for t in TESTS}
     if untested:
         failed.append("coverage")
-        print(f"FAIL  coverage: bin commands without a test: {sorted(untested)}")
+        reasons["coverage"] = f"bin commands without a test: {sorted(untested)}"
+        print(f"FAIL  coverage: {reasons['coverage']}")
     try:
         for t in TESTS:
             name = t.__name__.replace("_", "-")
@@ -267,6 +265,7 @@ def main() -> int:
                 print(f"PASS  {name}")
             except Exception as e:  # noqa: BLE001
                 failed.append(name)
+                reasons[name] = str(e)
                 print(f"FAIL  {name}: {e}")
     finally:
         if running("df-test"):
@@ -274,6 +273,9 @@ def main() -> int:
         if previous is not None:
             marker.write_text(previous)
     print(f"\n{len(TESTS) - len([f for f in failed if f != 'coverage'])} passed, {len(failed)} failed")
+    for name in failed:   # again at the end, where a shortened log still shows them
+        first = (reasons[name].splitlines() or [""])[0]
+        print(f"  FAIL  {name}: {first[:200]}")
     return 1 if failed else 0
 
 

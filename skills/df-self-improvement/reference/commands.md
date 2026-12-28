@@ -336,8 +336,8 @@ dwarf's `position` (x, y, z), then
 spot `X Y Z`. `Z-1` is one level down. Do the sums yourself and type numbers.
 
 First add a second miner (there are spare picks). Pick someone with no farming,
-wood or other key skill from `bin/dfctl units.roster`, then run alone:
-`bin/dfctl units.equip_work_detail_ui detail=Miners unit_id=UNIT`
+wood or other key skill from `bin/dfctl units.roster`, then:
+`bin/dfctl units.assign_work_detail detail=Miners unit_id=UNIT`
 
 Turn 1: wood, then stairs. A room can only be marked once something dug touches
 it, so the stairs go first. Hunting and fishing are turned off because those

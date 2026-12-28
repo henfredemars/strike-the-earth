@@ -616,12 +616,11 @@ M["units.assign_work_detail"] = function(args, ctx)
         local lv = df.unit_labor[name]
         if lv and wd.allowed_labors[lv] == true then tool_labors[#tool_labors + 1] = name end
     end
-    local tool_note = nil
-    if enable and #tool_labors > 0 then
-        tool_note = 'DF 53 equips work tools for tool-detail members through the in-game Work Details screen; '
-            .. 'direct membership edits do not trigger tool equipping. If this unit stays idle without a tool claim, '
-            .. 'open y -> Work Details, select this detail, and toggle the dwarf off/on.'
-        ctx.warn(tool_note)
+    -- Picks and axes are handed out by the equipment pass the Work Details screen asks for:
+    -- ask for it on joining (to claim one) and on leaving (to give it back).
+    if #tool_labors > 0 then
+        df.global.plotinfo.equipment.update.weapon = true
+        u.uniform.pickup_flags.update = true
     end
     return {
         detail = wd.name and util.utf8(tostring(wd.name)) or nil,
@@ -633,7 +632,6 @@ M["units.assign_work_detail"] = function(args, ctx)
         after = after,
         labors_enabled = labors_changed,
         tool_labors = #tool_labors > 0 and tool_labors or nil,
-        tool_equip_note = tool_note,
     }
 end
 
@@ -762,7 +760,7 @@ M._meta = {
     ["units.detail"] = { read = true, description = "Unit details, enabled labors, position, mood, squad", params = { "id" } },
     ["units.set_labor"] = { read = false, description = "Enable/disable labors on one unit; pass labors=\"all\" or all=true to toggle every labor (e.g. clear a manager's labors). NOTE: labors governed by work details with mode OnlySelectedDoesThis (e.g. Mining/Miners) also require membership in that work detail.", params = { "id", "labors", "enabled", "all" } },
     ["units.work_details"] = { read = true, description = "List work details (e.g. Miners, Woodcutters, Haulers) with mode, assigned unit ids, and allowed labors", params = {} },
-    ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a dedicated miner to Miners) and enable the detail's labors on them when adding. NOTE: direct membership edits do not trigger DF 53 tool equipping for Miners/Woodcutters/Hunters; use units.equip_work_detail_ui to assign a tool and preserve labors", params = { "detail", "work_detail", "unit_id", "enabled" } },
+    ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a miner to Miners), enabling its labors when adding. For Miners, Woodcutters and Hunters the dwarf then claims or gives back the tool", params = { "detail", "work_detail", "unit_id", "enabled" } },
     ["units.labor_snapshot"] = { read = true, description = "Return every living citizen's enabled labors as a snapshot for units.restore_labors", params = {} },
     ["units.restore_labors"] = { read = false, description = "Restore enabled labors from a units.labor_snapshot result (used after game UI actions that reset all labor matrices)", params = { "snapshot" } },
     ["units.set_work_detail_mode"] = { read = false, description = "Change a work detail's mode (EverybodyDoesThis/OnlySelectedDoesThis/NobodyDoesThis) like the labor-screen pickaxe icon; does not enable all unmanaged labors (does not call setAutomaticProfessions)", params = { "detail", "work_detail", "mode" } },

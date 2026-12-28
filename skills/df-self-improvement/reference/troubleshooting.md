@@ -44,8 +44,8 @@ the `HAUL_*` labors for one or two civilians.
    Don't drain only a small area: the rest flows in. Draining does not remove water
    that is already there.
 3. A miner listed in `fort.vitals` -> `work_equipment.miners_without_claim` has no
-   pick. Run `bin/dfctl units.equip_work_detail_ui detail=Miners unit_id=UNIT`. It
-   keeps everyone's labors as they were. Never click the labor screen yourself.
+   pick. Run `bin/dfctl units.assign_work_detail detail=Miners unit_id=UNIT`; they
+   claim one as time passes, if a pick is free.
 4. Is the only miner doing crafts? Remove their craft labors, not `MINE`.
 5. "Inappropriate dig square" repeating? Old jobs: list with `jobs.list type=Dig`
    and `jobs.cancel` them.

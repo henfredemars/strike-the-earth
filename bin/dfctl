@@ -458,129 +458,6 @@ def run_petition_macro(container: str, args: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def run_equip_work_detail(container: str, args: dict) -> dict:
-    """Drive the game's Work Details checkbox for one unit, like a player would.
-
-    DF's own `setAutomaticProfessions` updates labors but does not run the
-    tool-equipping pass; only a change in the Work Details screen does. The UI
-    change also resets every citizen's labor matrix, so snapshot and restore it.
-    """
-    detail = args.get("detail") or args.get("work_detail") or args.get("name")
-    try:
-        uid = int(args.get("unit_id"))
-    except (TypeError, ValueError):
-        return {"ok": False, "error": "unit_id (integer) is required"}
-    if not detail:
-        return {"ok": False, "error": "detail is required"}
-
-    def call(opname: str, opargs: dict | None = None, timeout: float = 10.0) -> dict:
-        return rpc_call(container, opname, opargs or {}, timeout)
-
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = call(opname, opargs)
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error") or f"{opname} failed")
-        return r.get("data") or {}
-
-    def focus() -> str:
-        return str(data("core.status").get("focus") or "")
-
-    try:
-        wds = data("units.work_details").get("work_details") or []
-        want = str(detail).lower()
-        wd = next((w for w in wds if str(w.get("name") or "").lower() == want), None)
-        if not wd:
-            return {"ok": False, "error": f"no work detail named {detail!r}"}
-        if not (set(wd.get("allowed_labors") or []) & {"MINE", "CUTWOOD", "HUNT"}):
-            return {"ok": False,
-                    "error": f"{detail!r} is not a tool work detail (needs MINE/CUTWOOD/HUNT)"}
-        index = wds.index(wd)
-        if index > 10:
-            return {"ok": False,
-                    "error": f"work detail {detail!r} is not visible on the first Work Details page"}
-
-        if uid not in (wd.get("assigned_units") or []):
-            r = call("units.assign_work_detail",
-                     {"detail": detail, "unit_id": uid, "enabled": True})
-            if not r.get("ok"):
-                return {"ok": False, "error": r.get("error") or "assign_work_detail failed"}
-
-        snapshot = data("units.labor_snapshot").get("units") or []
-        ud = data("units.detail", {"id": uid})
-        base = str(ud.get("name") or "").split('"')[0].split(",")[0].strip()
-        if not base:
-            return {"ok": False, "error": f"no name for unit {uid}"}
-
-        # Return to the map and open Work Details fresh so the unit list starts
-        # at the top with a predictable layout.
-        for _ in range(8):
-            if focus() == "dwarfmode/Default":
-                break
-            call("ui.press", {"key": "LEAVESCREEN"})
-            time.sleep(0.2)
-        if focus() != "dwarfmode/Default":
-            return {"ok": False, "error": f"could not return to map view (focus {focus()})"}
-        call("ui.press", {"key": "D_LABOR"})
-        time.sleep(0.35)
-        if "WORK_DETAILS" not in focus():
-            return {"ok": False, "error": f"Work Details screen did not open (focus {focus()})"}
-
-        call("ui.click", {"x": 12, "y": 16 + 3 * index})
-        time.sleep(0.25)
-
-        row = None
-        last_page = None
-        for _ in range(20):
-            lines = data("ui.text").get("lines") or []
-            for y in range(24, min(len(lines), 58)):
-                if base in lines[y]:
-                    row = y
-                    break
-            if row is not None:
-                break
-            page = "\n".join(lines[24:58])
-            if page == last_page:
-                break
-            last_page = page
-            call("ui.press", {"key": "STANDARDSCROLL_PAGEDOWN"})
-            time.sleep(0.2)
-        if row is None:
-            return {"ok": False,
-                    "error": f"unit {uid} ({base}) not found in the Work Details list"}
-
-        call("ui.click", {"x": 109, "y": row})
-        time.sleep(0.3)
-        call("ui.click", {"x": 109, "y": row})
-        time.sleep(0.3)
-
-        wds2 = data("units.work_details").get("work_details") or []
-        wd2 = next((w for w in wds2 if str(w.get("name") or "").lower() == want), None)
-        assigned = bool(wd2 and uid in (wd2.get("assigned_units") or []))
-        if not assigned:
-            return {"ok": False,
-                    "error": f"toggle did not leave unit {uid} assigned to {detail!r}"}
-        return {"ok": True, "op": "units.equip_work_detail_ui",
-                "data": {"detail": wd.get("name"), "unit_id": uid,
-                         "assigned": True, "labors_restored": len(snapshot)}}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)}
-    finally:
-        # UI changes reset all labor matrices; always put them back.
-        try:
-            snap = locals().get("snapshot")
-            if isinstance(snap, list) and snap:
-                rpc_call(container, "units.restore_labors", {"snapshot": snap})
-        finally:
-            try:
-                for _ in range(6):
-                    if focus() == "dwarfmode/Default":
-                        break
-                    rpc_call(container, "ui.press", {"key": "LEAVESCREEN"})
-                    time.sleep(0.15)
-            except Exception:
-                pass
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--profile", choices=["main", "test"])
@@ -659,9 +536,6 @@ def main() -> int:
         response.setdefault("op", op)
     elif op == "petitions.answer_ui":
         response = run_petition_macro(container, args)
-        response.setdefault("op", op)
-    elif op == "units.equip_work_detail_ui":
-        response = run_equip_work_detail(container, args)
         response.setdefault("op", op)
     else:
         write_atomic(req_path, json.dumps({"op": op, "args": args}))

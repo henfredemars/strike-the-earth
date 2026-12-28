@@ -66,8 +66,7 @@ workshop.add_job building_id=$shop job="make rock crafts" count=5
 EOF
 ```
 
-- A step is any line from `commands.md` without `bin/dfctl`. One exception:
-  `units.equip_work_detail_ui` can't be a step; run it alone with `bin/dfctl`.
+- A step is any line from `commands.md` without `bin/dfctl`.
 - The trade buttons (`trade.open_ui`, `trade.offer_ui`...) work as steps too.
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or

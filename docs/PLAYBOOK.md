@@ -73,14 +73,13 @@ where possible.
 ## Miners and tools
 
 - The Miners work detail is restricted by default. A miner needs a claim on a
-  pick, not just the labor. If idle with picks free, use
-  `units.equip_work_detail_ui` (below).
+  pick, not just the labor. `units.assign_work_detail` gets
+  them one, if a pick is free.
 - Don't turn `MINE` off on a working miner: they drop the pick. Keep spares in a
   stockpile. Don't give your only miner craft labors.
 - Woodcutters hold an axe; that dwarf won't mine meanwhile.
-- `units.equip_work_detail_ui detail=... unit_id=...` performs the Work Details
-  toggle for a tool detail and restores everyone's labors afterward. Run it with
-  `bin/dfctl`, not as a `turn.py` step.
+- `units.assign_work_detail detail=... unit_id=... enabled=false` takes a dwarf off a
+  tool detail and frees the tool.
 
 ## Manager and work orders
 

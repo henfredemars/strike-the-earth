@@ -929,6 +929,30 @@ def test_standing_orders():
     call("core.set_standing_order", {"name": "nonsense", "setting": "on"}, expect_ok=False)
 
 
+def test_tool_work_detail():
+    """Joining the Miners detail gets a dwarf a pick, and leaving it gives the pick back."""
+    def claimed():
+        return {c["unit_id"] for c in call("fort.vitals")["data"]["work_equipment"]["claims"] or []}
+
+    def run_until(done):
+        for _ in range(12):
+            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300",
+                            "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
+            if done():
+                return
+        raise AssertionError(f"claims: {claimed()}")
+
+    who = next(u["id"] for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] not in claimed())
+    call("test.create_item", {"item": "WEAPON", "subtype": "ITEM_WEAPON_PICK", "material": "INORGANIC:IRON", "count": 1})
+    call("units.assign_work_detail", {"detail": "Miners", "unit_id": who})
+    try:
+        run_until(lambda: who in claimed())
+    finally:
+        call("units.assign_work_detail", {"detail": "Miners", "unit_id": who, "enabled": False})
+        call("units.set_labor", {"id": who, "labors": "MINE", "enabled": False})
+    run_until(lambda: who not in claimed())
+
+
 def test_military_uniform_and_equip():
     squads = call("military.squads")["data"]["squads"]
     if not squads:
@@ -2033,6 +2057,7 @@ def main() -> int:
         ("military uniform/equip", test_military_uniform_and_equip),
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
+        ("tool work detail", test_tool_work_detail),
         ("standing orders", test_standing_orders),
         ("fort vitals", test_fort_vitals),
         ("pulse auto-pause", test_pulse),
