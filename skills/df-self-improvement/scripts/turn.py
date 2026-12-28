@@ -61,7 +61,7 @@ ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on pu
 BLOCKED = {"core.pulse", "core.save"}
 # Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
 BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
-           "petitions.answer_ui"}
+           "petitions.answer_ui", "diplomacy.meet_ui", "diplomacy.finish_ui"}
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
 # Steps that queue work or change the fort (used for the batching advice).
@@ -593,12 +593,14 @@ def attention_lines(before, now):
         todo.append(f"{count(now['petitions_pending'], 'petition')} waiting for an answer: petitions.list, "
                     "then petitions.answer_ui id=N answer=approve|deny")
     dip = now.get("diplomat")
-    if dip:
+    if dip and dip.get("ready"):
+        todo.append(f"{dip.get('visitor') or 'a liaison'} is ready to meet"
+                    + (f" (about {dip['days_left']} days left)" if dip.get("days_left") else "")
+                    + ": diplomacy.meet_ui, ask next year's caravan to prioritize what the fort needs (at a high markup) with diplomacy.request, then diplomacy.finish_ui, which says what they will pay extra for")
+    elif dip:
         fixes = []
         if dip.get("leader_is_broker"):
             fixes.append("appoint another broker (nobles.vacate position=BROKER, nobles.assign)")
-        if not dip.get("leader_has_office"):
-            fixes.append("give them an office")
         todo.append(f"a diplomat is waiting to meet {dip.get('leader') or 'your leader'}"
                     + (": " + "; ".join(fixes) if fixes else ""))
     nobles = now.get("nobles") or {}

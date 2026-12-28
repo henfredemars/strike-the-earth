@@ -219,10 +219,12 @@ version change: `military.squad_create` can only succeed once per world.
 - Trading and petitions still depend on clicking the screen in places.
 - Stockpiles can be edited by category preset only.
 - Some of the game's forced-pause popups need the browser view.
-- No commands for the outpost liaison's meeting, so the agent cannot ask for goods
-  on next year's caravan. On a test copy the meeting stayed pending and its screen
-  never opened, so there was nothing to build against. The turn report and
-  troubleshooting now say how to keep the leader free for it.
+- The liaison's meeting has commands (`diplomacy.*`), but no command chooses a land
+  holder (baron and up) in the rare meetings that ask for one, and that case is
+  untried. When reviewing this list, look in `backups/meetings/` (a copy of the fort
+  is kept there before each meeting): a saved one-time meeting is what is needed to
+  implement it, on a test copy. `tests/test_liaison.py` needs a saved meeting kept
+  outside git.
 - No command appoints a high priest, and `zone.create` can dedicate a temple to a
   religion only through a petition. A priest cannot be replaced yet, and the tests
   cannot reach the ten worshippers that recognizing a priesthood needs.

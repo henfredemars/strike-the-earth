@@ -2258,11 +2258,30 @@ def test_long_turn():
     call("workorder.cancel", {"id": order})
 
 
+def test_diplomacy():
+    status = call("diplomacy.status")["data"]
+    assert not status["screen_open"], status
+    logs = call("diplomacy.items", {"category": "Wood"})["data"]
+    assert logs["total"] > 1, logs
+    # every category's names can be built from the civilization's lists
+    for category in ("Cloth", "Food", "Fuel", "Bars", "Anvils", "Picks", "Armor", "Clothing", "Leather", "Weapons", "Pets",
+                     "Miscellaneous", "Tools", "CutGems", "Bags"):
+        call("diplomacy.items", {"category": category})
+    call("diplomacy.items", {"category": "Nonsense"}, expect_ok=False)
+    call("diplomacy.request", {"category": "Wood"}, expect_ok=False)
+    if not status.get("waiting"):
+        call("diplomacy.meet_ui", expect_ok=False)
+    call("diplomacy.finish_ui", expect_ok=False)
+
+
 def test_every_op_has_a_passing_call():
     ops = {o["name"] for o in call("core.catalog")["data"]["operations"]}
     # squad_create can only succeed once per test world (see test_squad_create).
     # petitions.select_ui runs inside petitions.answer_ui, which test_petitions checks.
-    untested = ops - succeeded - {"military.squad_create", "petitions.select_ui"}
+    # A liaison's meeting cannot be staged in the test world: tests/test_liaison.py
+    # covers requesting and the meeting's buttons from a saved meeting.
+    untested = ops - succeeded - {"military.squad_create", "petitions.select_ui",
+                                  "diplomacy.request", "diplomacy.meet_ui", "diplomacy.finish_ui"}
     assert not untested, f"operations with no successful test call: {sorted(untested)}"
 
 
@@ -2326,6 +2345,7 @@ def main() -> int:
         ("furniture needs an item", test_furniture_needs_an_item),
         ("build needs materials", test_build_needs_materials),
         ("core.save", test_save),
+        ("diplomacy", test_diplomacy),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]
     wanted = sys.argv[1:]

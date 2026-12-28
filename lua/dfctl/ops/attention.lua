@@ -228,18 +228,23 @@ local function kitchen()
     return {}
 end
 
--- A diplomat still waiting to meet our leader, who may also be the broker.
+-- A meeting waiting behind the DIPLOMACY box, or a diplomat still waiting to
+-- meet our leader, who may also be the broker.
 local function diplomat()
-    if #df.global.plotinfo.dip_meeting_info == 0 then return nil end
+    if df.global.game.main_interface.diplomacy.open then return nil end
+    for _, p in ipairs(df.global.plotinfo.dipscript_popups) do
+        local u = df.unit.find(p.meeting_holder_actor)
+        return { ready = true, visitor = u and util.unit_name(u) or nil,
+            days_left = p.moment_time_left > 0 and p.moment_time_left // 1200 or nil }
+    end
+    local unmet = false
+    for _, m in ipairs(df.global.plotinfo.dip_meeting_info) do unmet = unmet or m.cur_step >= 0 end
+    if not unmet then return nil end
     for _, u in ipairs(df.global.world.units.active) do
         if dfhack.units.isDiplomat(u) and dfhack.units.isAlive(u) then
             local leader = dfhack.units.getUnitByNobleRole('mayor') or dfhack.units.getUnitByNobleRole('expedition_leader')
             local broker = dfhack.units.getUnitByNobleRole('broker')
-            local office = false
-            for _, z in ipairs(df.global.world.buildings.other.ZONE_OFFICE) do
-                office = office or (leader ~= nil and z.assigned_unit_id == leader.id)
-            end
-            return { leader = leader and util.unit_name(leader) or nil, leader_has_office = office,
+            return { leader = leader and util.unit_name(leader) or nil,
                 leader_is_broker = leader ~= nil and broker == leader }
         end
     end

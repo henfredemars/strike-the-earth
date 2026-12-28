@@ -208,6 +208,44 @@ bin/dfctl kitchen.set_cooking what=crops cook=false    # or seeds, drinks, or a 
 Eating a crop raw or brewing it leaves a seed; cooking it does not. It covers what is in
 stock, so run it again when a new kind of crop arrives (the turn report says so).
 
+## The outpost liaison
+
+A liaison from your civilization usually comes with the autumn dwarf caravan
+and waits for your leader. When they are ready the game shows a DIPLOMACY box,
+and nothing more happens until it is opened.
+
+Why bother: it is the one chance to shape **next year's** caravan.
+
+- **Requests** encourage future caravans to prioritize items the fort needs, in
+  exchange for a high markup on what you asked for. Ask for what the fort cannot
+  make or gather itself (bars or anvils with no ore, wood with no trees, cloth,
+  leather, drink, pets and livestock), not for things you already have.
+- Requests are by category and cover every kind in it. `Wood` is every log,
+  `Bars` every metal, `Fuel` wood, charcoal, coke and coal stone, `Food` meat,
+  fish, cheese, eggs and plants (drink is its own, `Drinks`), `Cloth` all cloth
+  and thread, `Clothing` garments, `Armor` and `Weapons` all of theirs. `Anvils`
+  and `Picks` stand alone: losing them stops the forges or the digging.
+  Categories can overlap; the latest request for an item wins.
+  `diplomacy.status` lists them.
+- **What they want** is the other half: `diplomacy.finish_ui` returns the goods
+  they will pay extra for next year. Making those gets more for each trade.
+
+```sh
+bin/dfctl diplomacy.status                      # is one waiting, what is requested
+bin/dfctl diplomacy.meet_ui                     # open the box, read up to the request page
+bin/dfctl diplomacy.request category=Wood               # priority 4; priority=0 removes
+bin/dfctl diplomacy.items category=Cloth                # what a category covers
+bin/dfctl diplomacy.finish_ui                   # done: what was requested and what they want
+```
+
+Before opening the box, `meet_ui` saves the game and keeps a copy in
+`backups/meetings/`, so a meeting can be studied later on a test copy. Never
+load one over the real fort.
+
+Requests can only be set while the request page is open. There is no command
+for the rare meetings where you choose a land holder (a baron and up);
+`diplomacy.meet_ui` says so, and the choice is made in the browser view.
+
 ## Nobles, petitions and room value
 
 ```bash

@@ -46,7 +46,8 @@ end
 NoteOverlay = defclass(NoteOverlay, overlay.OverlayWidget)
 NoteOverlay.ATTRS{
     desc = 'Shows what the agent playing this fort is trying to do.',
-    default_pos = { x = 10, y = 6 },
+    default_pos = { x = 20, y = 6 },  -- clear of the DIPLOMACY box at the left edge
+    version = 2,  -- bumping this drops a saved position, so a moved default takes effect
     default_enabled = true,
     viewscreens = 'dwarfmode/Default',
     frame = { w = WIDTH, h = 6 },

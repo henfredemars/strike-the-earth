@@ -506,6 +506,113 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def snapshot_meeting(container: str) -> str:
+    """Archive the fort as it is just before a meeting is opened. Some meetings
+    happen once in a fort's life, and a copy is what lets them be studied."""
+    r = rpc_call(container, "core.save", {})
+    if not r.get("ok"):
+        raise RuntimeError(r.get("error") or "core.save failed")
+    deadline = time.monotonic() + 60
+    while True:
+        time.sleep(0.5)
+        data = rpc_call(container, "core.status", {}).get("data") or {}
+        if data.get("paused") and data.get("raw_paused"):
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError("the save did not finish")
+    profile = "test" if container.endswith("-test") else "main"
+    done = subprocess.run([str(ROOT / "bin" / "df-save")], capture_output=True, text=True,
+                          env={**os.environ, "DF_PROFILE": profile})
+    made = re.search(r"(/\S+\.tar\.gz)", done.stdout)
+    if done.returncode or not made:
+        raise RuntimeError(done.stderr.strip() or "bin/df-save made no archive")
+    kept = ROOT / "backups" / "meetings" / pathlib.Path(made.group(1)).name
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    pathlib.Path(made.group(1)).rename(kept)
+    return str(kept.relative_to(ROOT))
+
+
+def run_meeting_macro(container: str, op: str) -> dict:
+    """Open the DIPLOMACY box and page through the liaison's dialogue."""
+    def data(opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(container, opname, opargs or {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or f"{opname} failed")
+        return r.get("data") or {}
+
+    def lines() -> list:
+        time.sleep(0.6)   # the game draws the next frame
+        return data("ui.text")["lines"]
+
+    def press(*labels: str) -> str:
+        for _ in range(2):
+            screen = lines()
+            for label in labels:
+                for y, line in enumerate(screen):
+                    if label in line:
+                        data("ui.click", {"x": line.index(label) + len(label) // 2 + 1, "y": y})
+                        return label
+        raise RuntimeError(f"no {labels[0].strip(chr(0x2502) + ' ')!r} button on the screen")
+
+    said: list = []
+    kept: dict = {}
+
+    def read_page() -> None:
+        # the window's left border is two columns left of the Okay button's box
+        screen = lines()
+        button = next((y for y, line in enumerate(screen) if "\u2502 Okay" in line), None)
+        if button is None:
+            return
+        left = screen[button].index("\u2502 Okay") - 2
+        top = next(y for y in range(button) if screen[y][left:left + 1] == "\u250c")
+        right = screen[top].index("\u2510", left)
+        page = " ".join(" ".join(line[left + 1:right].strip(" \u250c\u2510\u2514\u2518\u2500")
+                                 for line in screen[top + 1:button - 1]).split())
+        if page and page not in said:
+            said.append(page)
+
+    try:
+        status = data("diplomacy.status")
+        if op == "diplomacy.meet_ui":
+            if not status.get("screen_open"):
+                if not status.get("waiting"):
+                    raise RuntimeError("no meeting is waiting to be opened")
+                focus = data("core.status").get("focus")
+                if focus != "dwarfmode/Default":
+                    raise RuntimeError(f"close the open screen first (it is {focus})")
+                try:
+                    kept["snapshot"] = snapshot_meeting(container)
+                except (RuntimeError, OSError) as exc:
+                    kept["snapshot_error"] = str(exc)   # the meeting matters more
+                press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
+            for _ in range(8):
+                status = data("diplomacy.status")
+                if status.get("choosing_land_holder"):
+                    raise RuntimeError(status["next_step"] + ". A copy of the fort from before this "
+                                       f"meeting: {kept.get('snapshot') or 'not made'}")
+                if status.get("taking_requests"):
+                    return {"ok": True, "data": {"said": said, "categories": status["categories"],
+                                                 "next_step": status["next_step"], **kept}}
+                if not status.get("screen_open"):
+                    return {"ok": True, "data": {"said": said, "meeting_over": True, **kept}}
+                read_page()
+                press("\u2502 Okay")
+            raise RuntimeError("the dialogue did not reach a request page; finish it in the browser view")
+        if not status.get("screen_open"):
+            raise RuntimeError("the meeting screen is not open")
+        requested = status.get("requested") or []
+        if status.get("taking_requests"):
+            press("Done")
+        for _ in range(8):
+            if not data("diplomacy.status").get("screen_open"):
+                return {"ok": True, "data": {"said": said, "requested": requested, "meeting_over": True}}
+            read_page()
+            press("\u2502 Okay")
+        raise RuntimeError("the meeting did not end; finish it in the browser view")
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc), "data": {"said": said, **kept}}
+
+
 def run_petition_macro(container: str, args: dict) -> dict:
     """Answer one petition with the Petitions screen's own buttons."""
     def data(opname: str, opargs: dict | None = None) -> dict:
@@ -705,6 +812,9 @@ def invoke(argv: list | None = None) -> tuple:
             response.setdefault("op", op)
         elif op == "zone.assign_role_ui":
             response = run_role_macro(container, args)
+        elif op in ("diplomacy.meet_ui", "diplomacy.finish_ui"):
+            response = run_meeting_macro(container, op)
+            response.setdefault("op", op)
         elif op == "petitions.answer_ui":
             response = run_petition_macro(container, args)
             response.setdefault("op", op)

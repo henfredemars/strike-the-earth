@@ -105,8 +105,8 @@ section of `commands.md`). Trade through those commands, not by clicking the scr
 - `no finished trade depot`: build one now; merchants wait only some weeks.
 - Broker never arrives: they are busy (often a meeting). Appoint someone else:
   `nobles.vacate position=BROKER`, then `nobles.assign`.
-- A diplomat meets your expedition leader or mayor. Keep them free: give them an office,
-  and make someone else the broker, or the meeting can fail ("a diplomat ... has left
+- A diplomat meets your expedition leader or mayor. Keep them free: make someone else
+  the broker, or the meeting can fail ("a diplomat ... has left
   unhappy") or the broker never reaches the depot.
-- If a meeting screen opens, read it (`ui.text`) and click through it (`ui.click`). That is
-  also where to ask for goods for next year. No command does this yet.
+- A meeting that is ready waits behind a DIPLOMACY box and does not open by itself:
+  `diplomacy.meet_ui` (commands: the outpost liaison).
