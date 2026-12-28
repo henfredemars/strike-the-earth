@@ -912,7 +912,10 @@ def test_squad_orders():
                        "then best=u end end print(best.id)"))
     said = call("military.kill", {"squad_id": sid, "unit_id": pet}, expect_ok=False)
     assert "own animals" in said["error"], said
-    # turned wild (a test-only edit), the same animal is a fair target and the soldier goes for it
+    # turned wild (a test-only edit), the same animal is a fair target and the soldier goes for it.
+    # A timid dwarf with no training runs from it instead, so (test-only) give this one Discipline.
+    lua_line(f"require('utils').insert_or_update(df.unit.find({soldier}).status.current_soul.skills, "
+             "{new=true, id=df.job_skill.DISCIPLINE, rating=5}, 'id'); print('ok')")
     lua_line(f"local u=df.unit.find({pet}); u.flags1.tame=false; u.civ_id=-1; "
              "u.training_level=df.animal_training_level.WildUntamed; print('ok')")
     given = call("military.kill", {"squad_id": sid, "unit_id": pet})["data"]["order"]
@@ -922,7 +925,7 @@ def test_squad_orders():
                         "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
         goal = lua_line(f"local g=df.unit.find({soldier}).path.goal; print(df.unit_path_goal[g])")
         # walking over, charging, or already there and landing blows
-        if goal in ("ChaseOpponent", "ChargeAttack") or lua_line(
+        if goal in ("ChaseOpponent", "ChaseOpponentFlood", "ChargeAttack") or lua_line(
                 f"local u=df.unit.find({pet}); print(dfhack.units.isDead(u) or #u.body.wounds > 0)") == "true":
             break
     else:

@@ -176,6 +176,9 @@ bin/dfctl military.cancel_orders squad_id=SQUAD         # send them back to thei
 Station unarmed recruits inside, never out to meet an enemy. A merchant or visitor needs
 `force=true`, and killing one can start a war. Soldiers won't kill the fort's own animals.
 
+A timid, untrained soldier runs away instead of attacking, even armed. Pick brave ones
+(`units.profile`) or train them first: some Discipline is enough to hold them.
+
 Avoid `replace=true` and never leave out `unit_ids` on presets: they wipe labors or
 change everybody. Never turn `MINE` off on a miner; they drop the pick.
 
