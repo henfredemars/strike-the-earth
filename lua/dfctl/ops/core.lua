@@ -656,16 +656,26 @@ M["core.clear_announcements"] = function(args, ctx)
         return n
     end
     local matched_alert_ids = count_alert_matches()
+    -- An alert with no ids left still shows its button, so it has to go too.
+    local function is_empty(a)
+        return #a.announcement_id == 0 and #a.report_unid == 0
+    end
+    local empty_alerts = 0
+    if alerts then
+        for i = 0, #alerts - 1 do
+            if is_empty(alerts[i]) then empty_alerts = empty_alerts + 1 end
+        end
+    end
     local total_alert_ids = 0
     if alerts then
         for i = 0, #alerts - 1 do
             total_alert_ids = total_alert_ids + #alerts[i].announcement_id + #alerts[i].report_unid
         end
     end
-    if #matched == 0 and matched_alert_ids == 0 and not want_all then
+    if #matched == 0 and matched_alert_ids == 0 and empty_alerts == 0 and not want_all then
         return {
             removed = 0, removed_announcements = 0, removed_reports = 0,
-            removed_alert_ids = 0, removed_alert_button_ids = 0,
+            removed_alert_ids = 0, removed_alert_button_ids = 0, removed_alerts = 0,
             remaining = #ann + (reports and #reports or 0),
             remaining_announcements = #ann, remaining_reports = reports and #reports or 0,
             remaining_alert_ids = total_alert_ids, cleared = {}, dry_run = dry,
@@ -729,6 +739,17 @@ M["core.clear_announcements"] = function(args, ctx)
                 + #a.announcement_id + #a.report_unid
         end
     end
+    local removed_alerts = 0
+    if alerts then
+        for i = #alerts - 1, 0, -1 do
+            local a = alerts[i]
+            if is_empty(a) then
+                alerts:erase(i)
+                a:delete()
+                removed_alerts = removed_alerts + 1
+            end
+        end
+    end
     local removed_alert_button_ids = 0
     if alert_buttons then
         for j = #alert_buttons - 1, 0, -1 do
@@ -745,6 +766,7 @@ M["core.clear_announcements"] = function(args, ctx)
         removed_reports = nr,
         removed_alert_ids = removed_alert_ids,
         removed_alert_button_ids = removed_alert_button_ids,
+        removed_alerts = removed_alerts,
         remaining = #ann + (reports and #reports or 0),
         remaining_announcements = #ann,
         remaining_reports = reports and #reports or 0,

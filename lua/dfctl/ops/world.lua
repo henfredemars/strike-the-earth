@@ -108,6 +108,16 @@ local function bounds_from_args(args)
            { x = cx + r, y = cy + r, z = cz }
 end
 
+-- Looking at an area takes the camera there, so whoever is watching sees what
+-- the agent sees. auto_reveal=false leaves it where it is.
+local function look_at(args, p1, p2)
+    util.auto_reveal(args, {
+        x = math.floor((p1.x + p2.x) / 2),
+        y = math.floor((p1.y + p2.y) / 2),
+        z = p1.z,
+    })
+end
+
 M["world.tile"] = function(args, ctx)
     local okf, errf = util.require_map()
     if not okf then return nil, errf end
@@ -115,6 +125,7 @@ M["world.tile"] = function(args, ctx)
     if not p then return nil, err end
     local okp, errp = util.require_tile(p, 'tile')
     if not okp then return nil, errp end
+    look_at(args, p, p)
     local info = tile_info(p)
     info.pos = { x = p.x, y = p.y, z = p.z }
     local okblk, blk = pcall(dfhack.maps.getTileBlock, p)
@@ -193,6 +204,7 @@ M["world.map"] = function(args, ctx)
     if width > 100 or height > 100 then
         return nil, ('map area too large (%dx%d; limit 100x100)'):format(width, height)
     end
+    look_at(args, p1, p2)
     local citizens = {}
     for _, u in ipairs(dfhack.units.getCitizens()) do
         if u.pos.z == p1.z then citizens[u.pos.x .. ',' .. u.pos.y] = true end
@@ -243,6 +255,7 @@ M["world.scan"] = function(args, ctx)
         return nil, 'unknown find category: ' .. tostring(want)
             .. ' (choices: tree, sapling, shrub, wall, floor, ramp, stairs, fortification, boulder, soil, stone, mineral, open, other, liquid, unrevealed)'
     end
+    look_at(args, p1, p2)
     local counts, samples = {}, {}
     local sample_limit, sle = util.integer(args.sample_limit or 20, 'sample_limit', { min = 0, max = 100000 })
     if not sample_limit then return nil, sle end
@@ -358,6 +371,11 @@ M["world.find_spot"] = function(args, ctx)
         end
     end
     if best then
+        look_at(args, best, { x = best.x + width - 1, y = best.y + height - 1 })
+    else
+        look_at(args, p1, p2)
+    end
+    if best then
         return { found = true, reachable = check_reach or nil, x = best.x, y = best.y, z = best.z,
                  width = width, height = height, scanned = scanned, reachability_checked = check_reach }
     end
@@ -467,11 +485,11 @@ M["world.depot_access"] = function(args, ctx)
 end
 
 M._meta = {
-    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone", params = { "x", "y", "z" } },
-    ["world.map"] = { read = true, description = "Draw one z-level rectangle as text with a legend (max 100x100); unrevealed tiles show as ?", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius" } },
-    ["world.scan"] = { read = true, description = "Scan a map region for terrain/feature counts and sample positions", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "find" } },
+    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone", params = { "x", "y", "z", "auto_reveal" } },
+    ["world.map"] = { read = true, description = "Draw one z-level rectangle as text with a legend (max 100x100); unrevealed tiles show as ?", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "auto_reveal" } },
+    ["world.scan"] = { read = true, description = "Scan a map region for terrain/feature counts and sample positions", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "find", "auto_reveal" } },
     ["world.reachable"] = { read = true, description = "Check whether citizens can path to a tile (or adjacent tile)", params = { "x", "y", "z" } },
-    ["world.find_spot"] = { read = true, description = "Find a clear reachable floor rectangle (no buildings/stockpiles/liquid) in bounds; 1x1 may be inside a zone, larger areas not unless allow_zones=true; when none, rejected counts why", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "width=1", "height=1", "check_reachability=true", "allow_zones" } },
+    ["world.find_spot"] = { read = true, description = "Find a clear reachable floor rectangle (no buildings/stockpiles/liquid) in bounds; 1x1 may be inside a zone, larger areas not unless allow_zones=true; when none, rejected counts why", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "width=1", "height=1", "check_reachability=true", "allow_zones", "auto_reveal" } },
     ["world.aquifer"] = { read = false, description = "List or drain aquifer tiles in a bounded region (or all=true map-wide) with DFHack aquifer command; supports dry_run", params = { "action=list|drain", "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "all=false", "dry_run=false" } },
     ["world.depot_access"] = { read = true, description = "Query DFHack pathable plugin for Trade Depot accessibility by wagons (3-wide route from map edge) and pack animals", params = {} },
 }

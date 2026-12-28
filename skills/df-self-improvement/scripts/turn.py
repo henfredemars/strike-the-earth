@@ -79,7 +79,7 @@ def guarded(op, args):
     return op.startswith(GUARDED) or (op == "designate.rect" and args.get("mode") == "clear")
 
 
-GOAL_STALE = 84       # game days (a season) before the report asks if the goal still holds
+GOAL_STALE = 56       # game days (two months) before the report asks if the goal still holds
 
 
 def summary(parsed, days):
@@ -125,10 +125,15 @@ def goal_line(note):
     if not note.get("goal"):
         return 'GOAL: none set. Say what you are aiming for with a step: goal <a few words>'
     days = note.get("goal_age_days") or 0
-    text = f"GOAL: {note['goal']} (set {days} days ago)"
-    if days >= GOAL_STALE:
-        text += ". Still true? Restate or change it with a goal step"
-    return text
+    return f"GOAL: {note['goal']} (set {days} days ago)"
+
+
+def stale_goal(note):
+    """What to do about a goal that has stood too long, or None."""
+    days = note.get("goal_age_days") or 0
+    if note.get("goal") and days >= GOAL_STALE:
+        return f"your goal is {days} days old: restate or change it with a step: goal <a few words>"
+    return None
 
 
 class Stop(Exception):
@@ -378,7 +383,7 @@ class Turn:
             if b is None:
                 # a finished construction stops being a building and becomes the tile
                 if made.get("type") == "Construction":
-                    if self.need("world.tile", made["pos"])["data"]["type"].startswith("Constructed"):
+                    if self.need("world.tile", {**made["pos"], "auto_reveal": False})["data"]["type"].startswith("Constructed"):
                         return True
                 raise Unfinished(f"building {made['id']} was cancelled or removed")
             return b["build_stage"] >= b["max_build_stage"]
@@ -688,7 +693,7 @@ def stone_lines(s):
     return []
 
 
-def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {})):
+def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}), stale=None):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
     print(f"\nNOW  year {d['year']} month {d['month']} day {d['day']} "
@@ -722,6 +727,8 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     if trade:
         todo.append(trade)
     todo += found
+    if stale:
+        todo.append(stale)
     if s1["drinks_units"] < LOW_DRINK * pop:
         todo.append(f"drink is low ({s1['drinks_units']} for {pop} dwarves)")
     if s1["food_units_total"] < LOW_FOOD * pop:
@@ -899,7 +906,7 @@ def main():
     try:
         after, notices = turn.look()
         report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line(),
-               (noticed, turn.attention()))
+               (noticed, turn.attention()), stale_goal(note))
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")

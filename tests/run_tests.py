@@ -540,9 +540,11 @@ def test_build_and_jobs():
     fp_b = next(b for b in fp_list if b["id"] == fp["id"])
     assert fp_b.get("crops") and fp_b["crops"][1], fp_b
     x, y = find_spot(1, 1)
+    call("test.create_item", {"item": "BED", "material": "PLANT:OAK:WOOD"})
     bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
     assert bed["type"] == "Bed" and bed["jobs"] >= 1, bed
     x, y = find_spot(1, 1)
+    call("test.create_item", {"item": "DOOR", "material": "PLANT:OAK:WOOD"})
     door = call("build.furniture", {"type": "Door", "x": x, "y": y, "z": z})["data"]
     assert door["type"] == "Door", door
     locked = call("build.lock_door", {"id": door["id"], "locked": True})["data"]
@@ -635,6 +637,7 @@ def test_build_and_jobs():
     call("jobs.cancel", {"id": tadd["jobs"][0]["id"]})
     call("build.remove", {"id": mech["id"]})
     x, y = find_spot(1, 1)
+    call("test.create_item", {"item": "TRACTION_BENCH", "material": "PLANT:OAK:WOOD"})
     tbench = call("build.furniture", {"type": "TractionBench", "x": x, "y": y, "z": z})["data"]
     assert tbench["type"] == "TractionBench" and tbench["jobs"] >= 1, tbench
     call("build.remove", {"id": tbench["id"]})
@@ -1812,6 +1815,63 @@ def test_designate_progress():
     assert not call("designate.progress", {"x1": 1}, expect_ok=False)["ok"]
 
 
+def test_looks_and_alerts():
+    """A look takes the camera along; a cleared notice takes its alert button with it."""
+    z = ov_z()
+
+    def view():
+        return call("core.status")["data"]["map_view"]
+
+    for op, args in (("world.tile", {"x": 20, "y": 20, "z": z}),
+                     ("world.map", {"x": 60, "y": 60, "z": z, "radius": 5}),
+                     ("world.scan", {"x": 20, "y": 60, "z": z, "radius": 5}),
+                     ("world.find_spot", {"x": 60, "y": 20, "z": z, "radius": 5})):
+        call("ui.reveal", {"x": 100, "y": 100, "z": z, "center": True})
+        before = view()
+        call(op, {**args, "auto_reveal": False})
+        assert view() == before, (op, "moved with auto_reveal off")
+        call(op, args)
+        assert view() != before, (op, "did not move the camera")
+
+    empty = ("local n=0 for _,a in ipairs(df.global.world.status.announcement_alert) do "
+             "if #a.announcement_id+#a.report_unid==0 then n=n+1 end end print(n)")
+    call("test.announce", {"text": "A test notice to clear."})
+    mine = [a["id"] for a in call("core.announcements", {"limit": 200})["data"]["announcements"]
+            if "test notice to clear" in a["text"]]
+    cleared = call("core.clear_announcements", {"ids": mine})["data"]
+    assert cleared["removed"] and lua_line(empty) == "0", cleared
+    call("core.clear_announcements", {"all": True})
+    assert lua_line("print(#df.global.world.status.announcement_alert)") == "0"
+
+
+def test_furniture_needs_an_item():
+    """Placing more furniture than the fort has is refused, not left to be cancelled."""
+    z = ov_z()
+
+    def place():
+        x, y = find_spot(1, 1)
+        return cli([DFCTL, "--profile", PROFILE, "build.furniture",
+                    json.dumps({"type": "Slab", "x": x, "y": y, "z": z})])
+
+    placed = []
+    try:
+        for _ in range(20):   # use up whatever slabs there are
+            r = json.loads(place().stdout)
+            if not r["ok"]:
+                break
+            placed.append(r["data"]["id"])
+        assert "no free item for a Slab" in r["error"], r
+        call("test.create_item", {"item": "SLAB", "material": "INORGANIC:GRANITE"})
+        r = json.loads(place().stdout)
+        assert r["ok"], r
+        placed.append(r["data"]["id"])
+        again = json.loads(place().stdout)
+        assert "1 placement(s)" in again["error"] or "already waiting" in again["error"], again
+    finally:
+        for i in placed:
+            call("build.remove", {"id": i})
+
+
 def supplies():
     return call("fort.vitals")["data"]["supplies"]
 
@@ -2119,6 +2179,8 @@ def main() -> int:
         ("basic orders", test_basic_orders),
         ("long turn", test_long_turn),
         ("plan drawings", test_plan),
+        ("looks and alerts", test_looks_and_alerts),
+        ("furniture needs an item", test_furniture_needs_an_item),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]

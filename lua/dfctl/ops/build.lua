@@ -381,6 +381,42 @@ M["build.farm_plot"] = function(args, ctx)
     return out
 end
 
+-- A player can only place furniture the fort has. DF accepts the placement
+-- anyway, then cancels it when a dwarf finds nothing to install. Returns why
+-- this one would be cancelled, or nil.
+local function nothing_to_place(btype, type_name)
+    local ok, filters = pcall(dfhack.buildings.getFiltersByType, {}, btype, -1, -1)
+    local f = ok and filters and filters[1]
+    if not f or not f.item_type or f.item_type < 0 then return nil end   -- no one item type: cannot tell
+    local function right_kind(item)
+        if item:getType() ~= f.item_type then return false end
+        if not f.has_tool_use then return true end
+        for _, use in ipairs(item.subtype.tool_use) do
+            if use == f.has_tool_use then return true end
+        end
+        return false
+    end
+    local free = 0
+    for _, item in ipairs(df.global.world.items.all) do
+        local g = item.flags
+        if right_kind(item) and not (g.forbid or g.trader or g.in_building or g.in_job or g.construction
+                or g.removed or g.garbage_collect or g.dump or g.hostile or g.on_fire or g.rotten) then
+            free = free + item:getStackSize()
+        end
+    end
+    local need, waiting = f.quantity and f.quantity > 0 and f.quantity or 1, 0
+    for _, b in ipairs(df.global.world.buildings.all) do
+        if b:getType() == btype and b:getBuildStage() < b:getMaxBuildStage()
+                and (#b.jobs == 0 or #b.jobs[0].items == 0) then
+            waiting = waiting + 1
+        end
+    end
+    if free - waiting * need >= need then return nil end
+    return ('no free item for a %s: %d unclaimed, %d placement(s) already waiting for one. Make it first '
+        .. '(workshop.add_job or workorder.add) and wait, or draw it in a plan (plan.apply), which orders it')
+        :format(type_name, free, waiting)
+end
+
 M["build.furniture"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -394,6 +430,11 @@ M["build.furniture"] = function(args, ctx)
     if btype == nil then return nil, 'building type not available: ' .. type_name end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
+    -- plan.apply hands its placements to buildingplan, which waits for the item
+    if not ctx.will_wait then
+        local why = nothing_to_place(btype, type_name)
+        if why then return nil, why end
+    end
     local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, {
         type = btype, pos = pos, width = 1, height = 1,
     })
@@ -747,7 +788,7 @@ M._meta = {
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name" } },
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id" } },
-    ["build.furniture"] = { read = false, description = "Place furniture/doors/traps (player construction job requiring the item)", params = { "type", "x", "y", "z" } },
+    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind; refused otherwise)", params = { "type", "x", "y", "z" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
     ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },

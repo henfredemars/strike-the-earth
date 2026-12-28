@@ -30,6 +30,10 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
   military. Leave only the defended entrance on the surface.
 - A general stockpile dug early, away from the entrance, gets goods inside fast.
 - Keep workshops near the stockpiles that feed them.
+- Plan the entrance before the first dig and dig it first: the stairwell goes at
+  its inner end, and the depot inside. Bridges and barracks can follow, if room is
+  left for them. Only on a very hostile site dig a temporary way down first, get
+  underground, and then build the entrance.
 - Entrance, from outside in: drawbridge (raises to block), at least 20 tiles of
   3-wide hallway (a turn helps), a second "airlock" drawbridge, large barracks,
   trade depot, then a central stairwell. Most forts are planned around that

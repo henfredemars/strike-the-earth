@@ -87,6 +87,7 @@ that size nearby: dig one, or search with a larger `radius`.
 
 ```bash
 bin/dfctl build.workshop type=Craftsdwarfs x=X y=Y z=Z
+# the item must exist and be unclaimed, or it is refused (plan.apply orders its own)
 bin/dfctl build.furniture type=Bed x=X y=Y z=Z       # Table Chair Door Coffin...
 bin/dfctl build.construction type=Wall x=X y=Y z=Z   # Floor Ramp ...
 bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3 crop="plump helmet"
@@ -315,12 +316,12 @@ build.furniture type=Bed x=X+2 y=Y z=Z
 top, on the surface, is a `downstair`. (A plain `upstair` can't be extended, and is
 only needed when *building* stairs up into open air.) One command marks a whole column.
 
-**Go deeper for stone** (tested). The top levels are often soil. `X Y Z` is the top
-of the stairs, on the surface:
+**Go deeper for stone** (tested). The top levels are often soil. `X Y` is the top tile
+of your stairs and `Z` the surface level:
 
 ```
 world.aquifer action=drain all=true
-s = designate.rect mode=updownstair x1=X y1=Y z1=Z-6 x2=X y2=Y+1 z2=Z-1 priority=1
+s = designate.rect mode=updownstair x1=X y1=Y z1=Z-6 x2=X y2=Y+1 z2=Z-2 priority=1
 wait days=4 for=$s
 ```
 
@@ -330,19 +331,47 @@ and check `items.list type=BOULDER`. No boulders means it is still soil: go lowe
 **Water:** `world.aquifer action=list all=true` shows what is left, by level. A dig
 that warns `AQUIFER` holds time: drain, and resend the waits.
 
-**A new fort: the first three turns** (tested). Run `bin/dfctl units.list` for a
-dwarf's `position` (x, y, z), then
-`bin/dfctl world.find_spot x=.. y=.. z=.. radius=20 width=3 height=3` for a clear
-spot `X Y Z`. `Z-1` is one level down. Do the sums yourself and type numbers.
+**A new fort: the first three turns.** Run `bin/dfctl units.list` for a dwarf's
+`position` (x, y, z). `Z-1` is one level down. Do the sums yourself and type numbers.
 
 First add a second miner (there are spare picks). Pick someone with no farming,
 wood or other key skill from `bin/dfctl units.roster`, then:
 `bin/dfctl units.assign_work_detail detail=Miners unit_id=UNIT`
 
-Turn 1: wood, then stairs. A room can only be marked once something dug touches
-it, so the stairs go first. Hunting and fishing are turned off because those
+**Plan the entrance before you dig anything.** The stairwell goes at its inner end,
+and a stairwell dug first cannot be moved. The layout is your choice; it must:
+
+- go down from the surface by a ramp 3 wide (wagons cannot use stairs);
+- run underground, 3 wide, as the only way in, with length enough to add a
+  drawbridge and traps later (`curriculum.md`, Stage 2);
+- hold the 5x5 trade depot inside;
+- put the stairwell behind the depot, with room beyond it for the fort.
+
+Some ideas. Take one, change it or do better, and fit it to the ground you have:
+
+- **Straight:** ramp, a tunnel about 10 long, the depot as a hall, stairs just past
+  it. Quickest to dig (tried: wagons get in).
+- **Dog-leg:** turn the tunnel once or twice, so attackers cannot shoot down it and
+  the turn can take traps.
+- **Gatehouse:** a room beside the tunnel near the way in, for a barracks or ambush.
+- **Long haul:** widen the tunnel to 5 where a general stockpile can sit beside it.
+
+Say in `notes/EXPANSION_PLAN.md` which you chose and why.
+
+How the digging works: `designate.rect mode=channel` on surface tiles (`z=Z`)
+removes their floor and leaves a ramp on the level below. Dig the rest at `Z-1`,
+with `designate.rect` or your own drawing (`plan.check`, `plan.apply`: see "Your
+own design"). A dig can only be marked once something dug or open touches it,
+hence the order: ramp, tunnel, stairs, rooms.
+
+**Only if the site is very hostile** (enemies or dangerous beasts already about):
+dig stairs straight down as a temporary way in, get everyone below, then build the
+real entrance and seal the temporary one (`build.construction type=Floor`).
+
+Turn 1: wood, then the entrance. Hunting and fishing are turned off because those
 dwarves wander outside alone. Draining every aquifer first (allowed) means no dig
-can flood; surface water stays.
+can flood; surface water stays. Replace each `...` with your own design; `X Y` is
+then the top tile of your stairs, at `Z-1`.
 
 ```
 world.aquifer action=drain all=true
@@ -350,12 +379,21 @@ units.set_work_detail_mode detail=Hunters mode=NobodyDoesThis
 units.set_work_detail_mode detail=Fisherdwarves mode=NobodyDoesThis
 build.remove id=0
 designate.trees count=10
-designate.rect mode=downstair x=X y=Y z=Z width=1 height=2 priority=1
+ramp = designate.rect mode=channel x=... y=... z=Z width=... height=... priority=1
+wait days=3 for=$ramp
+tunnel = designate.rect mode=mine x=... y=... z=Z-1 width=... height=... priority=1
+wait days=4 for=$tunnel
 stairs = designate.rect mode=updownstair x=X y=Y z=Z-1 width=1 height=2 priority=1
-wait days=6 for=$stairs
+wait days=3 for=$stairs
 room = designate.rect mode=mine x=X+1 y=Y-3 z=Z-1 width=7 height=7 priority=2
-wait days=4 for=$room
 ```
+
+Once the depot's 5x5 is dug out (not just marked), `build.trade_depot x=.. y=.. z=Z-1`
+at its top-left tile, then check `world.depot_access` says `wagons: true`.
+
+`turn.py` takes at most 6 days at once; resend what it lists as NOT DONE. The room
+positions in turns 2 and 3 assume the fort spreads east of the stairs; move them
+to suit your design.
 
 Turn 2: farm (needs soil), still, carpenter, storage, dormitory dig. A workshop
 queue holds 10 jobs. Barrels come before brewing: the starting ones are full.

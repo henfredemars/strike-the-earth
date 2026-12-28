@@ -619,7 +619,9 @@ M["plan.apply"] = function(args, ctx)
                     result, err = build['build.trap'](a, ctx)
                 else
                     a.type = it.type
+                    ctx.will_wait = true
                     result, err = build['build.furniture'](a, ctx)
+                    ctx.will_wait = nil
                 end
                 if result then
                     placed = placed + 1

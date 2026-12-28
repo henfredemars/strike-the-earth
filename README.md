@@ -21,6 +21,7 @@ its description.
   unpastured animals, zones left switched off and more.
 - Notices and reports, jobs, buildings, units, items, stockpiles and zones.
 - The map as text, and why a job, item or building is stuck (`jobs.explain`).
+- The camera follows what the agent looks at or changes, for whoever is watching.
 
 **Manage the fort**
 

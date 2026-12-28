@@ -23,6 +23,10 @@ tick off what is left. The top layers are often soil: farm there, and then go
 deeper for the stone that crafts and dining furniture need (`commands.md`, "Go deeper
 for stone").
 
+- [ ] Entrance planned **before the first dig** and dug first, with the stairwell at
+      its inner end (`commands.md`, "A new fort"). Very hostile site only: a temporary
+      stair down first, the real entrance straight after
+- [ ] Trade depot inside the entrance
 - [ ] Wagon taken apart (`build.remove`) for wood
 - [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners
 - [ ] Refuse stockpile outside, 5x5, away from the door
@@ -45,21 +49,22 @@ for stone").
 **Killers:** farm with no crop, no empty barrels, everything left on the surface.
 **Wiki:** Quickstart guide, Farming, Brewing, Work orders, Stockpile
 
-## Stage 2: Entrance, migrants, first caravan
+## Stage 2: Defend the entrance, migrants, first caravan
 
 - [ ] Before the second and third seasons: spare beds. The first two waves of
       migrants bring about 5-15 each
 - [ ] Stone-fall or cage traps in the entry hall (`build.trap type=StoneFallTrap`,
       needs mechanisms). Never on the wagon route: traps block wagons
-- [ ] Entrance 3 tiles wide, **ramps not stairs** (wagons can't use stairs)
+- [ ] The entrance from Stage 1 is still 3 wide with **ramps, not stairs** (wagons
+      can't use stairs)
 - [ ] One entrance only. Doors can be locked (`build.lock_door`) but some monsters break
       them; a raised bridge they cannot
 - [ ] Two drawbridges about 20 tiles apart, linked to clearly named levers, tested
-- [ ] Order from outside in: bridge, hall, bridge, barracks, depot, 3x3 stairs
+- [ ] Finished, from outside in: ramp, bridge, hall, bridge, barracks, depot, stairs
 - [ ] Civilian-alert burrow covers all safe rooms, with **nobody assigned** to it
 - [ ] Beds, food and drink for **double** your population before migrants arrive
 - [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules)
-- [ ] Trade depot; `world.depot_access` says `wagons: true`; broker assigned
+- [ ] `world.depot_access` says `wagons: true`; broker assigned
 - [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
       metal bars, cloth and food. Start with `bin/dfctl trade.status`
 - [ ] Two miners, two or more Craftsdwarfs workshops, spare picks

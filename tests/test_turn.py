@@ -323,7 +323,9 @@ def the_turn_is_summed_up_and_the_goal_asked_for():
     assert turn.summary([(None, "fort.vitals", {})], 0) == ""
     assert "none set" in turn.goal_line({})
     assert turn.goal_line({"goal": "beds", "goal_age_days": 2}) == "GOAL: beds (set 2 days ago)"
-    assert "Still true?" in turn.goal_line({"goal": "beds", "goal_age_days": 90})
+    assert turn.stale_goal({"goal": "beds", "goal_age_days": 55}) is None
+    assert "56 days old" in turn.stale_goal({"goal": "beds", "goal_age_days": 56})
+    assert turn.stale_goal({"goal_age_days": 90}) is None
 
 
 def a_standing_squad_order_is_said():
