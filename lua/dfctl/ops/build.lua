@@ -423,6 +423,7 @@ M["build.furniture"] = function(args, ctx)
     local pos, e = util.pos(args)
     if not pos then return nil, e end
     local type_name = tostring(args.type or '')
+    type_name = ({ Chest = 'Box', Coffer = 'Box' })[type_name] or type_name
     if not FURNITURE[type_name] then
         return nil, 'unknown/unsupported furniture type: ' .. type_name .. '; choices: ' .. table.concat(util.sorted_keys(FURNITURE), ', ')
     end

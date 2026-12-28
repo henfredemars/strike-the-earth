@@ -267,7 +267,10 @@ M["military.assign"] = function(args, ctx)
     end
     local u = util.unit_by_id(uid)
     if not u then return nil, 'no unit with id ' .. uid end
-    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen' end
+    if not dfhack.units.isCitizen(u) then
+        return nil, 'unit ' .. uid .. ' is not a citizen' .. (dfhack.units.isResident(u)
+            and ' (a resident: listed with citizens, but only citizens can serve)' or '')
+    end
     if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
     local s = find_squad(sid)
     if not s then return nil, 'no fort squad with id ' .. sid end
@@ -477,7 +480,10 @@ M["military.equip"] = function(args, ctx)
     local replace, rpe = util.bool_arg(args.replace, 'replace', false); if replace == nil then return nil, rpe end
     local u = util.unit_by_id(uid)
     if not u then return nil, 'no unit with id ' .. uid end
-    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen' end
+    if not dfhack.units.isCitizen(u) then
+        return nil, 'unit ' .. uid .. ' is not a citizen' .. (dfhack.units.isResident(u)
+            and ' (a resident: listed with citizens, but only citizens can serve)' or '')
+    end
     if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
     local sid = u.military and u.military.squad_id or -1
     if sid == nil or sid < 0 then return nil, 'unit ' .. uid .. ' is not in a squad' end

@@ -9,6 +9,10 @@ The game and DFHack are **not** included: `bin/df-fetch` downloads them from the
 publishers and checks them against `vendor/SHA256SUMS`. They have their own
 licenses. The MIT `LICENSE` covers this repository only.
 
+![The agent's goal note on the game screen, above a dining hall, workshops and a row of bedrooms](docs/images/agent-goal.png)
+
+*DeepSeek V4.1 Flash's own goal, shown over the fort it was building.*
+
 ## Harness features
 
 What an agent can see and do: `bin/dfctl core.catalog` lists every operation with
@@ -215,4 +219,17 @@ version change: `military.squad_create` can only succeed once per world.
 - Trading and petitions still depend on clicking the screen in places.
 - Stockpiles can be edited by category preset only.
 - Some of the game's forced-pause popups need the browser view.
+- No commands for the outpost liaison's meeting, so the agent cannot ask for goods
+  on next year's caravan. On a test copy the meeting stayed pending and its screen
+  never opened, so there was nothing to build against. The turn report and
+  troubleshooting now say how to keep the leader free for it.
+- No command appoints a priest (`zone.assign_role_ui` covers location staff).
+- Never tried against a real case: a temple dedicated with `zone.create petition=ID`,
+  and the promised temple or guildhall entries in `petitions.list`.
+- `world.depot_access` missed a bridge blocking the way (reported in Run 3, not
+  yet checked).
+- `tests/run_tests.py "trade"` fails on the current test world: no depot gets built
+  and the caravan never arrives. The last commit fails the same way.
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
+- Last, after the items above: a pass for code quality, simplification and
+  readability.

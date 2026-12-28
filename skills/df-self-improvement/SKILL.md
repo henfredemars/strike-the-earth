@@ -42,7 +42,8 @@ wrong one), and run `bin/dfctl core.status` to see where the game really is.
 1. `bin/df-up && bin/df-open` (loads the latest save, paused).
    If it prints `no saves found`, there is no fort yet. Make one:
    `python3 tests/create_test_fort.py --main` (a few minutes; despite its name,
-   `--main` makes the real fort). Then start at stage 1 of the curriculum.
+   `--main` makes the real fort). To choose the site yourself, as you normally
+   should, follow `reference/embark.md`. Then start at stage 1 of the curriculum.
 2. `mkdir -p notes && cp -n docs/templates/* notes/`, then `head -60 notes/EXPANSION_PLAN.md` for where the fort stands and what is next.
    Notes go stale: if they disagree with the game, trust the game.
 3. `bin/dfctl fort.status` for the full picture (long; once per session or season).
@@ -209,6 +210,7 @@ keep costing you time. Then follow `reference/tool-building.md`.
 | --- | --- |
 | `reference/commands.md` | You need a command, or want to draw a room or entrance (`plan.check`, `plan.apply`) |
 | `reference/troubleshooting.md` | Something isn't happening, or a job was cancelled |
+| `reference/embark.md` | A new fort: where to settle |
 | `reference/curriculum.md` | You need the next goal (read one stage) |
 | `reference/industry.md` | You want to make something and need the chain and job names |
 | `reference/tool-building.md` | You are changing `dfctl` itself |

@@ -30,7 +30,8 @@ where possible.
 ## Food and drink
 
 - **Cooking destroys seeds.** While stocks are thin, don't cook seeds or crop
-  plants, and keep a reserve of seeds for each crop.
+  plants (`kitchen.set_cooking what=crops cook=false`), and keep a reserve of seeds
+  for each crop.
 - Brewing needs an unrotten fermentable item and an empty barrel or pot. Many
   wild leaves and fruits don't ferment. Plants and fruits are separate recipes.
 - Trust `fort.vitals.supplies` and `items.list owned_only=true`. Unsold caravan

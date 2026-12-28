@@ -524,6 +524,7 @@ def test_build_and_jobs():
     assert add["added"] == 1 and add["job_type"] == "MakeBarrel", add
     assert add.get("preflight") and "ready" in add["preflight"], add
     made_id = add["jobs"][0]["id"]
+    assert "unknown" not in add["jobs"][0]["label"].lower(), add
     assert made_id in {j["id"] for j in call("jobs.list", {"building_id": w["id"]})["data"]["jobs"]}
     mdetail = call("jobs.detail", {"id": made_id})["data"]
     assert mdetail["required_items"], mdetail
@@ -632,6 +633,9 @@ def test_build_and_jobs():
     reqs = [f["required"] for f in tpf["filters"]]
     assert any("TABLE" in r for r in reqs) and any("TRAPPARTS" in r for r in reqs) and any("CHAIN" in r for r in reqs), reqs
     tadd = call("workshop.add_job", {"building_id": mech["id"], "job": "construct traction bench"})["data"]
+    mmech = call("workshop.add_job", {"building_id": mech["id"], "job": "construct mechanisms"})["data"]["jobs"][0]
+    assert "rock" in mmech["label"].lower() and "unknown" not in mmech["label"].lower(), mmech
+    call("jobs.cancel", {"id": mmech["id"]})
     tdetail = call("jobs.detail", {"id": tadd["jobs"][0]["id"]})["data"]
     assert any(it.get("item_type") == "TRAPPARTS" for it in tdetail["required_items"]), tdetail
     call("jobs.cancel", {"id": tadd["jobs"][0]["id"]})
@@ -1844,6 +1848,48 @@ def test_looks_and_alerts():
     assert lua_line("print(#df.global.world.status.announcement_alert)") == "0"
 
 
+def test_kitchen_nobles_locations():
+    """Cooking bans, mandates, the Rooms tab and what locations are worth."""
+    call("test.create_item", {"item": "PLANT:MUSHROOM_HELMET_PLUMP:STRUCTURAL",
+                              "material": "PLANT:MUSHROOM_HELMET_PLUMP:STRUCTURAL"})
+
+    def helmets():
+        rows = call("kitchen.list")["data"]["ingredients"]
+        return next(r for r in rows if "plump helmet" in r["name"] and r["type"] == "PLANT")
+
+    call("kitchen.set_cooking", {"what": "plump helmet", "cook": True})
+    assert helmets()["cook"] and helmets()["gives_seed"], helmets()
+    changed = call("kitchen.set_cooking", {"what": "crops", "cook": False})["data"]["changed"]
+    assert changed and not helmets()["cook"], changed
+    assert call("kitchen.set_cooking", {"what": "no such thing", "cook": False}, expect_ok=False)
+
+    before = len(call("nobles.demands")["data"]["mandates"])
+    call("test.create_mandate")
+    mandates = call("nobles.demands")["data"]["mandates"]
+    assert len(mandates) == before + 1 and mandates[-1]["kind"] == "Make", mandates
+    assert mandates[-1]["item"] == "door" and mandates[-1]["remaining"] == 2, mandates
+    assert call("fort.attention")["data"]["nobles"]["mandates"]
+
+    uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+    sheet = json.loads(cli([DFCTL, "--profile", PROFILE, "nobles.rooms_ui", f"unit_id={uid}"]).stdout)
+    assert sheet["ok"] and [r["room"] for r in sheet["data"]["rooms"]] == ["office", "bedroom", "dining", "tomb"], sheet
+    # the macro's two halves, called as operations so that coverage sees them
+    call("nobles.room_sheet_ui", {"unit_id": uid})
+    time.sleep(0.6)
+    call("nobles.room_sheet_read_ui")
+    assert call("core.status")["data"]["focus"] == "dwarfmode/Default"
+    taverns = lambda: [l for l in call("zone.locations")["data"]["locations"] if l["type"] == "INN_TAVERN"]
+    if not taverns():
+        x, y = find_spot(3, 3)
+        call("zone.create", {"type": "MeetingHall", "location": "tavern", "x": x, "y": y, "z": ov_z(),
+                             "width": 3, "height": 3})
+    tavern, dwarf = taverns()[0], call("units.list")["data"]["units"][-1]
+    call("zone.assign_role_ui", {"location": 999999, "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]},
+         expect_ok=False)
+    call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
+    assert any(s["unit_id"] == dwarf["id"] for s in taverns()[0]["staff"])
+
+
 def test_furniture_needs_an_item():
     """Placing more furniture than the fort has is refused, not left to be cancelled."""
     z = ov_z()
@@ -2180,6 +2226,7 @@ def main() -> int:
         ("long turn", test_long_turn),
         ("plan drawings", test_plan),
         ("looks and alerts", test_looks_and_alerts),
+        ("kitchen/nobles/locations", test_kitchen_nobles_locations),
         ("furniture needs an item", test_furniture_needs_an_item),
         ("core.save", test_save),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last

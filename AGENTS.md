@@ -55,6 +55,10 @@ Managing them by hand is likely too hard for an agent. This covers aquifers only
 **Approved, every fort:** DFHack's `buildingplan`, to place furniture and buildings
 before their materials exist. Dwarves must still make, haul and build with real items.
 
+**Approved, every fort:** reading two numbers the screens may not show: each location's
+value (`zone.locations`) and the estimated days left on a mandate (`nobles.demands`).
+This covers reading those two only.
+
 **Test/development/debug exception.** Disposable worlds under `test-saves/`
 may use any DFHack cheats freely for fixtures and tests (spawning items,
 teleporting, revealing, state edits). Never copy test saves or fixtures into

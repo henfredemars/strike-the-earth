@@ -235,6 +235,8 @@ function M.unit_brief(unit)
         end)(),
         profession = profession,
         citizen = dfhack.units.isCitizen(unit),
+        -- lives here but is not one of us: listed with citizens, cannot join a squad
+        resident = dfhack.units.isResident(unit) and not dfhack.units.isCitizen(unit) or nil,
         alive = dfhack.units.isAlive(unit),
         dead = dfhack.units.isDead(unit),
         position = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
@@ -418,6 +420,22 @@ end
 function M.stocks_are_exact()
     local ok, p = pcall(function() return df.global.plotinfo.nobles.bookkeeper_precision end)
     return not ok or p >= 100
+end
+
+-- Why totals are rounded and what to do about it; nil when they are exact.
+function M.rounded_why()
+    if M.stocks_are_exact() then return nil end
+    local u = dfhack.units.getUnitByNobleRole('bookkeeper')
+    if not u then
+        return 'counts are rounded because nobody keeps the records: nobles.assign position=BOOKKEEPER unit_id=UNIT'
+    end
+    local who = M.unit_name(u) or ('unit ' .. u.id)
+    for _, b in ipairs(df.global.world.buildings.other.ZONE_OFFICE) do
+        if b.assigned_unit_id == u.id then
+            return ('counts are rounded while %s works up the records; they get exact as that goes on, nothing else to do'):format(who)
+        end
+    end
+    return ('counts are rounded because the bookkeeper, %s, has no office to keep records in: zone.create type=Office, then zone.assign_unit'):format(who)
 end
 
 -- A total as the player would see it: two figures, to the nearest ten at least.

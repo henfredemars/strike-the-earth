@@ -5,6 +5,10 @@ Requires `bin/df-up --test` to be running at the title screen with an empty
 test-saves directory (or a world ready to create). Only drives the `test`
 profile/container unless given --main, which makes the real fort in saves/
 (requires `bin/df-up` instead).
+
+To choose the site yourself: run with --choose-site, which makes the world and
+stops at the embark map; pick a site and click Embark there (see
+skills/df-self-improvement/reference/embark.md), then run with --finish.
 """
 from __future__ import annotations
 
@@ -66,6 +70,8 @@ def status():
 
 
 def main() -> int:
+    if "--finish" in sys.argv[1:]:
+        return finish()
     st = status()
     if st.get("map_loaded"):
         print("a map is already loaded in this profile; refusing to overwrite it")
@@ -89,6 +95,11 @@ def main() -> int:
     click_label("Okay")
     wait_label("Find embark location", timeout=30)
 
+    if "--choose-site" in sys.argv[1:]:
+        print("at the embark map: choose a site and click Embark, then run again with --finish "
+              "(see skills/df-self-improvement/reference/embark.md)")
+        return 0
+
     print("2. choose embark site")
     click_label("Find embark location")
     wait_label("Begin", timeout=20)
@@ -106,6 +117,11 @@ def main() -> int:
     if wait_label("Confirm", "Play now", timeout=20).startswith("found 'Confirm'"):
         click_label("Confirm", last=True)
 
+    return finish()
+
+
+def finish() -> int:
+    """From "Play now" after clicking Embark to a saved, paused fort."""
     print("3. embark")
     wait_label("Play now", timeout=60)
     click_label("Play now", last=True)

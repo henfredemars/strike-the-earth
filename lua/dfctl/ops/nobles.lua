@@ -401,7 +401,122 @@ M["nobles.vacate"] = function(args, ctx)
     return { vacated = true, position = code, assignment_id = a.id, former_holder = hf_name(hf_id) }
 end
 
+-- Room levels as the game names them, from the value each one starts at.
+local LEVELS = { 1, 100, 250, 500, 1000, 1500, 2500, 10000 }
+local ROOMS = {
+    { key = 'office', zone = 'ZONE_OFFICE', required = 'required_office', names = { 'Meager Study', 'Modest Study',
+        'Study', 'Decent Study', 'Splendid Study', 'Throne Room', 'Opulent Throne Room', 'Royal Throne Room' } },
+    { key = 'bedroom', zone = 'ZONE_BEDROOM', required = 'required_bedroom', names = { 'Meager Quarters',
+        'Modest Quarters', 'Quarters', 'Decent Quarters', 'Fine Quarters', 'Great Bedroom', 'Grand Bedroom',
+        'Royal Bedroom' } },
+    { key = 'dining', zone = 'ZONE_DINING_HALL', required = 'required_dining', names = { 'Meager Dining Room',
+        'Modest Dining Room', 'Dining Room', 'Decent Dining Room', 'Fine Dining Room', 'Great Dining Room',
+        'Grand Dining Room', 'Royal Dining Room' } },
+    { key = 'tomb', zone = 'ZONE_TOMB', required = 'required_tomb', names = { 'Grave', "Servant's Burial Chamber",
+        'Burial Chamber', 'Tomb', 'Fine Tomb', 'Mausoleum', 'Grand Mausoleum', 'Royal Mausoleum' } },
+}
+
+local function level(room, value)
+    local name = 'none'
+    for i, at in ipairs(LEVELS) do
+        if value >= at then name = room.names[i] end
+    end
+    return name
+end
+
+local function thing(item_type, item_subtype, mat_type, mat_index)
+    local words = {}
+    local mi = mat_type >= 0 and dfhack.matinfo.decode(mat_type, mat_index)
+    if mi then words[#words + 1] = mi:toString() end
+    if item_type >= 0 then
+        local def = item_subtype >= 0 and dfhack.items.getSubtypeDef(item_type, item_subtype)
+        words[#words + 1] = def and def.name or (df.item_type[item_type] or '?'):lower()
+    end
+    return util.utf8(table.concat(words, ' '))
+end
+
+-- the game counts these timers once every 10 ticks
+local function days_left(o) return math.max(0, math.floor((o.timeout_limit - o.timeout_counter) * 10 / 1200)) end
+
+-- What nobles have ordered or want, and the rooms their positions call for.
+function M._demands()
+    local out = { mandates = {}, demands = {}, rooms = {} }
+    for _, m in ipairs(df.global.world.mandates.all) do
+        local kind = tostring(df.mandate_type[m.mode] or m.mode)
+        out.mandates[#out.mandates + 1] = { kind = kind, who = m.unit and util.unit_name(m.unit) or nil,
+            item = thing(m.item_type, m.item_subtype, m.mat_type, m.mat_index),
+            amount = m.amount_total, remaining = m.amount_remaining, days_left = days_left(m) }
+    end
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        for _, d in ipairs(u.status.demands) do
+            out.demands[#out.demands + 1] = { who = util.unit_name(u), unit_id = u.id,
+                item = thing(d.item_type, d.item_subtype, d.mat_type, d.mat_index), days_left = days_left(d) }
+        end
+    end
+    local e = fort_entity()
+    if not e then return out end
+    local defs = {}
+    for _, def in ipairs(e.positions.own) do defs[def.id] = def end
+    for _, a in ipairs(e.positions.assignments) do
+        local def = defs[a.position_id]
+        local u = a.histfig ~= -1 and unit_for_hf(a.histfig)
+        if def and u then
+            for _, room in ipairs(ROOMS) do
+                local need = def[room.required]
+                if need > 0 then
+                    local owned = false
+                    for _, z in ipairs(df.global.world.buildings.other[room.zone]) do
+                        owned = owned or z.assigned_unit_id == u.id
+                    end
+                    out.rooms[#out.rooms + 1] = { who = util.unit_name(u), unit_id = u.id, position = def.code,
+                        room = room.key, needs = level(room, need), has_one = owned }
+                end
+            end
+        end
+    end
+    return out
+end
+
+M['nobles.demands'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    return M._demands()
+end
+
+-- The unit's Rooms tab, where the game works out how good each room is.
+M['nobles.room_sheet_ui'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local uid, e = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, e end
+    local u = df.unit.find(uid)
+    if not (u and dfhack.units.isCitizen(u)) then return nil, 'no citizen with id ' .. uid end
+    local v = df.global.game.main_interface.view_sheets
+    v.open = true
+    v.active_sheet = df.view_sheet_type.UNIT
+    v.active_id = uid
+    v.viewing_unid:resize(0)
+    v.viewing_unid:insert('#', uid)
+    v.active_sub_tab = 4
+    return { opened = uid }
+end
+
+M['nobles.room_sheet_read_ui'] = function(args, ctx)
+    local v = df.global.game.main_interface.view_sheets
+    if not (v.open and v.active_sub_tab == 4) then return nil, 'the Rooms tab is not open (use nobles.rooms_ui)' end
+    local u = df.unit.find(v.active_id)
+    local rooms = {}
+    for i, room in ipairs(ROOMS) do
+        rooms[#rooms + 1] = { room = room.key, has = level(room, v.curroom[i - 1]),
+            needs = level(room, v.reqroom[i - 1]), enough = v.curroom[i - 1] >= v.reqroom[i - 1] }
+    end
+    v.open = false
+    return { unit_id = v.active_id, who = u and util.unit_name(u) or nil, rooms = rooms }
+end
+
 M._meta = {
+    ['nobles.demands'] = { read = true, description = 'Mandates, item demands and the rooms positions require; levels of rooms: nobles.rooms_ui unit_id=N', params = {} },
+    ['nobles.room_sheet_ui'] = { read = false, description = 'Open a citizen Rooms tab (nobles.rooms_ui does this, reads it and closes it)', params = { 'unit_id' } },
+    ['nobles.room_sheet_read_ui'] = { read = false, description = 'Read the open Rooms tab and close it (part of nobles.rooms_ui)', params = {} },
     ["nobles.list"] = { read = true, description = "List entity positions/assignments and holders", params = { "vacant_only" } },
     ["nobles.assign"] = { read = false, description = "Appoint a citizen to a noble/administrator position (e.g. MANAGER, BOOKKEEPER, BROKER)", params = { "position", "unit_id" } },
     ["nobles.vacate"] = { read = false, description = "Vacate a noble/administrator position", params = { "position", "assignment_id" } },

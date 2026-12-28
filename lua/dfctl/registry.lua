@@ -63,6 +63,7 @@ for _, name in ipairs({
     'dfctl.ops.fort',
     'dfctl.ops.trade',
     'dfctl.ops.petitions',
+    'dfctl.ops.kitchen',
     'dfctl.ops.attention',
     'dfctl.ops.plan',
 }) do

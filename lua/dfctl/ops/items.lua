@@ -149,7 +149,7 @@ M["items.stocks"] = function(args, ctx)
     for k, v in pairs(cats) do cats[k] = util.approx(v) end
     for k, v in pairs(types) do types[k] = util.approx(v) end
     return { total_items = util.approx(total), categories = cats, types = types,
-        approximate = not util.stocks_are_exact() or nil }
+        approximate = util.rounded_why() and true or nil, rounded_because = util.rounded_why() }
 end
 
 M["items.list"] = function(args, ctx)
@@ -168,7 +168,12 @@ M["items.list"] = function(args, ctx)
     end
     local type_filter = args.type and tostring(args.type):upper() or nil
     if type_filter and df.item_type[type_filter] == nil then
-        return nil, 'unknown item type: ' .. type_filter .. ' (use an exact DF item type such as PLANT, PLANT_GROWTH, BOULDER, BARREL, DRINK)'
+        local like = { SOAP = 'BAR', CHARCOAL = 'BAR', COKE = 'BAR', ASH = 'BAR', MEAL = 'FOOD', CHEST = 'BOX',
+            COFFER = 'BOX', MECHANISM = 'TRAPPARTS', MECHANISMS = 'TRAPPARTS', LOG = 'WOOD', THRONE = 'CHAIR',
+            MUG = 'GOBLET', POT = 'TOOL', BOOTS = 'SHOES', BARS = 'BAR', SEED = 'SEEDS', BOULDERS = 'BOULDER' }
+        local hint = like[type_filter] and ('did you mean type=' .. like[type_filter] .. '? ') or ''
+        return nil, ("unknown item type: %s (%sor search by name: where='description~%s')"):format(
+            type_filter, hint, type_filter:lower())
     end
     local function opt_bool(field)
         if args[field] == nil then return nil end
@@ -222,7 +227,7 @@ M["items.list"] = function(args, ctx)
     if total > limit then for i = total, limit + 1, -1 do out[i] = nil end end
     return {
         count = util.approx(total), returned = #out, items = out,
-        approximate = not util.stocks_are_exact() or nil,
+        approximate = util.rounded_why() and true or nil, rounded_because = util.rounded_why(),
         owned_only = owned_only, trader_excluded = trader_excluded,
     }
 end

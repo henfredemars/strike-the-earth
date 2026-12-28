@@ -568,6 +568,22 @@ local function preflight_def(def, opts)
     }
 end
 
+-- The material the game's own menu puts on these jobs. DFHack's recipes leave it
+-- out, and a job without one is reported as "Make unknown material ...".
+local SHOP_MATERIAL = { Carpenters = 'wood', Siege = 'wood', Masons = 'rock', Mechanics = 'rock' }
+
+local function set_menu_material(job, b)
+    if b:getType() ~= df.building_type.Workshop then return end
+    local kind = SHOP_MATERIAL[df.workshop_type[b:getSubtype()]]
+    if not kind or job.mat_type ~= -1 or job.material_category.whole ~= 0 then return end
+    local first = job.job_items.elements[0]
+    if kind == 'wood' and first.item_type == df.item_type.WOOD then
+        job.material_category.wood = true
+    elseif kind == 'rock' and first.item_type == df.item_type.BOULDER then
+        job.mat_type, job.mat_index = 0, -1
+    end
+end
+
 local function add_job_from_def(b, def)
     if #b.jobs >= 10 then return nil, 'workshop queue is full (10 jobs)' end
     local job = dfhack.job.createLinked()
@@ -593,6 +609,7 @@ local function add_job_from_def(b, def)
                 job.job_items.elements:insert('#', make_job_item(f, raw_reaction))
             end
         end
+        if #job.job_items.elements > 0 then set_menu_material(job, b) end
     end)
     if not ok then
         pcall(dfhack.job.removeJob, job)
@@ -621,6 +638,7 @@ local function add_job_from_def(b, def)
         id = job.id,
         type = tostring(df.job_type[job.job_type]),
         name = (function() local c; pcall(function() c = df.job_type.attrs[job.job_type].caption end); return c and util.utf8(c) or nil end)(),
+        label = util.utf8(dfhack.job.getName(job)),   -- as the game words it
         building_id = b.id,
         held = holder ~= nil and holder.id == b.id,
         required_items = def_items_summary(def),

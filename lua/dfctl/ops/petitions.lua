@@ -31,6 +31,10 @@ local function brief(a)
     end
     if out.kind == 'Location' then
         out.wants = df.abstract_building_type[d.data.Location.type]
+        -- per the wiki: the value the place must reach (higher on a hard economy)
+        out.needs_value = d.data.Location.tier > 1 and 10000 or 2000
+        local prof = d.data.Location.profession
+        if prof >= 0 then out.profession_hall = df.profession[prof] end
     end
     return out
 end
@@ -51,6 +55,12 @@ M["petitions.list"] = function(args, ctx)
     for _, list in ipairs({ temples, halls }) do
         for _, a in ipairs(list) do
             if not waiting[a.id] then promised[#promised + 1] = brief(a) end
+        end
+    end
+    local places = require('dfctl.ops.zone')._locations()
+    for _, p in ipairs(promised) do
+        for _, l in ipairs(places) do
+            if l.type == p.wants then p.best_value = math.max(p.best_value or 0, l.value) end
         end
     end
     local screen = df.global.game.main_interface.petitions

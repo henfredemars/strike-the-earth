@@ -45,6 +45,9 @@ bin/dfctl zone.list where=type=Bedroom,assigned_unit_id=null fields=id,pos
 ```
 
 `where` takes `=`, `!=`, `~` (contains), `<`, `>`; dots reach inside (`pos.z=155`).
+Conditions on different fields must all hold. Several `=` (or `~`) on one field mean
+any of them: `where='type=WEAPON,type=HELM'`, `where='description~thread,description~cloth'`.
+`limit` cuts the matches, after filtering.
 
 ## Why isn't it happening?
 
@@ -191,6 +194,52 @@ bin/dfctl petitions.answer_ui id=N answer=approve   # or answer=deny
 `fort.attention` is already in the turn report. Approving a residency adds a citizen
 later or a performer now; approving a temple or guildhall promises to build it.
 
+## Kitchen
+
+```bash
+bin/dfctl kitchen.list brief=true                      # what may be cooked, and which give seeds
+bin/dfctl kitchen.set_cooking what=crops cook=false    # or seeds, drinks, or a name
+```
+
+Eating a crop raw or brewing it leaves a seed; cooking it does not. It covers what is in
+stock, so run it again when a new kind of crop arrives (the turn report says so).
+
+## Nobles, petitions and room value
+
+```bash
+bin/dfctl nobles.demands                     # mandates, item demands, rooms required
+bin/dfctl nobles.rooms_ui unit_id=UNIT       # how good each of that dwarf's rooms is
+bin/dfctl zone.locations                     # temples, guildhalls, taverns: value and staff
+bin/dfctl zone.assign_role_ui location=ID role=TAVERN_KEEPER unit_id=UNIT
+bin/dfctl petitions.list                     # asking, and promised but not yet provided
+```
+
+**Room value** comes from what is in the room and how fine it is. To raise it: add more
+furniture (statues, cabinets, chests, extra tables and chairs), use better materials and
+better craftsdwarves, smooth and engrave walls and floor, or make the room larger. Room
+levels run from "Meager" up; `nobles.rooms_ui` says what each has and needs.
+
+**Nobles.** A position may require an office, bedroom, dining room or tomb of a given
+level. A **mandate** orders items made, or forbids exporting them, within a time limit;
+a **demand** is for an item in their rooms. Ignoring them makes the noble unhappy and a
+failed mandate can get dwarves punished. Make the items early (`workorder.add`).
+
+**Petitions: know what you promise before approving.**
+
+| Petition | Approving means | Done when |
+| --- | --- | --- |
+| Residency | A visitor joins the fort | At once |
+| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year | `petitions.list` no longer lists it under promised, or `zone.locations` shows the value |
+| Priest or other post | Appoint a member to that position | The post is filled |
+
+For a temple or guildhall: dig a room, `zone.create type=MeetingHall location=temple petition=ID`
+(the id dedicates it to the god they asked for), or `location=guildhall profession=...` with
+the petition's `profession_hall`. Then furnish until `zone.locations` shows the value. Deny what you
+cannot build.
+
+`zone.assign_role_ui` fills a location's post (TAVERN_KEEPER, PERFORMER and the others its
+screen lists). No command appoints a priest yet: deny a petition that needs one.
+
 ## Defense and depot
 
 ```bash
@@ -240,8 +289,17 @@ so apply a drawing once, as a step. To wait for it: `hall = plan.apply name=hall
 `wait days=N for=$hall`. Turns never re-mark digging: if marks were cancelled (damp stone),
 look first, then run `plan.apply name=hall` yourself.
 
-Ten bedrooms around a corridor. Each is bed, chest, door; dig stairs down to the corridor's
-level first, next to one end of it:
+### Bedrooms
+
+A bedroom must be one dwarf's own, with a bed and a door, away from digging and tree
+cutting. A chest or cabinet raises its value. The rest is your design. **Suggestions,
+to adapt or ignore:** rows off a corridor; small clusters around a stairwell; a ring
+around a dining hall on the level above or below; a few larger rooms for nobles.
+Dwarves have favourite materials, a distant second concern that is rarely worth
+following except for nobles.
+
+One worked example, ten rooms along a corridor, each bed, chest, door. Dig stairs down
+to the corridor's level first, next to one end of it:
 
 ```json
 {"name": "bedrooms", "x": 40, "y": 50, "z": 161,

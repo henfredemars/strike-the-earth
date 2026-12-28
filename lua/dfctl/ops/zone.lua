@@ -116,6 +116,16 @@ local function attach_location(zone, loc_type, args)
         end
         pcall(function() loc.contents.profession = prof end)
     end
+    if args.petition ~= nil and loc_type == 'temple' then
+        -- the god or faith the petitioners asked for, as picked on the Locations screen
+        local a = df.agreement.find(tonumber(args.petition) or -1)
+        local d = a and a.details[0]
+        if not d or df.agreement_details_type[d.type] ~= 'Location' then
+            return nil, 'petition= must be a temple petition id (see petitions.list)'
+        end
+        loc.deity_type = d.data.Location.deity_type
+        loc.deity_data.Deity = d.data.Location.deity_data.Deity   -- one number, whichever kind it is
+    end
     loc.id = site.next_building_id
     loc.site_id = site.id
     pcall(function()
@@ -331,7 +341,8 @@ M["zone.assign_animal"] = function(args, ctx)
         local u = util.unit_by_id(uid)
         if not u or not util.is_fort_animal(u) then return nil, ('unit %d is not an animal of this fort'):format(uid) end
         if u.flags1.caged or u.flags1.chained then
-            return nil, ('unit %d is caged or chained: free it first'):format(uid)
+            return nil, ('unit %d is caged or chained: free it first. For a caged animal, build that cage '
+                .. '(build.furniture type=Cage), then remove it'):format(uid)
         end
         units[#units + 1] = u
     end
@@ -589,8 +600,45 @@ M["burrow.remove"] = function(args, ctx)
         cleared_units = cleared_units, cleared_blocks = block_count }
 end
 
+-- What the Locations screen shows: each temple, guildhall, tavern and so on, with its value.
+-- Staff posts someone holds at a location.
+local function staff(id)
+    local out = {}
+    for _, o in ipairs(df.global.world.occupations.all) do
+        if o.location_id == id and o.site_id == df.global.plotinfo.site_id and o.unit_id >= 0 then
+            local u = util.unit_by_id(o.unit_id)
+            out[#out + 1] = { role = df.occupation_type[o.type], unit_id = o.unit_id,
+                name = u and util.unit_name(u) or nil }
+        end
+    end
+    return out
+end
+
+function M._locations()
+    local out = {}
+    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
+        if not l.flags.DOES_NOT_EXIST then
+            local ok, c = pcall(function() return l:getContents() end)
+            if ok and c then
+                out[#out + 1] = { id = l.id, type = df.abstract_building_type[l:getType()],
+                    name = util.utf8(dfhack.translation.translateName(l:getName(), true)),
+                    value = c.location_value, zones = #c.building_ids, staff = staff(l.id) }
+            end
+        end
+    end
+    return out
+end
+
+M['zone.locations'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local out = M._locations()
+    return { count = #out, locations = out }
+end
+
 M._meta = {
-    ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession" } },
+    ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role_ui)', params = {} },
+    ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },
     ["zone.assign_animal"] = { read = false, description = "Put animals in a Pen/Pasture zone; without id, take them out of theirs", params = { "unit_id or unit_ids", "id (zone)" } },

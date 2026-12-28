@@ -105,6 +105,9 @@ def take_query(op: str, args: dict) -> dict:
                 conditions.append(m.groups())
             parts = conditions
         query[key] = parts
+    # the fetch limit must not be what the filter searches: apply the caller's after
+    if "where" in query and QUERYABLE[op] and "limit" in args:
+        query["limit"] = int(args.pop("limit"))
     if "fields" in query and "count_by" in query:
         raise QueryError("give fields or count_by, not both")
     if QUERYABLE[op]:
@@ -162,7 +165,8 @@ def apply_query(data, query: dict):
     rows = list(data[name]) if data[name] else []
     warning = None
     rough = data.get("approximate") is True   # no good bookkeeper: totals are rounded
-    if not rough and isinstance(data.get("count"), int) and data["count"] > len(rows):
+    slack = 1.1 if rough else 1   # a rounded total can be a little over the rows it counts
+    if isinstance(data.get("count"), int) and data["count"] > len(rows) * slack and data["count"] - len(rows) > rough * 10:
         warning = f"only {len(rows)} of {data['count']} rows were searched; raise limit"
 
     wanted = [c[0] for c in query.get("where", []) if c[2] != "null"]
@@ -173,8 +177,14 @@ def apply_query(data, query: dict):
         keys = sorted({k for r in rows for k in r})
         raise QueryError(f"no row has field {', '.join(unknown)}; fields seen: {', '.join(keys)}")
 
-    rows = [r for r in rows if all(holds(r, c) for c in query.get("where", []))]
+    # conditions on different fields must all hold; several = or ~ on one field, any of them
+    groups: dict = {}
+    for n, c in enumerate(query.get("where", [])):
+        groups.setdefault((c[0], c[1]) if c[1] in ("=", "~") else n, []).append(c)
+    rows = [r for r in rows if all(any(holds(r, c) for c in g) for g in groups.values())]
     out = {k: v for k, v in data.items() if k not in (name, "returned")}
+    if "count" in out:
+        out["searched"] = out.pop("count")   # everything looked through, not what matched
     def total(n):
         if not rough or n == 0:
             return n
@@ -190,10 +200,13 @@ def apply_query(data, query: dict):
             key = " | ".join(as_text(lookup(row, p)) for p in query["count_by"])
             counts[key] = counts.get(key, 0) + 1
         out["counts"] = {k: total(n) for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))}
-    elif "fields" in query:
-        out[name] = [{p: lookup(r, p) for p in query["fields"]} for r in rows]
     else:
-        out[name] = rows
+        if "limit" in query:
+            rows = rows[:max(0, query["limit"])]
+        if "fields" in query:
+            out[name] = [{p: lookup(r, p) for p in query["fields"]} for r in rows]
+        else:
+            out[name] = rows
     return out, warning
 
 
@@ -501,13 +514,15 @@ def run_petition_macro(container: str, args: dict) -> dict:
             raise RuntimeError(r.get("error") or f"{opname} failed")
         return r.get("data") or {}
 
-    def press(label: str) -> None:
-        for _ in range(3):
+    def press(label: str, clipped: str | None = None) -> None:
+        # clipped: what is left to click when an overlay covers the end of the label
+        for attempt in range(4):
             time.sleep(0.6)   # the game draws the next frame
+            want = clipped if clipped and attempt > 1 else label
             for y, line in enumerate(data("ui.text")["lines"]):
-                m = re.search(re.escape(label) + r"(?![A-Za-z])", line)
+                m = re.search(re.escape(want) + ("" if want == clipped else r"(?![A-Za-z])"), line)
                 if m:
-                    data("ui.click", {"x": m.start() + len(label) // 2, "y": y})
+                    data("ui.click", {"x": m.start() + len(want) // 2, "y": y})
                     return
         raise RuntimeError(f"no {label!r} button on the screen")
 
@@ -526,7 +541,7 @@ def run_petition_macro(container: str, args: dict) -> dict:
             focus = data("core.status").get("focus")
             if focus != "dwarfmode/Default":
                 raise RuntimeError(f"close the open screen first (it is {focus})")
-            press("PETITIONS")
+            press("PETITIONS", clipped="PETI")
             time.sleep(0.6)
         try:
             data("petitions.select_ui", {"id": row["id"]})
@@ -541,6 +556,87 @@ def run_petition_macro(container: str, args: dict) -> dict:
                                      "who": row.get("who")}}
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc)}
+
+
+def run_role_macro(container: str, args: dict) -> dict:
+    """Give a citizen a post at a location with the location screen's own buttons."""
+    def data(opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(container, opname, opargs or {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or f"{opname} failed")
+        return r.get("data") or {}
+
+    def find(text: str, on_row_with: str | None = None) -> tuple | None:
+        time.sleep(0.6)   # the game draws the next frame
+        for y, line in enumerate(data("ui.text")["lines"]):
+            x = line.find(text)
+            if x >= 0 and (on_row_with is None or on_row_with in line):
+                return x, y
+        return None
+
+    def press(text: str, on_row_with: str | None = None) -> None:
+        spot = find(text, on_row_with) or find(text, on_row_with)   # one more frame
+        if not spot:
+            raise RuntimeError(f"no {text!r} button on the screen")
+        data("ui.click", {"x": spot[0] + len(text) // 2, "y": spot[1]})
+
+    def focus() -> str:
+        return data("core.status").get("focus") or ""
+
+    try:
+        role = str(args.get("role") or "").upper()
+        locations = data("zone.locations")["locations"]
+        place = next((p for p in locations if p["id"] == args.get("location")), None)
+        if not place:
+            have = ", ".join(f"{p['id']} ({p['name']})" for p in locations) or "none"
+            return {"ok": False, "error": f"no location with id {args.get('location')!r} (locations: {have})"}
+        units = data("units.list", {"limit": 1000})["units"]
+        unit = next((u for u in units if u["id"] == args.get("unit_id")), None)
+        if not unit:
+            return {"ok": False, "error": f"no citizen with id {args.get('unit_id')!r}"}
+        name = re.split(r' "|,', unit["name"])[0]
+        if focus() != "dwarfmode/Default":
+            raise RuntimeError(f"close the open screen first (it is {focus()})")
+        label = role.replace("_", " ").title()
+        try:
+            data("ui.press", {"key": "D_LOCATIONS"})
+            press("_Locations_")
+            press("\u2500O", on_row_with=place["name"])     # the location's zone
+            press("\u2302?")                                # its details
+            if not find(label):
+                raise RuntimeError(f"{place['name']} has no {label!r} post")
+            press("+\u263a", on_row_with=label)
+            for _ in range(8):
+                if find(name):
+                    break
+                data("ui.press", {"key": "CONTEXT_SCROLL_PAGEDOWN"})
+            press(name)
+            time.sleep(0.6)
+        finally:
+            for _ in range(5):
+                if focus() == "dwarfmode/Default":
+                    break
+                data("ui.press", {"key": "LEAVESCREEN"})
+                time.sleep(0.4)
+        now = next(p for p in data("zone.locations")["locations"] if p["id"] == place["id"])
+        if not any(s["role"] == role and s["unit_id"] == unit["id"] for s in now.get("staff") or []):
+            raise RuntimeError(f"pressed the buttons, but {name} does not hold {role} at {place['name']}")
+        return {"ok": True, "data": {"location": place["name"], "role": role, "unit_id": unit["id"],
+                                     "name": unit["name"]}}
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def run_rooms_macro(container: str, args: dict) -> dict:
+    """Open a citizen's Rooms tab, let the game draw it, read it and close it."""
+    status = rpc_call(container, "core.status", {})
+    if status.get("ok") and status["data"].get("focus") != "dwarfmode/Default":
+        return {"ok": False, "error": f"close the open screen first (it is {status['data'].get('focus')})"}
+    opened = rpc_call(container, "nobles.room_sheet_ui", args)
+    if not opened.get("ok"):
+        return opened
+    time.sleep(0.6)
+    return rpc_call(container, "nobles.room_sheet_read_ui", {})
 
 
 def invoke(argv: list | None = None) -> tuple:
@@ -604,6 +700,11 @@ def invoke(argv: list | None = None) -> tuple:
         if op in TRADE_MACROS:
             response = run_trade_macro(container, op, args)
             response.setdefault("op", op)
+        elif op == "nobles.rooms_ui":
+            response = run_rooms_macro(container, args)
+            response.setdefault("op", op)
+        elif op == "zone.assign_role_ui":
+            response = run_role_macro(container, args)
         elif op == "petitions.answer_ui":
             response = run_petition_macro(container, args)
             response.setdefault("op", op)

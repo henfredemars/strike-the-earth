@@ -419,7 +419,7 @@ M["fort.vitals"] = function(args, ctx)
     for k, v in pairs(supplies) do
         if type(v) == 'number' and k ~= 'trader_items_excluded' then supplies[k] = util.approx(v) end
     end
-    if not util.stocks_are_exact() then supplies.approximate = true end
+    if not util.stocks_are_exact() then supplies.approximate, supplies.rounded_because = true, util.rounded_why() end
     goods.goods_count = util.approx(goods.goods_count)
     goods.made_this_season = util.approx(goods.made_this_season)
     supplies.drinks_per_citizen = (pop > 0) and util.round(supplies.drinks_items / pop, 2) or nil

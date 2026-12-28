@@ -44,7 +44,8 @@ LOW_FOOD = 10
 # Notices that do not stop the clock. Everything else does, at once. dfctl's own
 # default skips every "cancels ..." notice, which would hide "Interrupted by Goblin",
 # so list only routine reasons here. If unsure about one, leave it out.
-ROUTINE = ["has been completed", "has been appointed to the position", "has become a ",
+ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
+           "has been appointed to the position", "has become a ",
            "there is nothing to catch in the", "eeds ", "tem inaccessible",
            "nappropriate dig square", "ob item misplaced", "etting something to eat",
            "etting something to drink", "oing to sleep",
@@ -420,7 +421,7 @@ class Turn:
             left -= max(ran, 1)
             if res.get("reason") == "notice":
                 texts = [x["text"] for x in res.get("notices") or []]
-                raise Stop("NOTICE: " + " | ".join(texts))
+                raise Stop("NOTICE: " + brief_notice(texts))
             v, _ = self.look()
             self.advance_plans()
             self.sample(v, ran)
@@ -591,6 +592,35 @@ def attention_lines(before, now):
     if now.get("petitions_pending"):
         todo.append(f"{count(now['petitions_pending'], 'petition')} waiting for an answer: petitions.list, "
                     "then petitions.answer_ui id=N answer=approve|deny")
+    dip = now.get("diplomat")
+    if dip:
+        fixes = []
+        if dip.get("leader_is_broker"):
+            fixes.append("appoint another broker (nobles.vacate position=BROKER, nobles.assign)")
+        if not dip.get("leader_has_office"):
+            fixes.append("give them an office")
+        todo.append(f"a diplomat is waiting to meet {dip.get('leader') or 'your leader'}"
+                    + (": " + "; ".join(fixes) if fixes else ""))
+    nobles = now.get("nobles") or {}
+    for m in nobles.get("mandates") or []:
+        what = f"make {m['remaining']} {m['item']}" if m["kind"] == "Make" else f"{m['kind'].lower()} mandate on {m['item']}"
+        todo.append(f"mandate from {m.get('who') or 'a noble'}: {what}, about {m['days_left']} days left")
+    for d in nobles.get("demands") or []:
+        todo.append(f"{d['who']} demands a {d['item']}, about {d['days_left']} days left")
+    for r in nobles.get("rooms") or []:
+        if not r["has_one"]:
+            todo.append(f"{r['who']} has no {r['room']} and needs at least a {r['needs']}: "
+                        "zone.create, zone.assign_unit")
+    for a in now.get("agreements") or []:
+        have = a.get("best_value")
+        if have is None or have < a.get("needs_value", 0):
+            state = "none exists" if have is None else f"best is worth {have}"
+            todo.append(f"promised a {a['wants'].lower()} worth {a.get('needs_value')} ({state}): "
+                        "zone.locations, and see commands.md, Petitions")
+    crops = now.get("kitchen") or []
+    if crops:
+        todo.append(f"the kitchen may cook {count(len(crops), 'crop')} and lose the seed "
+                    f"({some(crops, str)}): kitchen.set_cooking what=crops cook=false")
     raw = now.get("soldiers_missing_gear") or []
     if raw:
         todo.append(f"{count(len(raw), 'soldier')} without full gear: "
@@ -693,6 +723,34 @@ def stone_lines(s):
     return []
 
 
+CANCEL = re.compile(r"^(.+?) cancels (.+)$")
+
+
+def collapse(items):
+    """(id, text) notices as lines, oldest first: one per cancelled job and reason."""
+    groups = {}
+    for i, text in items:
+        m = CANCEL.match(text)
+        key = m[2] if m else (i, text)
+        g = groups.pop(key, [])   # popped so the group moves to its latest place
+        g.append((i, text))
+        groups[key] = g
+    lines = []
+    for key, g in groups.items():
+        if len(g) == 1:
+            lines.append(f"[{g[0][0]}] {g[0][1]}")
+        else:
+            ids = ",".join(str(i) for i, _ in g[:8]) + (",..." if len(g) > 8 else "")
+            lines.append(f"[{ids}] {len(g)} times, cancels {key}")
+    return lines
+
+
+def brief_notice(texts):
+    """The notices that stopped a turn, repeats said once."""
+    lines = collapse(list(enumerate(texts)))
+    return " | ".join(re.sub(r"^\[[\d,.]+\] ", "", x) for x in lines)
+
+
 def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}), stale=None):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
@@ -706,7 +764,7 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     print("  " + ", ".join(f"{n} {s1[k]}" + (f" ({s1[k] - s0[k]:+d})" if s1[k] != s0[k] else "")
                            for n, k in keys))
     if s1.get("approximate"):
-        print("  (stock counts are rounded; for exact ones: nobles.assign position=BOOKKEEPER unit_id=UNIT)")
+        print(f"  (stock {s1.get('rounded_because') or 'counts are rounded'})")
     if share:
         print(f"  {share}")
     w, x = b["wealth"], b["exports"]
@@ -735,6 +793,10 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
         todo.append(f"food is low ({s1['food_units_total']} for {pop} dwarves)")
     if b["beds"]["shortfall"] > 0:
         todo.append(f"{b['beds']['shortfall']} more beds needed")
+    unmet = [n for n in (b.get("happiness") or {}).get("top_unmet_needs") or [] if n["count"] * 3 >= pop]
+    if unmet:
+        todo.append("unmet needs: " + ", ".join(f"{n['need']} ({n['count']} dwarves)" for n in unmet[:3])
+                    + ": see troubleshooting.md")
     if o["idle_citizens"] * 3 >= pop:
         todo.append(f"{o['idle_citizens']} dwarves are idle: queue more work")
     print("ATTENTION" + ("" if todo else "  nothing urgent: work on your curriculum stage"))
@@ -745,10 +807,11 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     for title, items in (("NEW NOTICES", fresh), ("OLDER NOTICES, not cleared", old)):
         if items:
             print(title)
-            for i, t in items[-12:]:
-                print(f"  [{i}] {t}")
-            if len(items) > 12:
-                print(f"  ... and {len(items) - 12} more: bin/dfctl core.announcements limit=200")
+            lines = collapse(items)
+            for line in lines[-12:]:
+                print(f"  {line}")
+            if len(lines) > 12:
+                print(f"  ... and {len(lines) - 12} more: bin/dfctl core.announcements limit=200")
 
 
 def plain_days(turn, lines):

@@ -212,6 +212,39 @@ local function hostiles()
     return n
 end
 
+-- Temples and guildhalls promised, and how far the best one has got.
+local function agreements()
+    local listed = require('dfctl.ops.petitions')['petitions.list']({}, {})
+    return listed and listed.promised or {}
+end
+
+-- Crops a cook could use up, seed and all, once there is a kitchen.
+local function kitchen()
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getType() == df.building_type.Workshop and b:getSubtype() == df.workshop_type.Kitchen then
+            return require('dfctl.ops.kitchen')._crops_at_risk()
+        end
+    end
+    return {}
+end
+
+-- A diplomat still waiting to meet our leader, who may also be the broker.
+local function diplomat()
+    if #df.global.plotinfo.dip_meeting_info == 0 then return nil end
+    for _, u in ipairs(df.global.world.units.active) do
+        if dfhack.units.isDiplomat(u) and dfhack.units.isAlive(u) then
+            local leader = dfhack.units.getUnitByNobleRole('mayor') or dfhack.units.getUnitByNobleRole('expedition_leader')
+            local broker = dfhack.units.getUnitByNobleRole('broker')
+            local office = false
+            for _, z in ipairs(df.global.world.buildings.other.ZONE_OFFICE) do
+                office = office or (leader ~= nil and z.assigned_unit_id == leader.id)
+            end
+            return { leader = leader and util.unit_name(leader) or nil, leader_has_office = office,
+                leader_is_broker = leader ~= nil and broker == leader }
+        end
+    end
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -243,6 +276,7 @@ M["fort.attention"] = function(args, ctx)
         alerts = alerts(),
         stone = stone(citizens),
         brewing = brewing(), population = #citizens,
+        nobles = require('dfctl.ops.nobles')._demands(), agreements = agreements(), kitchen = kitchen(), diplomat = diplomat(),
     }
 end
 

@@ -197,11 +197,13 @@ M["trade.haul"] = function(args, ctx)
         local e
         upto, e = util.integer(args.value, 'value', { min = 1 }); if not upto then return nil, e end
     end
-    local marked, total, skipped = 0, 0, 0
+    local marked, total, skipped, earlier = 0, 0, 0, 0
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
         local t = type_name(it)
-        if (ids[it.id] or t == kind or (crafts and CRAFTS[t])) and sellable(it, d)
-            and not at_depot(it, d) and not being_hauled(it) then
+        local wanted = (ids[it.id] or t == kind or (crafts and CRAFTS[t])) and sellable(it, d)
+        if wanted and (at_depot(it, d) or being_hauled(it)) then
+            earlier = earlier + 1
+        elseif wanted then
             if offends(it, cv) or not dfhack.items.checkMandates(it) then
                 skipped = skipped + 1
             elseif not (upto and total >= upto) and dfhack.items.markForTrade(it, d) then
@@ -214,7 +216,8 @@ M["trade.haul"] = function(args, ctx)
         ctx.warn(skipped .. ' items left behind: banned from export, or an offence to these merchants')
     end
     if marked == 0 then ctx.warn('nothing was marked; see trade.goods') end
-    return { marked = marked, value = total }
+    -- "earlier": matching goods already at the depot or on their way there
+    return { marked = marked, value = total, earlier = earlier }
 end
 
 local function entries(t, side)

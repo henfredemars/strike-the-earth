@@ -8,7 +8,14 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 
 ## Stage 0: Choose a site (new forts only)
 
+How to look around and choose: `embark.md`. These are preferences, not rules:
+choose otherwise if you have a reason, and write it down.
+
 - [ ] Same world as the last fort, unless there is a good reason
+- [ ] A climate that favours survival; access to trade (dwarves at least)
+- [ ] No civilisation at war with us nearby. Goblins always are: keep away from
+      them and from necromancer towers. A dangerous site is allowed, but we have no
+      guidance for one yet: expect attacks early
 - [ ] Not a glacier, desert or evil biome
 - [ ] Has trees, soil, and running or underground water
 - [ ] Metal ore, ideally flux stone; note any aquifer (we may drain it)
@@ -29,10 +36,15 @@ for stone").
 - [ ] Trade depot inside the entrance
 - [ ] Wagon taken apart (`build.remove`) for wood
 - [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners
+- [ ] Specialise: give each key craft (mining, masonry, carpentry, brewing, farming,
+      stonecraft) to one or two dwarves who have the skill or a liking for it
+      (`units.roster skill=`, `units.profile`), so skill builds up
 - [ ] Refuse stockpile outside, 5x5, away from the door
       (`stockpile.create ... categories='["refuse"]'`): rot indoors makes miasma
 - [ ] Underground room with an `all` stockpile, away from the entrance
 - [ ] 8 beds in a dormitory, with space to add more
+- [ ] Once there is a kitchen, keep seeds out of it:
+      `kitchen.set_cooking what=crops cook=false` (cooking a crop gives no seed back)
 - [ ] Indoor farm with a crop **set after it was built** and confirmed
       (`build.list type=FarmPlot`); 3x3 to start, then 3x12 or more
 - [ ] Still, spare barrels (make them before brewing), and drinks rising
@@ -60,10 +72,20 @@ for stone").
 - [ ] One entrance only. Doors can be locked (`build.lock_door`) but some monsters break
       them; a raised bridge they cannot
 - [ ] Two drawbridges about 20 tiles apart, linked to clearly named levers, tested
+      Raise one when a threat is too big for your squads to fight: many armed
+      invaders, say, against a few soldiers (one or two wild animals are a job for
+      the squad). Dwarves shut
+      outside may die, so call the civilian alert first and give them time to get
+      in; but a dwarf must walk to the lever, so don't leave it late. Nobody may be
+      on or beside a bridge when it moves.
 - [ ] Finished, from outside in: ramp, bridge, hall, bridge, barracks, depot, stairs
 - [ ] Civilian-alert burrow covers all safe rooms, with **nobody assigned** to it
+      (add new rooms as the fort grows, so work carries on during an alert)
 - [ ] Beds, food and drink for **double** your population before migrants arrive
+- [ ] Check `units.profile` before choosing soldiers or appointing nobles
 - [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules)
+- [ ] Soldiers kept in their armor, ready to respond: a `constant_training` or `ready`
+      routine (`military.set_routine`), not `off_duty`
 - [ ] `world.depot_access` says `wagons: true`; broker assigned
 - [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
       metal bars, cloth and food. Start with `bin/dfctl trade.status`
@@ -79,12 +101,15 @@ for stone").
       wealth draws attacks
 - [ ] Coffins placed in a Tomb zone **before** anyone dies
 - [ ] Temple and tavern in use; one general temple with no set god
-- [ ] Private 1x3 bedrooms (bed and door) being added steadily
+- [ ] A private bedroom for every adult, plus a spare, added as dwarves arrive. A
+      bedroom needs to be one dwarf's own, with a bed and a door, away from noise.
+      Shape and layout are yours (ideas in `commands.md`, "Bedrooms")
 - [ ] Hospital: beds, table, traction bench, thread, cloth, soap, clean water, chief
       medical dwarf
 - [ ] One of each core workshop, plus some cloth, leather, gems, bone, bars and wood,
       ready for strange moods
-- [ ] Nobles' room demands met
+- [ ] Nobles' rooms, demands and mandates met (`nobles.demands`; `commands.md`,
+      "Nobles, petitions and room value"). Read that before approving any petition
 - [ ] Median happiness is rising, and nobody is close to breaking
 
 **Killers:** unburied dead become ghosts; a failed mood; ignoring the unhappiest dwarf.

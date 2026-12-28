@@ -101,6 +101,14 @@ and to `equipment.assigned_items`, then set `equipment.update.<slot>` and
   only uses mechanisms not held by a building.
 - Civilian alert: use the `reqscript('gui/civ-alert')` helpers, not the structs.
 
+## Petitions
+
+Answering stays with the game's Approve and Deny buttons (`petitions.answer_ui`). On a
+test residency petition, pressing Approve removed it from `plotinfo.petitions`, cleared
+the agreement's `petition_not_accepted` flag and added a history event. Doing that from
+Lua would mean writing the event ourselves and guessing at what else the button does,
+which other kinds of petition (not compared) may do differently.
+
 ## Items and trade
 
 - Item lists include off-map and caravan items. `items.list` and `items.stocks`

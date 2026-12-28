@@ -175,6 +175,15 @@ M["test.create_petition"] = function(args, ctx)
     return { test_only = true, id = a.id, unit_id = unit.id }
 end
 
+M["test.create_mandate"] = function(args, ctx)
+    local m = df.mandate:new()
+    m.mode = df.mandate_type.Make
+    m.item_type = df.item_type.DOOR
+    m.amount_total, m.amount_remaining, m.timeout_limit = 2, 2, 1200
+    df.global.world.mandates.all:insert('#', m)
+    return { index = #df.global.world.mandates.all - 1 }
+end
+
 M["test.set_health"] = function(args, ctx)
     local ok, err = requires_test(ctx)
     if not ok then return nil, err end
@@ -220,6 +229,7 @@ M._meta = {
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
     ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },
     ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending residency petition", params = {} },
+    ["test.create_mandate"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a mandate to make two doors", params = {} },
     ["test.set_health"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: mark a unit as needing diagnosis", params = { "id", "needs_diagnosis" } },
     ["test.set_artifact"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: flag an item as an artifact, or not", params = { "id", "artifact" } },
     ["test.announce"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: emit a notice/report to test notice-bail behavior", params = { "text" } },
