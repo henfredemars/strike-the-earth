@@ -16,12 +16,14 @@ List operations also take, applied on this side of the reply:
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import json
 import os
 import pathlib
 import re
 import secrets
+import select
 import subprocess
 import sys
 import time
@@ -240,25 +242,108 @@ def write_atomic(path: pathlib.Path, data: str) -> None:
     tmp.replace(path)
 
 
-def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -> dict:
-    """One synchronous DFHack operation without logging; used by client macros."""
-    rid = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
+class NotRunning(Exception):
+    """The request failed because the container is not running."""
+
+
+class Session:
+    """One `podman exec` kept open: ids go in one per line, "id status" comes back.
+
+    Starting `podman exec` takes far longer than the request itself, so a
+    program that makes many calls (turn.py) reuses this.
+    """
+    LOOP = ('while read -r id limit; do timeout "$limit" /opt/df/dfhack-run dfctl "$id" '
+            '</dev/null >/dev/null 2>&1; echo "$id $?"; done')
+
+    def __init__(self, container: str):
+        self.busy = False
+        self.proc = subprocess.Popen(
+            ["podman", "exec", "-i", container, "sh", "-c", self.LOOP],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def run(self, rid: str, timeout: float) -> int:
+        """dfhack-run's exit status; 124 if it ran out of time."""
+        self.busy = True
+        try:
+            self.proc.stdin.write(f"{rid} {timeout:g}\n".encode())
+            if not select.select([self.proc.stdout], [], [], timeout + 5)[0]:
+                raise TimeoutError("no answer from the container")
+            words = self.proc.stdout.readline().decode().split()
+            if len(words) != 2 or words[0] != rid:
+                raise ConnectionError("the session to the container was lost")
+            self.busy = False
+            return int(words[1])
+        except BaseException:
+            self.close()   # a late answer must not be read as the next one
+            raise
+
+    def close(self) -> None:
+        self.proc.kill()
+        self.proc.wait()
+
+
+_sessions: dict = {}
+
+
+def close_sessions() -> None:
+    while _sessions:
+        _sessions.popitem()[1].close()
+
+
+atexit.register(close_sessions)
+
+
+def running(container: str) -> bool:
+    state = subprocess.run(["podman", "inspect", "-f", "{{.State.Running}}", container],
+                           capture_output=True, text=True)
+    return state.returncode == 0 and state.stdout.strip() == "true"
+
+
+def exchange(container: str, opname: str, opargs: dict, timeout: float = 10.0, rid: str | None = None) -> dict:
+    """Send one operation to DFHack and return its reply. The files go afterwards.
+
+    A request that got no answer is never sent again: it may already have run.
+    """
+    rid = rid or f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
     rp = RUN_DIR / f"req-{rid}.json"
     sp = RUN_DIR / f"res-{rid}.json"
     write_atomic(rp, json.dumps({"op": opname, "args": opargs}))
+    session = _sessions.get(container)
+    nested = session is not None and session.busy   # called from a signal handler
+    if nested or session is None or not session.alive():
+        session = Session(container)
+        if not nested:
+            _sessions[container] = session
     try:
-        subprocess.run(
-            ["podman", "exec", container, "/opt/df/dfhack-run", "dfctl", rid],
-            capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"{opname}: timed out"}
-    if not sp.exists():
-        return {"ok": False, "error": f"{opname}: no response"}
-    try:
-        return json.loads(sp.read_text(encoding="utf-8", errors="replace"))
-    except Exception as exc:
-        return {"ok": False, "error": f"{opname}: bad response: {exc}"}
+        try:
+            status = session.run(rid, timeout)
+        except (OSError, ValueError) as exc:
+            status, failure = None, str(exc)
+        if status == 124:
+            return {"ok": False, "op": opname, "error": f"dfhack-run timed out after {timeout:g}s"}
+        if sp.exists():
+            try:
+                return json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+            except ValueError as exc:
+                return {"ok": False, "op": opname, "error": f"bad response: {exc}"}
+        if not running(container):
+            raise NotRunning(container)
+        if status is None:
+            return {"ok": False, "op": opname, "error": failure}
+        return {"ok": False, "op": opname, "error": "no response file produced", "returncode": status}
+    finally:
+        rp.unlink(missing_ok=True)
+        sp.unlink(missing_ok=True)
+        if nested:
+            session.close()
+
+
+def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -> dict:
+    """One synchronous DFHack operation without logging; used by client macros."""
+    return exchange(container, opname, opargs, timeout)
 
 
 TRADE_MACROS = ("trade.open_ui", "trade.offer_ui", "trade.close_ui")
@@ -458,8 +543,9 @@ def run_petition_macro(container: str, args: dict) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(add_help=True)
+def invoke(argv: list | None = None) -> tuple:
+    """Run one command line. Returns (reply, exit status, print it as plain text)."""
+    parser = argparse.ArgumentParser(prog="dfctl", add_help=True)
     parser.add_argument("--profile", choices=["main", "test"])
     parser.add_argument("--stdin", action="store_true", help="read JSON args from stdin")
     parser.add_argument("--file", help="read JSON args from file")
@@ -470,7 +556,7 @@ def main() -> int:
     parser.add_argument("--no-auto-reveal", action="store_true", help="disable automatic camera following for this call (also DFCTL_NO_AUTO_REVEAL=1)")
     parser.add_argument("operation", nargs="?", help="operation name (e.g. core.status), or 'catalog'")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="JSON object or key=value pairs")
-    ns = parser.parse_args()
+    ns = parser.parse_args(argv)
 
     op = ns.operation
     if not op:
@@ -510,77 +596,29 @@ def main() -> int:
     try:
         query = take_query(op, args)
     except QueryError as exc:
-        print(json.dumps({"ok": False, "op": op, "error": str(exc)}))
-        return 1
-
-    # Fail early with a clear message if the container is not running.
-    state = subprocess.run(
-        ["podman", "inspect", "-f", "{{.State.Running}}", container],
-        capture_output=True, text=True,
-    )
-    if state.returncode != 0 or state.stdout.strip() != "true":
-        print(
-            json.dumps({"ok": False, "error": f"container {container} is not running (start with bin/df-up"
-                       + (" --test)" if profile == "test" else ")")}, indent=2),
-            file=sys.stderr,
-        )
-        return 2
+        return {"ok": False, "op": op, "error": str(exc)}, 1, False
 
     req_id = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
-    req_path = RUN_DIR / f"req-{req_id}.json"
-    res_path = RUN_DIR / f"res-{req_id}.json"
-
     started = time.monotonic()
-    if op in TRADE_MACROS:
-        response = run_trade_macro(container, op, args)
-        response.setdefault("op", op)
-    elif op == "petitions.answer_ui":
-        response = run_petition_macro(container, args)
-        response.setdefault("op", op)
-    else:
-        write_atomic(req_path, json.dumps({"op": op, "args": args}))
-        try:
-            proc = subprocess.run(
-                ["podman", "exec", container, "/opt/df/dfhack-run", "dfctl", req_id],
-                capture_output=True, text=True, timeout=ns.timeout,
-            )
-        except subprocess.TimeoutExpired:
-            response = {"ok": False, "op": op, "error": f"dfhack-run timed out after {ns.timeout}s"}
+    try:
+        if op in TRADE_MACROS:
+            response = run_trade_macro(container, op, args)
+            response.setdefault("op", op)
+        elif op == "petitions.answer_ui":
+            response = run_petition_macro(container, args)
+            response.setdefault("op", op)
         else:
-            if res_path.exists():
-                try:
-                    response = json.loads(res_path.read_text(encoding='utf-8'))
-                except UnicodeDecodeError:
-                    response = json.loads(res_path.read_text(encoding='utf-8', errors='replace'))
-            else:
-                response = {
-                    "ok": False,
-                    "op": op,
-                    "error": "no response file produced",
-                    "returncode": proc.returncode,
-                    "stdout": proc.stdout[-2000:],
-                    "stderr": proc.stderr[-2000:],
-                }
+            response = exchange(container, op, args, ns.timeout, rid=req_id)
+    except NotRunning:
+        return {"ok": False, "error": f"container {container} is not running (start with bin/df-up"
+                + (" --test)" if profile == "test" else ")")}, 2, False
     response.setdefault("ok", False)
 
-    def rpc_quiet(opname: str, opargs: dict, timeout: float = 5.0):
-        rid = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
-        rp = RUN_DIR / f"req-{rid}.json"
-        sp = RUN_DIR / f"res-{rid}.json"
-        write_atomic(rp, json.dumps({"op": opname, "args": opargs}))
+    def rpc_quiet(opname: str, opargs: dict):
         try:
-            subprocess.run(
-                ["podman", "exec", container, "/opt/df/dfhack-run", "dfctl", rid],
-                capture_output=True, text=True, timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "poll timed out"}
-        if sp.exists():
-            try:
-                return json.loads(sp.read_text())
-            except Exception:
-                return {"ok": False, "error": "bad poll response"}
-        return {"ok": False, "error": "no poll response"}
+            return exchange(container, opname, opargs, 5.0)
+        except NotRunning:
+            return {"ok": False, "error": "the container stopped"}
 
     if ns.wait and response.get("ok") and op in ("core.pulse", "core.save"):
         deadline = time.monotonic() + ns.wait_timeout
@@ -623,8 +661,13 @@ def main() -> int:
             if warning:
                 response["warnings"] = list(response.get("warnings") or []) + [warning]
 
-    print(brief(response) if want_brief else render(response))
-    return 0 if response.get("ok") else 1
+    return response, 0 if response.get("ok") else 1, want_brief
+
+
+def main() -> int:
+    response, status, want_brief = invoke()
+    print(brief(response) if want_brief else render(response), file=sys.stderr if status == 2 else sys.stdout)
+    return status
 
 
 if __name__ == "__main__":

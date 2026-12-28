@@ -11,6 +11,8 @@ leave harmless fixtures behind. They never target the main profile.
 """
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import re
 import os
@@ -24,6 +26,9 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DFCTL = str(ROOT / "bin" / "dfctl")
 PROFILE = "test"
+# Timestream's target while testing; real forts run at 200. The machine may not
+# reach it, but whatever it gains shortens every wait on the game.
+TEST_FPS = 300
 
 passed = 0
 failed = 0
@@ -31,15 +36,40 @@ failures: list[str] = []
 succeeded: set[str] = set()  # ops with at least one successful call (coverage guard)
 
 
+def load_dfctl():
+    loader = importlib.machinery.SourceFileLoader("dfctl", DFCTL)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("dfctl", loader))
+    loader.exec_module(module)
+    return module
+
+
+# In this process, so every call shares one session to the container: a process
+# and a `podman exec` per call took most of the run. test_bin.py covers the
+# command line itself.
+dfctl = load_dfctl()
+
+
+def cli(cmd: list, check: bool = False, **_) -> subprocess.CompletedProcess:
+    """subprocess.run() for a dfctl command line, without the subprocess."""
+    try:
+        response, rc, _brief = dfctl.invoke([str(a) for a in cmd[1:]])
+        out = dfctl.render(response)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        rc, out = 1, f"{type(e).__name__}: {e}"
+    if check and rc:
+        raise AssertionError(f"dfctl {cmd[1:]} failed (rc={rc}): {out[-500:]}")
+    return subprocess.CompletedProcess(cmd, rc, out, "")
+
+
 def call(op: str, args: dict | None = None, expect_ok: bool = True, timeout: float = 40):
     cmd = [DFCTL, "--profile", PROFILE, "--timeout", str(timeout), op]
     if args:
         cmd.append(json.dumps(args))
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = cli(cmd)
     try:
         resp = json.loads(proc.stdout)
     except Exception:
-        resp = {"ok": False, "error": f"non-JSON output rc={proc.returncode}: {proc.stdout[-500:]} {proc.stderr[-500:]}"}
+        resp = {"ok": False, "error": f"bad reply rc={proc.returncode}: {proc.stdout[-500:]}"}
     if expect_ok and not resp.get("ok"):
         raise AssertionError(f"{op} failed: {resp.get('error')}\n{resp.get('trace','')[:800]}")
     if not expect_ok and resp.get("ok"):
@@ -243,42 +273,21 @@ def test_units():
     assert not call("units.detail", {"id": 9999999}, expect_ok=False)["ok"]
 
 
-def floor_grid():
-    z = ov_z()
+def find_spot(w, h):
     info = call("core.status")["data"]["map_size"]
-    scan = call("world.scan", {"x1": 0, "y1": 0, "z1": z, "x2": info["x"] - 1, "y2": info["y"] - 1, "z2": z,
-                               "find": "floor", "sample_limit": 20000})["data"]
-    pts = {(p["x"], p["y"]) for p in scan["samples"].get("floor", [])}
-    blocked = set()
-    for b in call("build.list", {"limit": 1000})["data"]["buildings"]:
-        p = b["pos"]
-        if p["z"] == z:
-            for dx in range(-1, b["width"] + 1):
-                for dy in range(-1, b["height"] + 1):
-                    blocked.add((p["x"] + dx, p["y"] + dy))
-    for sp in call("stockpile.list")["data"]["stockpiles"]:
-        p = sp["pos"]
-        if p["z"] == z:
-            for dx in range(-1, sp["width"] + 1):
-                for dy in range(-1, sp["height"] + 1):
-                    blocked.add((p["x"] + dx, p["y"] + dy))
-    return pts, blocked, info
-
-
-def find_spot(w, h, pts=None, blocked=None, info=None):
-    if info is None:
-        info = call("core.status")["data"]["map_size"]
     z = ov_z()
     res = call("world.find_spot", {"x1": 3, "y1": 3, "z1": z,
                                    "x2": info["x"] - 4, "y2": info["y"] - 4, "z2": z,
                                    "width": w, "height": h, "check_reachability": True})["data"]
     if not res.get("found"):
         raise AssertionError(f"no free {w}x{h} floor spot found: {res}")
-    if blocked is not None:
-        for i in range(w):
-            for j in range(h):
-                blocked.add((res["x"] + i, res["y"] + j))
     return res["x"], res["y"]
+
+
+def heal_citizens():
+    """Test-only: real injuries from the squad test would upset later tests."""
+    for u in call("units.list", {"limit": 2000})["data"]["units"]:
+        call("test.command", {"command": "full-heal", "args": ["-unit", u["id"]]})
 
 
 def find_diggable_wall(info):
@@ -287,22 +296,29 @@ def find_diggable_wall(info):
     def count(x1, y1, x2, y2, z):
         return call("designate.rect", {"mode": "mine", "x1": x1, "y1": y1, "z1": z,
                                        "x2": x2, "y2": y2, "z2": z, "dry_run": True})["data"]["changed"]
+
+    def search(x1, y1, x2, y2, z):
+        # Reachability is judged over the whole rectangle, so a count can
+        # promise walls that neither half delivers: try both, and back out.
+        if not count(x1, y1, x2, y2, z):
+            return None
+        if x1 == x2 and y1 == y2:
+            return x1, y1, z
+        if x2 - x1 >= y2 - y1:
+            mid = (x1 + x2) // 2
+            halves = (x1, y1, mid, y2), (mid + 1, y1, x2, y2)
+        else:
+            mid = (y1 + y2) // 2
+            halves = (x1, y1, x2, mid), (x1, mid + 1, x2, y2)
+        return search(*halves[0], z) or search(*halves[1], z)
+
     step = 64  # designate.rect is limited to 5000 tiles per call
     for z in range(ov_z(), max(ov_z() - 12, -1), -1):
         for bx in range(2, info["x"] - 2, step):
             for by in range(2, info["y"] - 2, step):
-                x1, y1 = bx, by
-                x2, y2 = min(bx + step - 1, info["x"] - 3), min(by + step - 1, info["y"] - 3)
-                if not count(x1, y1, x2, y2, z):
-                    continue
-                while x1 < x2 or y1 < y2:
-                    if x2 - x1 >= y2 - y1:
-                        mid = (x1 + x2) // 2
-                        x1, x2 = (x1, mid) if count(x1, y1, mid, y2, z) else (mid + 1, x2)
-                    else:
-                        mid = (y1 + y2) // 2
-                        y1, y2 = (y1, mid) if count(x1, y1, x2, mid, z) else (mid + 1, y2)
-                return x1, y1, z
+                found = search(bx, by, min(bx + step - 1, info["x"] - 3), min(by + step - 1, info["y"] - 3), z)
+                if found:
+                    return found
     raise AssertionError("no reachable wall tile found for designation test")
 
 
@@ -385,9 +401,8 @@ def test_designations():
 
 
 def test_stockpile_and_zone():
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    x, y = find_spot(2, 2, pts, blocked, info)
+    x, y = find_spot(2, 2)
     name = "test-stock-" + uuid.uuid4().hex[:6]
     sp = call("stockpile.create", {"x": x, "y": y, "z": z, "width": 2, "height": 2,
                                    "categories": ["food", "wood"], "name": name})["data"]
@@ -402,8 +417,7 @@ def test_stockpile_and_zone():
     assert rm["removed"], rm
     assert not any(s["id"] == sp["id"] for s in call("stockpile.list")["data"]["stockpiles"])
     # General/all preset works for an underground general stockpile pit.
-    pts, blocked, info = floor_grid()
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     sp_all = call("stockpile.create", {"x": x, "y": y, "z": z, "width": 1, "height": 1,
                                        "categories": ["all"], "name": "test-general-" + uuid.uuid4().hex[:6]})["data"]
     listed_all = next(s for s in call("stockpile.list")["data"]["stockpiles"] if s["id"] == sp_all["id"])
@@ -411,8 +425,7 @@ def test_stockpile_and_zone():
     assert call("stockpile.remove", {"id": sp_all["id"]})["data"]["removed"] is True
     # Targeted bucket and lye presets load successfully (used by soap making).
     for cat, preset_file in (("buckets", "buckets"), ("lye", "miscliquid")):
-        pts, blocked, info = floor_grid()
-        x, y = find_spot(1, 1, pts, blocked, info)
+        x, y = find_spot(1, 1)
         sp_cat = call("stockpile.create", {
             "x": x, "y": y, "z": z, "width": 1, "height": 1,
             "categories": [cat], "name": "test-" + cat + "-" + uuid.uuid4().hex[:6],
@@ -423,8 +436,7 @@ def test_stockpile_and_zone():
         assert listed_cat.get("categories"), listed_cat
         assert call("stockpile.remove", {"id": sp_cat["id"]})["data"]["removed"] is True
 
-    pts, blocked, info = floor_grid()
-    x, y = find_spot(2, 2, pts, blocked, info)
+    x, y = find_spot(2, 2)
     zname = "test-bedroom-" + uuid.uuid4().hex[:6]
     uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
     zone = call("zone.create", {"type": "Bedroom", "x": x, "y": y, "z": z, "width": 2, "height": 2,
@@ -442,8 +454,7 @@ def test_stockpile_and_zone():
     assert rmz["removed"], rmz
     # Temple zone auto-attaches a generic no-deity location abstract building;
     # removing the zone removes the location too.
-    pts, blocked, info = floor_grid()
-    tx, ty = find_spot(3, 3, pts, blocked, info)
+    tx, ty = find_spot(3, 3)
     tzone = call("zone.create", {"type": "Temple", "x": tx, "y": ty, "z": z, "width": 3, "height": 3,
                                  "name": "test-temple-" + uuid.uuid4().hex[:6]})["data"]
     assert tzone.get("location_id") is not None, tzone
@@ -482,9 +493,8 @@ def test_stockpile_and_zone():
 
 
 def test_build_and_jobs():
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     w = call("build.workshop", {"type": "Carpenters", "x": x, "y": y, "z": z})["data"]
     assert w["type"] == "Workshop" and w["jobs"] >= 1, w
     assert w["id"] in {b["id"] for b in call("build.list", {"type": "Workshop"})["data"]["buildings"]}
@@ -521,7 +531,7 @@ def test_build_and_jobs():
     call("jobs.cancel", {"id": made_id})
 
     # Farm plot, furniture, and construction placement create building jobs.
-    x, y = find_spot(2, 2, pts, blocked, info)
+    x, y = find_spot(2, 2)
     fp = call("build.farm_plot", {"x": x, "y": y, "z": z, "width": 2, "height": 2, "crop": "plump helmet"})["data"]
     assert fp["type"] == "FarmPlot" and fp.get("crops") and fp["crops"][0], fp
     fc = call("build.farm_set_crop", {"id": fp["id"], "crop": "plump helmet", "season": "winter"})["data"]
@@ -529,10 +539,10 @@ def test_build_and_jobs():
     fp_list = call("build.list", {"type": "FarmPlot"})["data"]["buildings"]
     fp_b = next(b for b in fp_list if b["id"] == fp["id"])
     assert fp_b.get("crops") and fp_b["crops"][1], fp_b
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
     assert bed["type"] == "Bed" and bed["jobs"] >= 1, bed
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     door = call("build.furniture", {"type": "Door", "x": x, "y": y, "z": z})["data"]
     assert door["type"] == "Door", door
     locked = call("build.lock_door", {"id": door["id"], "locked": True})["data"]
@@ -545,18 +555,18 @@ def test_build_and_jobs():
     assert rn["after"] == "Test Door Name", rn
     call("build.remove", {"id": door["id"]})
     # Lever/trap, bridge, lever pull job.
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     lev = call("build.trap", {"type": "Lever", "x": x, "y": y, "z": z, "name": "Test Lever"})["data"]
     assert lev["trap_type"] == "Lever" and lev["name"] == "Test Lever", lev
     pull = call("build.pull_lever", {"id": lev["id"], "now": True})["data"]
     assert pull["queued"] is True and pull["job_id"], pull
     call("jobs.cancel", {"id": pull["job_id"]})
     call("build.remove", {"id": lev["id"]})
-    x, y = find_spot(3, 1, pts, blocked, info)
+    x, y = find_spot(3, 1)
     br = call("build.bridge", {"x": x, "y": y, "z": z, "width": 3, "height": 1, "direction": "up"})["data"]
     assert br["type"] == "Bridge" and br["width"] == 3 and br.get("direction_name") == "Up", br
     call("build.remove", {"id": br["id"]})
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     # A constructed floor needs a floor/ramp tile; if this spot rejects it, try another.
     placed = None
     for _ in range(8):
@@ -564,22 +574,22 @@ def test_build_and_jobs():
             placed = call("build.construction", {"type": "Floor", "x": x, "y": y, "z": z})["data"]
             break
         except AssertionError:
-            x, y = find_spot(1, 1, pts, blocked, info)
+            x, y = find_spot(1, 1)
     assert placed and placed["type"] == "Construction", placed
     # Trade Depot is 5x5 (3x3 rejected), furnace placement, rock-crafts recipe.
     bad_dep = call("build.trade_depot", {"x": x, "y": y, "z": z, "width": 3, "height": 3}, expect_ok=False)
     assert "width" in (bad_dep.get("error") or ""), bad_dep
-    x, y = find_spot(5, 5, pts, blocked, info)
+    x, y = find_spot(5, 5)
     dep = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
     assert dep["type"] == "TradeDepot" and dep["width"] == 5 and dep["height"] == 5 and dep["jobs"] >= 1, dep
     call("build.remove", {"id": dep["id"]})
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     fur = call("build.workshop", {"type": "WoodFurnace", "x": x, "y": y, "z": z})["data"]
     assert fur["type"] == "Furnace" and fur["furnace_type"] == "WoodFurnace" and fur["jobs"] >= 1, fur
     bad_fur = call("build.workshop", {"type": "NotAFurnace", "x": x, "y": y, "z": z}, expect_ok=False)
     assert "furnace type" in (bad_fur.get("error") or ""), bad_fur
     call("build.remove", {"id": fur["id"]})
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     cw = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": z})["data"]
     cdefs = call("workshop.list_jobs", {"building_id": cw["id"], "filter": "rock"})["data"]
     assert any(j["name"] == "make rock crafts" and j["job_type"] == "MakeCrafts" for j in cdefs["jobs"]), cdefs
@@ -590,7 +600,7 @@ def test_build_and_jobs():
     # Custom-reaction reagent filters: the lye container must carry the
     # [CONTAINS:lye] reagent index, and the contained lye must not be emitted
     # as a separate job item (otherwise the game cancels with "Needs 1 lye").
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     soapshop = call("build.workshop", {"type": "SoapMaker", "x": x, "y": y, "z": z})["data"]
     sdefs = call("workshop.list_jobs", {"building_id": soapshop["id"], "filter": "soap from tallow"})["data"]
     assert any(j["name"] == "make soap from tallow" and j["job_type"] == "CustomReaction"
@@ -610,7 +620,7 @@ def test_build_and_jobs():
 
     # Mechanics: construct traction bench preflight must not crash on
     # material-less items and must enforce the mechanism (TRAPPARTS) filter.
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     mech = call("build.workshop", {"type": "Mechanics", "x": x, "y": y, "z": z})["data"]
     mdefs = call("workshop.list_jobs", {"building_id": mech["id"], "filter": "traction"})["data"]
     tb = next((j for j in mdefs["jobs"] if j["name"] == "construct traction bench"), None)
@@ -624,7 +634,7 @@ def test_build_and_jobs():
     assert any(it.get("item_type") == "TRAPPARTS" for it in tdetail["required_items"]), tdetail
     call("jobs.cancel", {"id": tadd["jobs"][0]["id"]})
     call("build.remove", {"id": mech["id"]})
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     tbench = call("build.furniture", {"type": "TractionBench", "x": x, "y": y, "z": z})["data"]
     assert tbench["type"] == "TractionBench" and tbench["jobs"] >= 1, tbench
     call("build.remove", {"id": tbench["id"]})
@@ -638,7 +648,7 @@ def test_build_and_jobs():
             if "CLOTHESMAKER" in ud["labors"]:
                 call("units.set_labor", {"id": u["id"], "labors": ["CLOTHESMAKER"], "enabled": False})
                 off_units.append(u["id"])
-        x, y = find_spot(3, 3, pts, blocked, info)
+        x, y = find_spot(3, 3)
         bw = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": z})
         assert bw["data"]["eligible_builders"] == 0, bw
         assert any("CLOTHESMAKER" in w for w in (bw.get("warnings") or [])), bw
@@ -690,9 +700,8 @@ def test_build_and_jobs():
 
 
 def test_workshop_brew_and_nobles():
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": z})["data"]
     defs = call("workshop.list_jobs", {"building_id": still["id"]})["data"]
     brew = next((j for j in defs["jobs"] if j["name"] == "brew drink from plant"), None)
@@ -779,9 +788,8 @@ def test_military():
     squad = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
     assert candidate in {m["unit_id"] for m in squad["members"]}, squad
     # Barracks assignment and routine controls.
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    bx, by = find_spot(3, 3, pts, blocked, info)
+    bx, by = find_spot(3, 3)
     bz = call("zone.create", {"type": "Barracks", "x": bx, "y": by, "z": z, "width": 3, "height": 3,
                               "name": "Test Mil Barracks"})["data"]
     ab = call("military.assign_barracks", {"squad_id": sid, "building_id": bz["id"],
@@ -833,7 +841,7 @@ def test_squad_orders():
     assert order() == {"type": "station", "pos": post}, order()
     assert call("fort.attention")["data"]["squad_orders"][0]["squad_id"] == sid
     for _ in range(12):   # the soldier walks to the post
-        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=200",
+        cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=200",
                         "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
         at = next(u for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] == soldier)["position"]
         if at["z"] == post["z"] and max(abs(at["x"] - post["x"]), abs(at["y"] - post["y"])) <= 3:
@@ -844,9 +852,11 @@ def test_squad_orders():
     said = call("military.kill", {"squad_id": sid, "unit_id": citizens[0]["id"]}, expect_ok=False)
     assert "your own" in said["error"], said
     call("military.kill", {"squad_id": sid, "unit_id": 99999999}, expect_ok=False)
-    pet = int(lua_line("for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
+    # the smallest one: the soldier may be unarmed, and runs from a big animal
+    pet = int(lua_line("local best for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
                        "dfhack.units.isTame(u) and dfhack.units.isFortControlled(u) and dfhack.units.isAnimal(u) "
-                       "then print(u.id) break end end"))
+                       "and (not best or u.body.size_info.size_cur < best.body.size_info.size_cur) "
+                       "then best=u end end print(best.id)"))
     said = call("military.kill", {"squad_id": sid, "unit_id": pet}, expect_ok=False)
     assert "own animals" in said["error"], said
     # turned wild (a test-only edit), the same animal is a fair target and the soldier goes for it
@@ -855,15 +865,18 @@ def test_squad_orders():
     given = call("military.kill", {"squad_id": sid, "unit_id": pet})["data"]["order"]
     assert given["type"] == "kill" and given["targets"][0]["unit_id"] == pet, given
     for _ in range(20):
-        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=50",
+        cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=50",
                         "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
         goal = lua_line(f"local g=df.unit.find({soldier}).path.goal; print(df.unit_path_goal[g])")
-        if goal.startswith("ChaseOpponent") or lua_line(f"print(dfhack.units.isDead(df.unit.find({pet})))") == "true":
+        # walking over, charging, or already there and landing blows
+        if goal in ("ChaseOpponent", "ChargeAttack") or lua_line(
+                f"local u=df.unit.find({pet}); print(dfhack.units.isDead(u) or #u.body.wounds > 0)") == "true":
             break
     else:
         raise AssertionError(f"soldier {soldier} never went after {pet}: {goal}")
     assert call("military.cancel_orders", {"squad_id": sid})["data"]["cancelled"] == 1
     assert order() is None and not call("fort.attention")["data"]["squad_orders"]
+    heal_citizens()
 
 
 def test_animals():
@@ -936,7 +949,7 @@ def test_tool_work_detail():
 
     def run_until(done):
         for _ in range(12):
-            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300",
+            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300",
                             "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
             if done():
                 return
@@ -1086,14 +1099,14 @@ def test_pulse():
     delta = after["frame_counter"] - before["frame_counter"]
     assert 0 < delta < 120, f"pulse advanced an unexpected number of frames: {delta}"
     # ticks are calendar ticks, even when timestream moves several per frame.
-    proc = subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse",
+    proc = cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse",
                            json.dumps({"ticks": 600, "seconds": 60, "bail_on_notice": True})],
                           capture_output=True, text=True, timeout=90)
     st = json.loads(proc.stdout)["wait_result"]
     assert st["reason"] == "ticks" and 600 <= st["ticks_elapsed"] < 630, st
     # --wait + until condition: stops as soon as the condition is met.
     src = json.dumps({"seconds": 5, "until": "jobs_empty:999999"})
-    proc = subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", src],
+    proc = cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", src],
                           capture_output=True, text=True, timeout=25)
     resp = json.loads(proc.stdout)
     assert resp.get("ok"), resp
@@ -1188,11 +1201,10 @@ def test_composite_and_loud_validation():
 
 
 def test_clothiers_and_trade_telemetry():
-    pts, blocked, info = floor_grid()
     z = ov_z()
     # Clothiers definitions are supplied locally (DFHack 53.18-r1 omits the
     # workshop from its recipe table); verify menu-like definitions and add_job.
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     w = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": z})["data"]
     cid = w["id"]
     try:
@@ -1217,7 +1229,7 @@ def test_clothiers_and_trade_telemetry():
         call("build.remove", {"id": cid})
 
     # Trade depot + broker telemetry is present in vitals and fort.status.
-    x, y = find_spot(5, 5, pts, blocked, info)
+    x, y = find_spot(5, 5)
     dep = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
     try:
         v = call("fort.vitals")["data"]
@@ -1236,7 +1248,7 @@ def test_clothiers_and_trade_telemetry():
     # (DFHack's isSuitableItem misfires on material flags such as hard).
     ci = call("test.create_item", {"item": "BOULDER", "material": "MICROCLINE", "count": 1})["data"]
     assert ci.get("created", 0) >= 1, ci
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     cw = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": z})["data"]
     try:
         pf = call("workshop.preflight", {"building_id": cw["id"], "job": "make rock crafts"})["data"]
@@ -1360,8 +1372,7 @@ def test_invalid_usage_safety():
     bad("build.workshop", {"type": "Masons", "x": 99999, "y": 99999, "z": z}, "outside the map")
     bad("build.list", {"type": "NotABuilding"}, "unknown building type")
     bad("build.list", {"limit": 0}, "limit must be >=")
-    pts, blocked, info = floor_grid()
-    fx, fy = find_spot(1, 1, pts, blocked, info)
+    fx, fy = find_spot(1, 1)
     bad("build.workshop", {"type": "Masons", "x": fx, "y": fy, "z": z,
                            "allow_unreachable": "maybe"}, "allow_unreachable must be boolean")
 
@@ -1429,9 +1440,8 @@ def test_ui_input():
 
 
 def test_zone_assign_and_job_suspend():
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    x, y = find_spot(2, 2, pts, blocked, info)
+    x, y = find_spot(2, 2)
     zone = call("zone.create", {"type": "Bedroom", "x": x, "y": y, "z": z, "width": 2, "height": 2})["data"]
     try:
         uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
@@ -1444,7 +1454,7 @@ def test_zone_assign_and_job_suspend():
     finally:
         call("zone.remove", {"id": zone["id"]})
 
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     shop = call("build.workshop", {"type": "Masons", "x": x, "y": y, "z": z})["data"]
     try:
         jid = call("jobs.list", {"building_id": shop["id"]})["data"]["jobs"][0]["id"]
@@ -1477,13 +1487,12 @@ def test_stockpile_contents():
 
 
 def test_link_lever_and_depot_access():
-    pts, blocked, info = floor_grid()
     z = ov_z()
-    x, y = find_spot(1, 1, pts, blocked, info)
+    x, y = find_spot(1, 1)
     lever = call("build.trap", {"type": "Lever", "x": x, "y": y, "z": z})["data"]
-    x, y = find_spot(3, 1, pts, blocked, info)
+    x, y = find_spot(3, 1)
     bridge = call("build.bridge", {"x": x, "y": y, "z": z, "width": 3, "height": 1, "direction": "up"})["data"]
-    x, y = find_spot(5, 5, pts, blocked, info)
+    x, y = find_spot(5, 5)
     depot = call("build.trade_depot", {"x": x, "y": y, "z": z})["data"]
     try:
         early = call("build.link_lever", {"lever_id": lever["id"], "target_id": bridge["id"]}, expect_ok=False)
@@ -1598,7 +1607,7 @@ def test_plan():
         # the dwarves build them; buildingplan hands out materials only while the game runs
         ids = {b["id"] for b in built}
         for _ in range(16):
-            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=1500",
+            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=1500",
                             "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
             waiting = [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
                        if b["id"] in ids and b["build_stage"] < b["max_build_stage"]]
@@ -1636,7 +1645,7 @@ def test_trade():
             call("ui.dismiss_popup")
             if done(status()):
                 return
-            subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse",
+            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse",
                             json.dumps({"ticks": 600, "seconds": 30, "bail_on_notice": True})],
                            capture_output=True, text=True, timeout=90)
         raise AssertionError(f"{what}: {status()}")
@@ -1646,7 +1655,7 @@ def test_trade():
 
     call("trade.close_ui")
     if not status().get("depot"):
-        x, y = find_spot(5, 5, *floor_grid())
+        x, y = find_spot(5, 5)
         call("build.trade_depot", {"x": x, "y": y, "z": ov_z()})
         call("test.command", {"command": "build-now", "args": []})
     def fresh(s):
@@ -1677,7 +1686,7 @@ def test_trade():
         except AssertionError as e:
             if "unloading" not in str(e):
                 raise
-        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=600",
+        cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=600",
                         "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
     call("trade.open_ui")
     ours, theirs = rows("ours"), rows("theirs")
@@ -1726,8 +1735,7 @@ def test_explain():
     finally:
         call("items.set_flag", {"id": item["id"], "flag": "forbid", "enabled": False})
 
-    pts, blocked, info = floor_grid()
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     w = call("build.workshop", {"type": "Carpenters", "x": x, "y": y, "z": ov_z()})["data"]
     try:
         e = call("jobs.explain", {"building_id": w["id"]})["data"]
@@ -1775,8 +1783,7 @@ def test_brew_with_pot_only():
     """A large pot is enough to brew in, with every barrel out of use."""
     call("test.create_item", {"item": "TOOL:ITEM_TOOL_LARGE_POT", "material": "INORGANIC:GRANITE"})
     call("test.create_item", {"item": "PLANT_GROWTH", "material": "PLANT:BERRIES_STRAW:FRUIT"})
-    pts, blocked, info = floor_grid()
-    x, y = find_spot(3, 3, pts, blocked, info)
+    x, y = find_spot(3, 3)
     still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": ov_z()})["data"]
     rows = call("items.list", {"type": "BARREL", "limit": 5000})["data"]["items"]
     barrels = [b["id"] for b in rows
@@ -1898,6 +1905,7 @@ def test_attention():
     assert a["soldiers"] == len(squad), a
 
     unit = citizens[-1]["id"]
+    heal_citizens()
     call("test.set_health", {"id": unit})
     try:
         hurt = [u for u in call("fort.attention")["data"]["wounded"] if u["id"] == unit]
@@ -1937,7 +1945,7 @@ def test_stone_and_export_orders():
     before = call("fort.attention")["data"]["stone"]
     call("workorder.apply_set", {"name": "nonsense"}, expect_ok=False)
     if not before["craft_workshops"]:
-        x, y = find_spot(3, 3, *floor_grid())
+        x, y = find_spot(3, 3)
         call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
         shop = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": ov_z()})["data"]["id"]
         call("test.finish_building", {"id": shop})
@@ -1957,7 +1965,7 @@ def test_stone_and_export_orders():
 def test_basic_orders():
     leave_menus()
     have = {b["id"] for b in call("build.list", {"type": "Workshop", "limit": 1000})["data"]["buildings"]}
-    x, y = find_spot(3, 3, *floor_grid())
+    x, y = find_spot(3, 3)
     call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
     shop = call("build.workshop", {"type": "Clothiers", "x": x, "y": y, "z": ov_z()})["data"]["id"]
     assert shop not in have
@@ -2000,6 +2008,7 @@ def test_long_turn():
         return call("core.status")["data"]["paused"]
 
     leave_menus()
+    heal_citizens()   # a long turn refuses to start with anyone hurt
     out = finish(run("--days", "8"))
     stocked = "not stable enough" not in out
     pop = len(call("units.list", {"limit": 2000})["data"]["units"])
@@ -2015,7 +2024,7 @@ def test_long_turn():
                            "unit_id": call("units.list", {"limit": 1})["data"]["units"][0]["id"]})
     still = None
     if not call("fort.attention")["data"]["brewing"]["stills"]:
-        x, y = find_spot(3, 3, *floor_grid())
+        x, y = find_spot(3, 3)
         call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 3})
         still = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": ov_z()})["data"]["id"]
         call("test.finish_building", {"id": still})
@@ -2055,7 +2064,14 @@ def test_every_op_has_a_passing_call():
     assert not untested, f"operations with no successful test call: {sorted(untested)}"
 
 
+def speed_up() -> None:
+    call("core.status")   # fails clearly if the container or fort is not there
+    subprocess.run(["podman", "exec", "df-" + PROFILE, "/opt/df/dfhack-run", "timestream", "set", "fps",
+                    str(TEST_FPS)], capture_output=True, check=True)
+
+
 def main() -> int:
+    speed_up()
     leave_menus()  # an open menu blocks core.pulse and core.save
     call("core.pause")
     call("test.set_bookkeeper", {"precision": 100000})   # exact counts, unless a test says otherwise

@@ -35,6 +35,15 @@ local function finish(resp)
     print(('dfctl %s %s'):format(id, resp.ok and 'ok' or 'error'))
 end
 
+-- No request file means the host stopped waiting and removed it: do nothing,
+-- and leave no reply behind.
+local pending = io.open(req_path, 'r')
+if not pending then
+    print(('dfctl %s abandoned'):format(id))
+    return
+end
+pending:close()
+
 local ok_req, req = pcall(util.read_json, req_path)
 if not ok_req or type(req) ~= 'table' then
     finish({ ok = false, error = 'cannot read request: ' .. tostring(req) })

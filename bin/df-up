@@ -64,6 +64,8 @@ podman run -d --name "$CONTAINER" \
     -v "$ROOT/logs:/opt/df-logs:Z" \
     "$IMAGE" >/dev/null
 
+# dfctl removes its request and reply files; sweep any that a killed call left.
+find "$ROOT/run" -maxdepth 1 \( -name 'req-*' -o -name 'res-*' \) -mmin +60 -delete
 printf '%s\n' "$PROFILE" > "$ROOT/run/active-profile"
 chmod 644 "$ROOT/run/active-profile" 2>/dev/null || true
 

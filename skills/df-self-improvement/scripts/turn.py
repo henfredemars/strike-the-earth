@@ -21,6 +21,8 @@ It only runs ordinary dfctl operations, so the fair-play rules are unchanged.
 """
 import argparse
 import fcntl
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
@@ -137,9 +139,18 @@ class Unfinished(Exception):
     """A wait ran out of days with its jobs still there. Not a failure."""
 
 
+def load_dfctl(path):
+    """bin/dfctl as a module, so one turn shares one session with the container."""
+    loader = importlib.machinery.SourceFileLoader("dfctl", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("dfctl", loader))
+    loader.exec_module(module)
+    return module
+
+
 class Turn:
     def __init__(self, root, profile):
-        self.cmd = [str(root / "bin/dfctl")] + (["--profile", profile] if profile else [])
+        self.profile = ["--profile", profile] if profile else []
+        self.dfctl = None      # loaded at the first call
         self.root = root
         self.names = {}
         self.t0 = time.monotonic()
@@ -153,13 +164,12 @@ class Turn:
     def op(self, name, args=None, wait=False):
         quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
                                          "designate.progress", "fort.attention") else []
-        cmd = self.cmd + quiet + (["--wait", "--wait-timeout", "60"] if wait else [])
-        p = subprocess.run(cmd + [name, json.dumps(args or {})],
-                           capture_output=True, text=True, cwd=self.root)
+        argv = self.profile + quiet + (["--wait", "--wait-timeout", "60"] if wait else [])
         try:
-            return json.loads(p.stdout or p.stderr)
-        except ValueError:
-            return {"ok": False, "error": (p.stderr or p.stdout or "no reply").strip()[-300:]}
+            self.dfctl = self.dfctl or load_dfctl(self.root / "bin/dfctl")
+            return self.dfctl.invoke(argv + [name, json.dumps(args or {})])[0]
+        except (Exception, SystemExit) as e:   # one bad call must not end the turn
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"[-300:]}
 
     def need(self, name, args=None, wait=False):
         r = self.op(name, args, wait)

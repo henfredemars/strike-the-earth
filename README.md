@@ -9,6 +9,44 @@ The game and DFHack are **not** included: `bin/df-fetch` downloads them from the
 publishers and checks them against `vendor/SHA256SUMS`. They have their own
 licenses. The MIT `LICENSE` covers this repository only.
 
+## Harness features
+
+What an agent can see and do: `bin/dfctl core.catalog` lists every operation with
+its description.
+
+**See the fort via DFHack scripting**
+
+- Vitals, supplies, wealth and a season-by-season history.
+- What needs a decision (`fort.attention`): wounded, petitions, squad size and gear,
+  unpastured animals, zones left switched off and more.
+- Notices and reports, jobs, buildings, units, items, stockpiles and zones.
+- The map as text, and why a job, item or building is stuck (`jobs.explain`).
+
+**Manage the fort**
+
+- Dig, fell trees and gather plants; place workshops, furniture, constructions,
+  bridges, traps and levers; lay out farms, stockpiles, zones and burrows.
+- Queue workshop jobs and manager orders, including standing sets of them.
+- Draw rooms as a grid of characters: `plan.check` finds faults, `plan.apply` digs
+  and builds them, ordering furniture and zoning bedrooms.
+- Set labors and work details, appoint nobles, change standing orders.
+- Form, equip and train squads, give them move and kill orders, raise a civilian alert.
+- Pasture animals and mark them for slaughter.
+- Call the broker, haul goods to the depot, trade, and answer petitions.
+
+**Play in turns**
+
+- The skill's `turn.py` takes a whole turn in one call: steps, then time passing,
+  then a report of what changed, what is unfinished and what to do next.
+- Time runs in bounded pulses and stops on a notice or danger. Turns of over 6 days,
+  up to 28, run in the background and only while the fort is stable.
+- A `goal ...` line and a summary of the turn are shown on the game screen for
+  whoever is watching. To hide the box, turn off `agent-note.note` in DFHack's
+  control panel.
+
+Most actions go straight to the game's data, as the matching button would. A few
+(opening the trade screen, making an offer, answering a petition) still read the UI.
+
 ## Start here: the agent skill
 
 The repository ships a skill, `skills/df-self-improvement/`, that teaches an
@@ -24,7 +62,24 @@ Then ask the agent to run the DF self-improvement skill.
 
 ## Requirements
 
-Linux, rootless Podman, Python 3, Bash and curl.
+- Linux on x86_64 (the game and DFHack are x86_64 builds).
+- Rootless Podman, Python 3, Bash, curl and git.
+- A web browser, to watch or step in.
+- About 1.5 GB of disk for the image and downloads, plus room for saves,
+  screenshots and logs.
+- Internet access for the first build: the game, DFHack, the Debian base image
+  and its packages are downloaded.
+
+The game, its display and screen reading all run inside the container (Debian
+trixie), so the host needs no graphics libraries.
+
+Environment it is known to run on:
+
+| Host | Podman | Python | Bash |
+| --- | --- | --- | --- |
+| Fedora Linux 45, x86_64 | 6.2.1 | 3.15.3 | 5.3 |
+
+Other distributions and older versions have not been tried.
 
 ## Setup
 
@@ -37,11 +92,14 @@ bin/df-build                      # fetches the archives, builds the image
 bin/df-up --test
 python3 tests/create_test_fort.py
 python3 tests/run_tests.py
-python3 tests/test_bin.py
+python3 tests/test_turn.py        # needs no container
+bin/df-down --profile test
+python3 tests/test_bin.py         # starts and stops the test container itself
 ```
 
-For a real fort: `bin/df-up`, create the world and embark in the browser view
-(`bin/df-url`), save, and from then on load it with `bin/df-up && bin/df-open`.
+For a real fort: `bin/df-up`, then either create the world and embark yourself in the
+browser view (`bin/df-url`) and save, or let `python3 tests/create_test_fort.py --main`
+do it. From then on load it with `bin/df-up && bin/df-open`.
 Copy the note templates once: `mkdir -p notes && cp -n docs/templates/* notes/`.
 
 ## Browser view
@@ -96,29 +154,64 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 `warnings`. List operations also take `where=`, `fields=` and `count_by=`, and
 `jobs.explain` says why a job, item or building is stuck. Operations are grouped as `core`, `world`, `units`, `designate`,
 `stockpile`, `zone`, `burrow`, `build`, `jobs`, `workorder`, `workshop`, `items`,
-`military`, `nobles`, `fort`, `ui` and, in the test profile only, `test`.
+`military`, `nobles`, `petitions`, `plan`, `trade`, `fort`, `ui` and, in the test
+profile only, `test`.
 
 ## How it works
 
 - Two profiles, one at a time: `main` (`saves/`, container `df`) and `test`
   (`test-saves/`, container `df-test`, cheats allowed). Both use port 6080.
 - `bin/dfctl` writes a request into `run/`, `dfhack-run` executes it, and the
-  reply comes back as JSON. Lua reloads on every call. Actions are logged to
-  `logs/`.
+  reply comes back as JSON; both files are then deleted. Lua reloads on every
+  call. Actions are logged to `logs/`.
 - The browser view is bound to `127.0.0.1` with no password; DFHack's RPC port
   is never published.
-- The real fort is played fairly: only what a normal player could do, with one
-  exception for aquifers. See `AGENTS.md`.
+- The real fort is played fairly: only what a normal player could do, with two
+  approved exceptions: draining aquifers, and placing buildings before their
+  materials exist (DFHack's `buildingplan`). See `AGENTS.md`.
+
+### How the agent reaches the game
+
+`turn.py` loads `dfctl` once and keeps one `podman exec` session open for the
+whole turn. Only request ids and exit statuses go through the pipe; requests and
+replies are files in `run/`, which both sides can see.
+
+```
+ agent
+   │  steps for one turn
+   ▼
+        HOST                                   CONTAINER "df"
+┌──────────────────────┐                  ┌─────────────────────────────┐
+│ turn.py              │                  │ sh loop (started once)      │
+│  └─ dfctl (imported) │                  │                             │
+│                      │  1. write        │                             │
+│                      ├────────► run/req-ID.json ───────┐              │
+│                      │  2. "ID limit"   │              ▼              │
+│                      ├───────── pipe ──►│ read ─► dfhack-run dfctl ID │
+│                      │                  │              │       ▲      │
+│                      │                  │              ▼       │      │
+│                      │                  │        Lua in Dwarf Fortress│
+│                      │                  │              │              │
+│                      │  4. read, delete │              │              │
+│                      │◄──────── run/res-ID.json ◄──────┘              │
+│                      │  3. "ID status"  │                             │
+│                      │◄──────── pipe ───┤ echo                        │
+└──────────────────────┘                  └─────────────────────────────┘
+```
+
+A single `bin/dfctl` command takes the same path, with a session of its own. A
+request that gets no answer is never sent again, since it may already have run.
 
 ## Testing
 
-Both suites fail if an operation or command has no test. Run the operation suite
-on a freshly created world after a version change: `military.squad_create` can
-only succeed once per world.
+`test_turn.py`, `test_session.py` and `test_notes.py` need no container. The
+two container suites, `run_tests.py` and `test_bin.py`, fail if an operation or
+command has no test. Run the operation suite on a freshly created world after a
+version change: `military.squad_create` can only succeed once per world.
 
 ## Known gaps
 
-- No squad orders, standing orders or animal slaughter operations yet.
+- Trading and petitions still depend on clicking the screen in places.
 - Stockpiles can be edited by category preset only.
-- Native forced-pause popups need the browser view.
+- Some of the game's forced-pause popups need the browser view.
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
