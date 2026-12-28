@@ -1,13 +1,14 @@
 # Dwarf Fortress for agents
 
-Lets a coding agent (or you) play Dwarf Fortress Classic 53.18 through DFHack
-53.18-r1. The game runs in a rootless, on-demand Podman container and is driven
-mainly through named Lua operations (`bin/dfctl`), with a browser view for
-watching or stepping in.
+Lets a coding agent, a program, or you play Dwarf Fortress Classic 53.18 through
+DFHack 53.18-r1. The game runs in a rootless, on-demand Podman container and is
+driven mainly through named Lua operations (`bin/dfctl`), with an optional web
+browser view included.
 
-The game and DFHack are **not** included: `bin/df-fetch` downloads them from their
-publishers and checks them against `vendor/SHA256SUMS`. They have their own
-licenses. The MIT `LICENSE` covers this repository only.
+The game and DFHack are **not** included: `bin/df-fetch` downloads them from
+their publishers and checks them against `vendor/SHA256SUMS`. They come under
+their own licenses, which you must accept to use them. The MIT `LICENSE` covers
+this repository only.
 
 ![The agent's goal note on the game screen, above a dining hall, workshops and a row of bedrooms](docs/images/agent-goal.png)
 
@@ -15,49 +16,53 @@ licenses. The MIT `LICENSE` covers this repository only.
 
 ## Harness features
 
-What an agent can see and do: `bin/dfctl core.catalog` lists every operation with
-its description.
+`bin/dfctl core.catalog` lists every operation with its description.
 
 **See the fort via DFHack scripting**
 
 - Vitals, supplies, wealth and a season-by-season history.
-- What needs a decision (`fort.attention`): wounded, petitions, squad size and gear,
+- Decisions (`fort.attention`): wounded, petitions, squad size and gear,
   unpastured animals, zones left switched off and more.
 - Notices and reports, jobs, buildings, units, items, stockpiles and zones.
-- The map as text, and why a job, item or building is stuck (`jobs.explain`).
-- The camera follows what the agent looks at or changes, for whoever is watching.
+- Text map rendering and supply-chain tracing (`jobs.explain`).
+- By default, the camera automatically follows what the agent views or changes.
+- Agent activity and goal visibility integrated directly into the UI.
 
 **Manage the fort**
 
 - Dig, fell trees and gather plants; place workshops, furniture, constructions,
   bridges, traps and levers; lay out farms, stockpiles, zones and burrows.
-- Queue workshop jobs and manager orders, including standing sets of them.
-- Draw rooms as a grid of characters: `plan.check` finds faults, `plan.apply` digs
-  and builds them, ordering furniture and zoning bedrooms.
-- Set labors and work details, appoint nobles, change standing orders.
-- Form, equip and train squads, give them move and kill orders, raise a civilian alert.
+- Queue workshop jobs and manager orders, including standing orders.
+- Draw rooms as a grid of characters: `plan.check` finds faults, and
+  `plan.apply` digs and builds them, ordering furniture and zoning bedrooms.
+- Set labors and work details, and appoint positions.
+- Form, equip and train squads, give them move and kill orders, and raise a
+  civilian alert.
 - Pasture animals and mark them for slaughter.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
+- Squad management, combat, and defensive posturing.
 
-**Play in turns**
+**Adapted to LLMs**
 
-- The skill's `turn.py` takes a whole turn in one call: steps, then time passing,
-  then a report of what changed, what is unfinished and what to do next.
-- Time runs in bounded pulses and stops on a notice or danger. Turns of over 6 days,
-  up to 28, run in the background and only while the fort is stable.
+- The skill's `turn.py` runs a whole turn in one call, making the game practical
+  for text-based AI agents.
+- Time runs in bounded pulses and stops on a notice or danger. Turns of over 6
+  days, up to 28, run in the background and only while the fort is stable.
 - A `goal ...` line and a summary of the turn are shown on the game screen for
   whoever is watching. To hide the box, turn off `agent-note.note` in DFHack's
   control panel.
 
-Most actions go straight to the game's data, as the matching button would. A few
-(opening the trade screen, making an offer, answering a petition) still read the UI.
+Most actions modify the game's data structures directly through DFHack, just as
+the matching UI would. A few operations (opening the trade screen, making an
+offer, answering a petition) still drive the UI, usually because the game does
+not otherwise expose that functionality.
 
 ## Start here: the agent skill
 
 The repository ships a skill, `skills/df-self-improvement/`, that teaches an
 agent to play: it batches a whole turn into one call, keeps priorities and fort
-notes, and learns from surprises between sessions. After [setup](#setup), link it
-into your agent's skill folder, running this from the project root:
+notes, and learns from surprises between sessions. After [setup](#setup), link
+it into your agent's skill folder from the project root:
 
 ```bash
 ln -s "$PWD/skills/df-self-improvement" <skills dir>/
@@ -69,22 +74,18 @@ Then ask the agent to run the DF self-improvement skill.
 
 - Linux on x86_64 (the game and DFHack are x86_64 builds).
 - Rootless Podman, Python 3, Bash, curl and git.
-- A web browser, to watch or step in.
+- A web browser (recommended) to watch or interact.
 - About 1.5 GB of disk for the image and downloads, plus room for saves,
   screenshots and logs.
-- Internet access for the first build: the game, DFHack, the Debian base image
-  and its packages are downloaded.
 
 The game, its display and screen reading all run inside the container (Debian
-trixie), so the host needs no graphics libraries.
+trixie).
 
-Environment it is known to run on:
+Known working environment:
 
 | Host | Podman | Python | Bash |
 | --- | --- | --- | --- |
 | Fedora Linux 45, x86_64 | 6.2.1 | 3.15.3 | 5.3 |
-
-Other distributions and older versions have not been tried.
 
 ## Setup
 
@@ -102,15 +103,16 @@ bin/df-down --profile test
 python3 tests/test_bin.py         # starts and stops the test container itself
 ```
 
-For a real fort: `bin/df-up`, then either create the world and embark yourself in the
-browser view (`bin/df-url`) and save, or let `python3 tests/create_test_fort.py --main`
-do it. From then on load it with `bin/df-up && bin/df-open`.
-Copy the note templates once: `mkdir -p notes && cp -n docs/templates/* notes/`.
+For a real fort, run `bin/df-up`, then either create the world and embark
+yourself in the browser view (`bin/df-url`) and save, or let
+`python3 tests/create_test_fort.py --main` do it for you. From then on, load it
+with `bin/df-up && bin/df-open`. Copy the note templates once with
+`mkdir -p notes && cp -n docs/templates/* notes/`.
 
 ## Browser view
 
-The game screen is served to your browser while a container is running. Start one
-(`bin/df-up`, or `bin/df-up --test`), then on the same machine open:
+The game screen is served to your browser while a container is running. Start
+one (`bin/df-up`, or `bin/df-up --test`), then on the same machine open:
 
 <http://localhost:6080/vnc.html?autoconnect=1&resize=scale>
 
@@ -123,10 +125,10 @@ computer, keep it running, and use the same address there:
 ssh -N -L 6080:127.0.0.1:6080 user@game-machine
 ```
 
-If an agent is playing, your clicks act on the same game, so tell it before you
-step in.
+If an agent is playing, your clicks act on the same game, so ask the agent to
+step aside before making changes. 
 
-## Layout
+## Directory layout
 
 | Path | Contents |
 | --- | --- |
@@ -148,20 +150,44 @@ step in.
 | `bin/df-open [--test]` | Load the latest save, paused |
 | `bin/df-down [--profile main\|test]` | Save and stop |
 | `bin/df-save` | Snapshot the save folder into `backups/` |
-| `bin/df-restore [--test] SNAPSHOT` | Put a snapshot back (game stopped); the replaced saves are kept |
+| `bin/df-restore [--test] SNAPSHOT` | Restore a snapshot (while stopped); replaced saves are kept |
 | `bin/df-status`, `bin/df-logs`, `bin/df-url` | State, logs, browser address |
 | `bin/dfctl <op> [key=value…]` | Run one operation; `bin/dfctl catalog` lists them |
 | `bin/dflog [op=…] [last=N]` | Search the action log, one line per call |
 | `bin/df-screen`, `df-ocr`, `df-wait`, `df-click-label` | Read the screen |
 | `bin/df-click`, `df-key`, `df-type` | Raw input, as a last resort |
 
-Arguments can be `key=value` pairs, one JSON object, `--stdin` or `--file`.
+### `dfctl` operations
+
+Arguments can be `key=value` pairs, a JSON object, `--stdin` or `--file`.
 Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 `warnings`. List operations also take `where=`, `fields=` and `count_by=`, and
-`jobs.explain` says why a job, item or building is stuck. Operations are grouped as `core`, `world`, `units`, `designate`,
-`stockpile`, `zone`, `burrow`, `build`, `jobs`, `workorder`, `workshop`, `items`,
-`military`, `nobles`, `petitions`, `plan`, `trade`, `fort`, `ui` and, in the test
-profile only, `test`.
+`bin/dfctl core.catalog` lists every operation with its description.
+
+| Group | Purpose |
+| --- | --- |
+| `core` | Catalog, pause/pulse/save, announcements, standing orders |
+| `fort` | Vitals, attention (pending decisions), status, season-by-season history |
+| `world` | Text map, tile inspection, scans, pathing, aquifer draining, depot access |
+| `units` | Dwarves, skills/roster, labors and work details, animals and slaughter |
+| `designate` | Dig rectangles, fell trees, gather plants, designation progress |
+| `plan` | Check, apply, list and drop character-grid room plans |
+| `build` | Workshops, furniture, constructions, farms, bridges, traps, levers, doors |
+| `stockpile` | Create, list, remove, presets, containers, links, contents |
+| `zone` | Activity zones, bedrooms, pastures, locations/temples, priests |
+| `burrow` | Create burrows, assign units, raise civilian alerts |
+| `jobs` | List, inspect, cancel or suspend jobs, explain stuck jobs (`jobs.explain`) |
+| `workorder` | Manager work orders and preset order sets |
+| `workshop` | Workshop job queues and preflight checks |
+| `kitchen` | Cooking and brewing permissions |
+| `items` | Stock counts, item lists and details, item flags |
+| `military` | Squads, barracks, uniforms and equipment, station and kill orders |
+| `nobles` | Noble positions, mandates/demands, room requirements |
+| `trade` | Caravan status, haul goods to the depot, call broker, trade screen |
+| `diplomacy` | Liaison meetings and trade requests |
+| `petitions` | List and answer petitions |
+| `ui` | Screen text, dismiss popups, click/key fallback, agent goal note |
+| `test` | Fixture and cheat ops (test profile only) |
 
 ## How it works
 
@@ -172,15 +198,15 @@ profile only, `test`.
   call. Actions are logged to `logs/`.
 - The browser view is bound to `127.0.0.1` with no password; DFHack's RPC port
   is never published.
-- The real fort is played fairly: only what a normal player could do, with two
+- The real fort is played fairly (only what a normal player could do), with two
   approved exceptions: draining aquifers, and placing buildings before their
   materials exist (DFHack's `buildingplan`). See `AGENTS.md`.
 
-### How the agent reaches the game
+### Container communication
 
 `turn.py` loads `dfctl` once and keeps one `podman exec` session open for the
-whole turn. Only request ids and exit statuses go through the pipe; requests and
-replies are files in `run/`, which both sides can see.
+whole turn. Only request IDs and exit statuses go through the pipe; requests
+and replies are files in `run/`, which both sides can see.
 
 ```
  agent
@@ -210,27 +236,29 @@ request that gets no answer is never sent again, since it may already have run.
 
 ## Testing
 
-`test_turn.py`, `test_session.py` and `test_notes.py` need no container. The
-two container suites, `run_tests.py` and `test_bin.py`, fail if an operation or
+`test_turn.py`, `test_session.py` and `test_notes.py` need no container. The two
+container suites, `run_tests.py` and `test_bin.py`, fail if an operation or
 command has no test. Run the operation suite on a freshly created world after a
 version change: `military.squad_create` can only succeed once per world.
 
 ## Known gaps
 
 - Trading and petitions still depend on clicking the screen in places.
-- The liaison's meeting has commands (`diplomacy.*`), but no command chooses a land
+- The liaison's meeting has commands (`diplomacy.*`), but none can choose a land
   holder (baron and up) in the rare meetings that ask for one, and that case is
-  untried. When reviewing this list, look in `backups/meetings/` (a copy of the fort
-  is kept there before each meeting): a saved one-time meeting is what is needed to
-  implement it, on a test copy. `tests/test_liaison.py` needs a saved meeting kept
-  outside git.
-- The tests cannot reach the ten worshippers and the temple values that recognizing
-  a priest or a high priest needs; both were checked by hand on the test fort with
-  cheats.
-- Guildhall promises have not been seen kept. A faked guild's hall worth 2,259 still
-  read "No established guild"; a real guild petition is needed to learn what else
-  counts. When reviewing this list, look in `backups/petitions/`: the fort is
-  copied there when a guildhall is approved, and again if it stalls. Temple promises work: recognizing the priesthood keeps them
-  (`zone.assign_priest` does this), checked by hand on a copy of a real fort.
-- Last, after the items above: a pass for code quality, simplification and
+  untested. When reviewing this list, check `backups/meetings/` (a copy of the
+  fort is saved there before each meeting): a saved one-time meeting is needed
+  to implement and test this on a copy. `tests/test_liaison.py` also relies on a
+  saved meeting kept outside git.
+- The automated tests cannot reach the ten worshippers and temple values
+  required to recognize a priest or high priest; both were verified by hand on
+  the test fort with cheats.
+- Guildhall promises have not been seen fulfilled yet. A faked guild's hall
+  worth 2,259 still showed "No established guild"; a real guild petition is
+  needed to learn what else counts. When reviewing this list, check
+  `backups/petitions/`: the fort is copied there when a guildhall is approved,
+  and again if it stalls. Temple promises do work—recognizing the priesthood
+  (`zone.assign_priest`) fulfills them, verified by hand on a copy of a real
+  fort.
+- Finally, after the items above: a pass for code quality, simplification and
   readability.
