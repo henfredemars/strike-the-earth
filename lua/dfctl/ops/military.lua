@@ -1,12 +1,6 @@
 local util = require('dfctl.util')
 local M = {}
 
-local function fort_entity()
-    local gid = df.global.plotinfo.group_id
-    if gid == nil or gid < 0 then return nil end
-    return df.historical_entity.find(gid)
-end
-
 local function squad_name(s)
     local nick = nil
     pcall(function() nick = s.name.nickname end)
@@ -210,7 +204,7 @@ end
 M["military.squad_create"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return nil, 'cannot find fortress entity' end
     if args.name ~= nil then
         local e2
@@ -393,7 +387,7 @@ M["military.set_uniform"] = function(args, ctx)
     local has_tmpl = args.template ~= nil or args.template_id ~= nil
     if clear and has_tmpl then return nil, 'give clear=true or a template, not both' end
     if not clear and not has_tmpl then return nil, 'template or template_id is required (or clear=true)' end
-    local ent = fort_entity()
+    local ent = util.fort_entity()
     if not ent then return nil, 'cannot find fortress entity' end
     local tmpl, weapon_subtype = nil, nil
     if not clear then

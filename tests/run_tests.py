@@ -2001,6 +2001,10 @@ def test_kitchen_nobles_locations():
     r = call("zone.recognize_high_priest_ui", {"location": tid}, expect_ok=False)
     assert "temple complex" in r["error"], r
     call("zone.high_priest_ui", {"location": 999999}, expect_ok=False)
+    # test-only edit: call it a temple complex, to pass the checks (nothing is clicked)
+    lua_line(f"for _,l in ipairs(df.global.world.world_data.active_site[0].buildings) do if l.id=={tid} then "
+             "l:getContents().location_tier=2 end end print('ok')")
+    assert call("zone.high_priest_ui", {"location": tid})["data"]["zone"]
 
     # founding a temple to a chosen faith
     faiths = call("zone.religions")["data"]

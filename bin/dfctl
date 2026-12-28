@@ -359,44 +359,77 @@ def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -
     return exchange(container, opname, opargs, timeout)
 
 
-TRADE_MACROS = ("trade.open_ui", "trade.offer_ui", "trade.close_ui")
+class Ui:
+    """What the macros need of the running game: its operations, the text on the
+    screen and the mouse. A failed operation or a missing button raises
+    RuntimeError, which run_macro turns into the reply."""
 
+    def __init__(self, container: str):
+        self.container = container
 
-def run_trade_macro(container: str, op: str, args: dict) -> dict:
-    """Press the depot and trade screen buttons, as a player would with the mouse."""
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = rpc_call(container, opname, opargs or {})
+    def data(self, opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(self.container, opname, opargs or {})
         if not r.get("ok"):
             raise RuntimeError(r.get("error") or f"{opname} failed")
         return r.get("data") or {}
 
-    def lines() -> list:
+    def lines(self) -> list:
         time.sleep(0.6)   # the game draws the next frame
-        return data("ui.text")["lines"]
+        return self.data("ui.text")["lines"]
 
-    def find(label: str, on_row_with: str | None = None):
-        for y, line in enumerate(lines()):
-            if on_row_with and on_row_with not in line:
-                continue
-            m = re.search(re.escape(label) + r"(?![a-z])", line)
+    def click(self, x: int, y: int) -> None:
+        self.data("ui.click", {"x": x, "y": y})
+
+    def find(self, label: str, row_with: str | None = None, boundary: str = "") -> tuple | None:
+        """(column, row) where a label first shows, or None."""
+        pattern = re.compile(re.escape(label) + boundary)
+        for y, line in enumerate(self.lines()):
+            m = pattern.search(line) if row_with is None or row_with in line else None
             if m:
-                return m.start() + len(label) // 2, y
+                return m.start(), y
         return None
 
-    def press(label: str, on_row_with: str | None = None) -> None:
-        spot = find(label, on_row_with) or find(label, on_row_with)   # one more frame
-        if not spot:
-            raise RuntimeError(f"no {label!r} button on the screen")
-        data("ui.click", {"x": spot[0], "y": spot[1]})
+    def press(self, *labels: str, row_with: str | None = None, boundary: str = "",
+              offset: int | None = None, tries: int = 2, optional: bool = False) -> None:
+        """Click the first of the labels on the screen, looking again if the frame
+        is not drawn yet. boundary applies to the first label only: the others are
+        what is left to click when an overlay covers its end."""
+        for _ in range(tries):
+            for i, label in enumerate(labels):
+                spot = self.find(label, row_with, boundary if i == 0 else "")
+                if spot:
+                    self.click(spot[0] + (len(label) // 2 if offset is None else offset), spot[1])
+                    return
+        if not optional:
+            raise RuntimeError(f"no {labels[0].strip(chr(0x2502) + ' ')!r} button on the screen")
+
+    def focus(self) -> str:
+        return str(self.data("core.status").get("focus") or "")
+
+    def require_map(self) -> None:
+        here = self.focus()
+        if here != "dwarfmode/Default":
+            raise RuntimeError(f"close the open screen first (it is {here})")
+
+    def to_map(self) -> None:
+        for _ in range(5):
+            if self.focus() == "dwarfmode/Default":
+                return
+            self.data("ui.press", {"key": "LEAVESCREEN"})
+            time.sleep(0.4)
+
+
+def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
+    """Press the depot and trade screen buttons, as a player would with the mouse."""
+    data = ui.data
+    word = r"(?![a-z])"
 
     def focus() -> str:
         time.sleep(0.4)
-        return str(data("core.status").get("focus") or "")
+        return ui.focus()
 
     def answer_box(label: str) -> None:   # DFHack's "are you sure?"
-        spot = find(label)
-        if spot:
-            data("ui.click", {"x": spot[0], "y": spot[1]})
+        ui.press(label, boundary=word, tries=1, optional=True)
 
     def close() -> None:
         """Back to the map, from the trade screen or the depot's panel."""
@@ -436,74 +469,69 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
                 data("ui.press", {"key": "LEAVESCREEN"})   # clicked a creature instead
         raise RuntimeError("could not open the depot's panel")
 
-    try:
-        status = data("trade.status")
-        if status.get("popup"):
-            data("ui.dismiss_popup")
-        if op == "trade.close_ui":
-            close()
-            return {"ok": True, "data": {"focus": focus()}}
-        if op == "trade.open_ui":
-            if status.get("trade_screen_open"):
-                return {"ok": True, "data": {"open": True, "already": True}}
-            if not status.get("broker_at_depot"):
-                raise RuntimeError(f"the broker is not at the depot yet; next step: {status.get('next_step')}")
-            open_depot(status)
-            press("Trade", on_row_with="\u2502 Trade ")
-            time.sleep(1.0)
-            opened = data("trade.status")
-            if not opened["trade_screen_open"]:
-                raise RuntimeError("pressed Trade, but the trade screen did not open")
-            if opened.get("merchants_unloading"):   # the screen has no Trade button yet
-                close()
-                raise RuntimeError("the merchants are still unloading: let a day pass, then trade.open_ui")
-            return {"ok": True, "data": {"open": True, "next_step": "trade.list, then trade.offer_ui"}}
-
-        accept = args.get("accept") is True
-        give, take = args.get("give") or [], args.get("take") or []
-        if not accept and (not give or not take):
-            raise RuntimeError("give=[our item ids] and take=[their item ids] are both required, "
-                               "or accept=true to take a counter-offer")
-
-        def sides() -> tuple:
-            rows = data("trade.list", {"limit": 2000})["items"]
-            return ({r["id"] for r in rows if r["side"] == "ours"}, {r["id"] for r in rows if r["side"] == "theirs"})
-
-        counter_pending = bool(data("trade.list", {"limit": 1}).get("counter_pending"))
-        if accept and not counter_pending:
-            raise RuntimeError("there is no counter-offer to accept")
-        if counter_pending and not accept:
-            close()   # leaving the screen drops their counter-offer
-            reopened = run_trade_macro(container, "trade.open_ui", {})
-            if not reopened.get("ok"):
-                raise RuntimeError(reopened.get("error"))
-        if accept:
-            rows = data("trade.list", {"limit": 2000})["items"]
-            give = [r["id"] for r in rows if r["side"] == "ours" and r["selected"]]
-            take = [r["id"] for r in rows if r["side"] == "theirs" and r["selected"]]
-            picked = {"accepted_counter_offer": True}
-        else:
-            picked = data("trade.select_ui", {"give": give, "take": take})
-
-        press("Accept Counteroffer" if accept else "Trade", on_row_with="Offer as gift")
-        answer_box("Yes, proceed")
+    status = data("trade.status")
+    if status.get("popup"):
+        data("ui.dismiss_popup")
+    if op == "trade.close_ui":
+        close()
+        return {"ok": True, "data": {"focus": focus()}}
+    if op == "trade.open_ui":
+        if status.get("trade_screen_open"):
+            return {"ok": True, "data": {"open": True, "already": True}}
+        if not status.get("broker_at_depot"):
+            raise RuntimeError(f"the broker is not at the depot yet; next step: {status.get('next_step')}")
+        open_depot(status)
+        ui.press("Trade", row_with="\u2502 Trade ", boundary=word)
         time.sleep(1.0)
-        # what the merchant says is at the top, inside the window's side borders
-        top = [x.split("\u2502")[1] for x in lines()[:12] if x.count("\u2502") > 1]
-        speech = re.search(r'"(.*?)"', " ".join(" ".join(top).split()))
-        counter = data("trade.list", {"limit": 1}).get("counter_offer")
-        if counter and not accept:
-            press("Okay")   # close the list of what they want added
-            picked.update(result="counter_offer", merchant_says=speech.group(1)[:400] if speech else None,
-                          they_also_want=counter,
-                          next_step="trade.offer_ui accept=true to take it, or make another offer")
-            return {"ok": True, "data": picked}
-        ours, theirs = sides()
-        done = not (set(give) & ours) and not (set(take) & theirs)
-        picked.update(result="accepted" if done else "refused", merchant_says=speech.group(1)[:400] if speech else None)
+        opened = data("trade.status")
+        if not opened["trade_screen_open"]:
+            raise RuntimeError("pressed Trade, but the trade screen did not open")
+        if opened.get("merchants_unloading"):   # the screen has no Trade button yet
+            close()
+            raise RuntimeError("the merchants are still unloading: let a day pass, then trade.open_ui")
+        return {"ok": True, "data": {"open": True, "next_step": "trade.list, then trade.offer_ui"}}
+
+    accept = args.get("accept") is True
+    give, take = args.get("give") or [], args.get("take") or []
+    if not accept and (not give or not take):
+        raise RuntimeError("give=[our item ids] and take=[their item ids] are both required, "
+                           "or accept=true to take a counter-offer")
+
+    def sides() -> tuple:
+        rows = data("trade.list", {"limit": 2000})["items"]
+        return ({r["id"] for r in rows if r["side"] == "ours"}, {r["id"] for r in rows if r["side"] == "theirs"})
+
+    counter_pending = bool(data("trade.list", {"limit": 1}).get("counter_pending"))
+    if accept and not counter_pending:
+        raise RuntimeError("there is no counter-offer to accept")
+    if counter_pending and not accept:
+        close()   # leaving the screen drops their counter-offer
+        run_trade_macro(ui, "trade.open_ui", {})
+    if accept:
+        rows = data("trade.list", {"limit": 2000})["items"]
+        give = [r["id"] for r in rows if r["side"] == "ours" and r["selected"]]
+        take = [r["id"] for r in rows if r["side"] == "theirs" and r["selected"]]
+        picked = {"accepted_counter_offer": True}
+    else:
+        picked = data("trade.select_ui", {"give": give, "take": take})
+
+    ui.press("Accept Counteroffer" if accept else "Trade", row_with="Offer as gift", boundary=word)
+    answer_box("Yes, proceed")
+    time.sleep(1.0)
+    # what the merchant says is at the top, inside the window's side borders
+    top = [x.split("\u2502")[1] for x in ui.lines()[:12] if x.count("\u2502") > 1]
+    speech = re.search(r'"(.*?)"', " ".join(" ".join(top).split()))
+    counter = data("trade.list", {"limit": 1}).get("counter_offer")
+    if counter and not accept:
+        ui.press("Okay", boundary=word)   # close the list of what they want added
+        picked.update(result="counter_offer", merchant_says=speech.group(1)[:400] if speech else None,
+                      they_also_want=counter,
+                      next_step="trade.offer_ui accept=true to take it, or make another offer")
         return {"ok": True, "data": picked}
-    except RuntimeError as exc:
-        return {"ok": False, "error": str(exc)}
+    ours, theirs = sides()
+    done = not (set(give) & ours) and not (set(take) & theirs)
+    picked.update(result="accepted" if done else "refused", merchant_says=speech.group(1)[:400] if speech else None)
+    return {"ok": True, "data": picked}
 
 
 def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
@@ -533,34 +561,16 @@ def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
     return str(kept.relative_to(ROOT))
 
 
-def run_meeting_macro(container: str, op: str) -> dict:
+def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
     """Open the DIPLOMACY box and page through the liaison's dialogue."""
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = rpc_call(container, opname, opargs or {})
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error") or f"{opname} failed")
-        return r.get("data") or {}
-
-    def lines() -> list:
-        time.sleep(0.6)   # the game draws the next frame
-        return data("ui.text")["lines"]
-
-    def press(*labels: str) -> str:
-        for _ in range(2):
-            screen = lines()
-            for label in labels:
-                for y, line in enumerate(screen):
-                    if label in line:
-                        data("ui.click", {"x": line.index(label) + len(label) // 2 + 1, "y": y})
-                        return label
-        raise RuntimeError(f"no {labels[0].strip(chr(0x2502) + ' ')!r} button on the screen")
+    data = ui.data
 
     said: list = []
     kept: dict = {}
 
     def read_page() -> None:
         # the window's left border is two columns left of the Okay button's box
-        screen = lines()
+        screen = ui.lines()
         button = next((y for y, line in enumerate(screen) if "\u2502 Okay" in line), None)
         if button is None:
             return
@@ -578,14 +588,12 @@ def run_meeting_macro(container: str, op: str) -> dict:
             if not status.get("screen_open"):
                 if not status.get("waiting"):
                     raise RuntimeError("no meeting is waiting to be opened")
-                focus = data("core.status").get("focus")
-                if focus != "dwarfmode/Default":
-                    raise RuntimeError(f"close the open screen first (it is {focus})")
+                ui.require_map()
                 try:
-                    kept["snapshot"] = snapshot_fort(container, "meetings")
+                    kept["snapshot"] = snapshot_fort(ui.container, "meetings")
                 except (RuntimeError, OSError) as exc:
                     kept["snapshot_error"] = str(exc)   # the meeting matters more
-                press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
+                ui.press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
             for _ in range(8):
                 status = data("diplomacy.status")
                 if status.get("choosing_land_holder"):
@@ -597,18 +605,18 @@ def run_meeting_macro(container: str, op: str) -> dict:
                 if not status.get("screen_open"):
                     return {"ok": True, "data": {"said": said, "meeting_over": True, **kept}}
                 read_page()
-                press("\u2502 Okay")
+                ui.press("\u2502 Okay", offset=5)
             raise RuntimeError("the dialogue did not reach a request page; finish it in the browser view")
         if not status.get("screen_open"):
             raise RuntimeError("the meeting screen is not open")
         requested = status.get("requested") or []
         if status.get("taking_requests"):
-            press("Done")
+            ui.press("Done")
         for _ in range(8):
             if not data("diplomacy.status").get("screen_open"):
                 return {"ok": True, "data": {"said": said, "requested": requested, "meeting_over": True}}
             read_page()
-            press("\u2502 Okay")
+            ui.press("\u2502 Okay", offset=5)
         raise RuntimeError("the meeting did not end; finish it in the browser view")
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc), "data": {"said": said, **kept}}
@@ -631,192 +639,138 @@ def stalled_guildhalls(data: dict) -> list:
             and str((a.get("missing") or [""])[0]).startswith("nothing seen")]
 
 
-def run_high_priest_macro(container: str, args: dict) -> dict:
+def run_high_priest_macro(ui: Ui, op: str, args: dict) -> dict:
     """Press "Recognize high priest": the game invents the office and its title
     itself, so this is the one priest step that is not written directly."""
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = rpc_call(container, opname, opargs or {})
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error") or f"{opname} failed")
-        return r.get("data") or {}
-
-    def click(label: str, offset: int, optional: bool = False) -> None:
-        for _ in range(3):
-            time.sleep(0.6)   # the game draws the next frame
-            for y, line in enumerate(data("ui.text")["lines"]):
-                if label in line:
-                    data("ui.click", {"x": line.index(label) + offset, "y": y})
-                    return
-            if optional:
-                return
-        raise RuntimeError(f"no {label!r} button on the screen")
-
-    def to_map() -> None:
-        for _ in range(4):
-            time.sleep(0.3)
-            if data("core.status").get("focus") == "dwarfmode/Default":
-                return
-            data("ui.press", {"key": "LEAVESCREEN"})
-
+    data = ui.data
+    check = data("zone.high_priest_ui", {"location": args.get("location")})
+    if check.get("already"):
+        return {"ok": True, "data": check}
+    ui.to_map()
+    data("ui.press", {"key": "D_CIVZONE"})
+    time.sleep(0.4)
     try:
-        check = data("zone.high_priest_ui", {"location": args.get("location")})
-        if check.get("already"):
-            return {"ok": True, "data": check}
-        to_map()
-        data("ui.press", {"key": "D_CIVZONE"})
-        time.sleep(0.4)
-        try:
-            data("zone.high_priest_ui", {"location": args.get("location"), "select": True})
-            click("Okay", 2, optional=True)   # the zones help box, the first time
-            click("\u2302?", 0)              # the zone panel's location button
-            click("Recognize high priest", 8)
-            time.sleep(0.6)
-        finally:
-            to_map()
-        done = data("zone.high_priest_ui", {"location": args.get("location")})
-        if not done.get("already"):
-            raise RuntimeError("pressed the button, but no high priest post appeared")
-        return {"ok": True, "data": {"recognized": True, "title": done["title"],
-                                     "next_step": "the game moves a seated priest up, leaving the priest post "
-                                                  "free; zone.assign_priest post=high_priest to choose another"}}
-    except RuntimeError as exc:
-        return {"ok": False, "error": str(exc)}
+        data("zone.high_priest_ui", {"location": args.get("location"), "select": True})
+        ui.press("Okay", offset=2, tries=3, optional=True)   # the zones help box, the first time
+        ui.press("\u2302?", offset=0, tries=3)      # the zone panel's location button
+        ui.press("Recognize high priest", offset=8, tries=3)
+        time.sleep(0.6)
+    finally:
+        ui.to_map()
+    done = data("zone.high_priest_ui", {"location": args.get("location")})
+    if not done.get("already"):
+        raise RuntimeError("pressed the button, but no high priest post appeared")
+    return {"ok": True, "data": {"recognized": True, "title": done["title"],
+                                 "next_step": "the game moves a seated priest up, leaving the priest post "
+                                              "free; zone.assign_priest post=high_priest to choose another"}}
 
 
-def run_petition_macro(container: str, args: dict) -> dict:
+def run_petition_macro(ui: Ui, op: str, args: dict) -> dict:
     """Answer one petition with the Petitions screen's own buttons."""
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = rpc_call(container, opname, opargs or {})
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error") or f"{opname} failed")
-        return r.get("data") or {}
+    data = ui.data
 
-    def press(label: str, clipped: str | None = None) -> None:
-        # clipped: what is left to click when an overlay covers the end of the label
-        for attempt in range(4):
-            time.sleep(0.6)   # the game draws the next frame
-            want = clipped if clipped and attempt > 1 else label
-            for y, line in enumerate(data("ui.text")["lines"]):
-                m = re.search(re.escape(want) + ("" if want == clipped else r"(?![A-Za-z])"), line)
-                if m:
-                    data("ui.click", {"x": m.start() + len(want) // 2, "y": y})
-                    return
-        raise RuntimeError(f"no {label!r} button on the screen")
+    def press(label: str, *clipped: str) -> None:
+        ui.press(label, *clipped, boundary=r"(?![A-Za-z])", tries=4)
 
     buttons = {"approve": "Approve", "deny": "Deny"}
     answer = str(args.get("answer"))
     if answer not in buttons:
         return {"ok": False, "error": "answer must be approve or deny"}
+    before = data("petitions.list")
+    rows = before.get("petitions") or []
+    row = next((p for p in rows if p["id"] == args.get("id")), None)
+    if not row:
+        ids = ", ".join(str(p["id"]) for p in rows) or "none"
+        return {"ok": False, "error": f"no pending petition with id {args.get('id')!r} (pending: {ids})"}
+    kept = {}
+    if answer == "approve" and row.get("wants") == "GUILDHALL":
+        kept = keep_once(ui.container, "petitions", f"guildhall-{row['id']}-asked")
+    if not before.get("screen_open"):
+        ui.require_map()
+        press("PETITIONS", "PETI")
+        time.sleep(0.6)
     try:
-        before = data("petitions.list")
-        rows = before.get("petitions") or []
-        row = next((p for p in rows if p["id"] == args.get("id")), None)
-        if not row:
-            ids = ", ".join(str(p["id"]) for p in rows) or "none"
-            return {"ok": False, "error": f"no pending petition with id {args.get('id')!r} (pending: {ids})"}
-        kept = {}
-        if answer == "approve" and row.get("wants") == "GUILDHALL":
-            kept = keep_once(container, "petitions", f"guildhall-{row['id']}-asked")
-        if not before.get("screen_open"):
-            focus = data("core.status").get("focus")
-            if focus != "dwarfmode/Default":
-                raise RuntimeError(f"close the open screen first (it is {focus})")
-            press("PETITIONS", clipped="PETI")
-            time.sleep(0.6)
-        try:
-            data("petitions.select_ui", {"id": row["id"]})
-            press(buttons[answer])
-            time.sleep(0.6)
-        finally:
-            if data("petitions.list").get("screen_open"):
-                data("ui.press", {"key": "LEAVESCREEN"})
-        if any(p["id"] == row["id"] for p in data("petitions.list").get("petitions") or []):
-            raise RuntimeError(f"pressed {buttons[answer]}, but the petition is still waiting")
-        return {"ok": True, "data": {"answered": row["id"], "answer": answer, "kind": row.get("kind"),
-                                     "who": row.get("who"), **kept}}
-    except RuntimeError as exc:
-        return {"ok": False, "error": str(exc)}
+        data("petitions.select_ui", {"id": row["id"]})
+        press(buttons[answer])
+        time.sleep(0.6)
+    finally:
+        if data("petitions.list").get("screen_open"):
+            data("ui.press", {"key": "LEAVESCREEN"})
+    if any(p["id"] == row["id"] for p in data("petitions.list").get("petitions") or []):
+        raise RuntimeError(f"pressed {buttons[answer]}, but the petition is still waiting")
+    return {"ok": True, "data": {"answered": row["id"], "answer": answer, "kind": row.get("kind"),
+                                 "who": row.get("who"), **kept}}
 
 
-def run_role_macro(container: str, args: dict) -> dict:
+def run_role_macro(ui: Ui, op: str, args: dict) -> dict:
     """Give a citizen a post at a location with the location screen's own buttons."""
-    def data(opname: str, opargs: dict | None = None) -> dict:
-        r = rpc_call(container, opname, opargs or {})
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error") or f"{opname} failed")
-        return r.get("data") or {}
+    data = ui.data
 
-    def find(text: str, on_row_with: str | None = None) -> tuple | None:
-        time.sleep(0.6)   # the game draws the next frame
-        for y, line in enumerate(data("ui.text")["lines"]):
-            x = line.find(text)
-            if x >= 0 and (on_row_with is None or on_row_with in line):
-                return x, y
-        return None
-
-    def press(text: str, on_row_with: str | None = None) -> None:
-        spot = find(text, on_row_with) or find(text, on_row_with)   # one more frame
-        if not spot:
-            raise RuntimeError(f"no {text!r} button on the screen")
-        data("ui.click", {"x": spot[0] + len(text) // 2, "y": spot[1]})
-
-    def focus() -> str:
-        return data("core.status").get("focus") or ""
-
+    role = str(args.get("role") or "").upper()
+    locations = data("zone.locations")["locations"]
+    place = next((p for p in locations if p["id"] == args.get("location")), None)
+    if not place:
+        have = ", ".join(f"{p['id']} ({p['name']})" for p in locations) or "none"
+        return {"ok": False, "error": f"no location with id {args.get('location')!r} (locations: {have})"}
+    units = data("units.list", {"limit": 1000})["units"]
+    unit = next((u for u in units if u["id"] == args.get("unit_id")), None)
+    if not unit:
+        return {"ok": False, "error": f"no citizen with id {args.get('unit_id')!r}"}
+    name = re.split(r' "|,', unit["name"])[0]
+    ui.require_map()
+    label = role.replace("_", " ").title()
     try:
-        role = str(args.get("role") or "").upper()
-        locations = data("zone.locations")["locations"]
-        place = next((p for p in locations if p["id"] == args.get("location")), None)
-        if not place:
-            have = ", ".join(f"{p['id']} ({p['name']})" for p in locations) or "none"
-            return {"ok": False, "error": f"no location with id {args.get('location')!r} (locations: {have})"}
-        units = data("units.list", {"limit": 1000})["units"]
-        unit = next((u for u in units if u["id"] == args.get("unit_id")), None)
-        if not unit:
-            return {"ok": False, "error": f"no citizen with id {args.get('unit_id')!r}"}
-        name = re.split(r' "|,', unit["name"])[0]
-        if focus() != "dwarfmode/Default":
-            raise RuntimeError(f"close the open screen first (it is {focus()})")
-        label = role.replace("_", " ").title()
-        try:
-            data("ui.press", {"key": "D_LOCATIONS"})
-            press("_Locations_")
-            press("\u2500O", on_row_with=place["name"])     # the location's zone
-            press("\u2302?")                                # its details
-            if not find(label):
-                raise RuntimeError(f"{place['name']} has no {label!r} post")
-            press("+\u263a", on_row_with=label)
-            for _ in range(8):
-                if find(name):
-                    break
-                data("ui.press", {"key": "CONTEXT_SCROLL_PAGEDOWN"})
-            press(name)
-            time.sleep(0.6)
-        finally:
-            for _ in range(5):
-                if focus() == "dwarfmode/Default":
-                    break
-                data("ui.press", {"key": "LEAVESCREEN"})
-                time.sleep(0.4)
-        now = next(p for p in data("zone.locations")["locations"] if p["id"] == place["id"])
-        if not any(s["role"] == role and s["unit_id"] == unit["id"] for s in now.get("staff") or []):
-            raise RuntimeError(f"pressed the buttons, but {name} does not hold {role} at {place['name']}")
-        return {"ok": True, "data": {"location": place["name"], "role": role, "unit_id": unit["id"],
-                                     "name": unit["name"]}}
-    except RuntimeError as exc:
-        return {"ok": False, "error": str(exc)}
+        data("ui.press", {"key": "D_LOCATIONS"})
+        ui.press("_Locations_")
+        ui.press("\u2500O", row_with=place["name"])     # the location's zone
+        ui.press("\u2302?")                            # its details
+        if not ui.find(label):
+            raise RuntimeError(f"{place['name']} has no {label!r} post")
+        ui.press("+\u263a", row_with=label)
+        for _ in range(8):
+            if ui.find(name):
+                break
+            data("ui.press", {"key": "CONTEXT_SCROLL_PAGEDOWN"})
+        ui.press(name)
+        time.sleep(0.6)
+    finally:
+        ui.to_map()
+    now = next(p for p in data("zone.locations")["locations"] if p["id"] == place["id"])
+    if not any(s["role"] == role and s["unit_id"] == unit["id"] for s in now.get("staff") or []):
+        raise RuntimeError(f"pressed the buttons, but {name} does not hold {role} at {place['name']}")
+    return {"ok": True, "data": {"location": place["name"], "role": role, "unit_id": unit["id"],
+                                 "name": unit["name"]}}
 
 
-def run_rooms_macro(container: str, args: dict) -> dict:
+def run_rooms_macro(ui: Ui, op: str, args: dict) -> dict:
     """Open a citizen's Rooms tab, let the game draw it, read it and close it."""
-    status = rpc_call(container, "core.status", {})
-    if status.get("ok") and status["data"].get("focus") != "dwarfmode/Default":
-        return {"ok": False, "error": f"close the open screen first (it is {status['data'].get('focus')})"}
-    opened = rpc_call(container, "nobles.room_sheet_ui", args)
-    if not opened.get("ok"):
-        return opened
+    ui.require_map()
+    ui.data("nobles.room_sheet_ui", args)
     time.sleep(0.6)
-    return rpc_call(container, "nobles.room_sheet_read_ui", {})
+    return {"ok": True, "data": ui.data("nobles.room_sheet_read_ui")}
+
+
+# operations that are a run of clicks on the game's own screen
+MACROS = {
+    "trade.open_ui": run_trade_macro,
+    "trade.offer_ui": run_trade_macro,
+    "trade.close_ui": run_trade_macro,
+    "nobles.rooms_ui": run_rooms_macro,
+    "zone.assign_role_ui": run_role_macro,
+    "zone.recognize_high_priest_ui": run_high_priest_macro,
+    "diplomacy.meet_ui": run_meeting_macro,
+    "diplomacy.finish_ui": run_meeting_macro,
+    "petitions.answer_ui": run_petition_macro,
+}
+
+
+def run_macro(container: str, op: str, args: dict) -> dict:
+    try:
+        response = MACROS[op](Ui(container), op, args)
+    except RuntimeError as exc:
+        response = {"ok": False, "error": str(exc)}
+    response.setdefault("op", op)
+    return response
 
 
 def invoke(argv: list | None = None) -> tuple:
@@ -877,23 +831,8 @@ def invoke(argv: list | None = None) -> tuple:
     req_id = f"{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
     started = time.monotonic()
     try:
-        if op in TRADE_MACROS:
-            response = run_trade_macro(container, op, args)
-            response.setdefault("op", op)
-        elif op == "nobles.rooms_ui":
-            response = run_rooms_macro(container, args)
-            response.setdefault("op", op)
-        elif op == "zone.assign_role_ui":
-            response = run_role_macro(container, args)
-        elif op in ("diplomacy.meet_ui", "diplomacy.finish_ui"):
-            response = run_meeting_macro(container, op)
-            response.setdefault("op", op)
-        elif op == "zone.recognize_high_priest_ui":
-            response = run_high_priest_macro(container, args)
-            response.setdefault("op", op)
-        elif op == "petitions.answer_ui":
-            response = run_petition_macro(container, args)
-            response.setdefault("op", op)
+        if op in MACROS:
+            response = run_macro(container, op, args)
         else:
             response = exchange(container, op, args, ns.timeout, rid=req_id)
     except NotRunning:

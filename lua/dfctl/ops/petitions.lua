@@ -3,19 +3,15 @@
 local util = require('dfctl.util')
 local M = {}
 
-local function english(name)
-    return util.utf8(dfhack.translation.translateName(name, true))
-end
-
 local function party(a)
     for _, p in ipairs(a.parties) do
         for _, h in ipairs(p.histfig_ids) do
             local hf = df.historical_figure.find(h)
-            if hf then return english(hf.name), df.profession[hf.profession] end
+            if hf then return util.english(hf.name), df.profession[hf.profession] end
         end
         for _, e in ipairs(p.entity_ids) do
             local en = df.historical_entity.find(e)
-            if en and en.id ~= df.global.plotinfo.group_id then return english(en.name) end
+            if en and en.id ~= df.global.plotinfo.group_id then return util.english(en.name) end
         end
     end
 end

@@ -5,12 +5,6 @@ local M = {}
 local STRESS_NAMES = { 'Miserable', 'Unhappy', 'Displeased', 'Content', 'Pleased', 'Happy', 'Ecstatic' }
 local STATE_PATH = '/opt/df-run/fort-vitals-state.json'
 
-local function type_name(item)
-    local ok, n = pcall(function() return df.item_type[item:getType()] end)
-    if ok and type(n) == 'string' then return n end
-    return tostring(item:getType())
-end
-
 local function stack_qty(item)
     local ok, n = pcall(function() return item.stack_size end)
     if ok and type(n) == 'number' and n > 0 then return n end
@@ -33,11 +27,6 @@ local function plant_uses(item)
         if id.value == 'DRINK_MAT' then brew = true end
     end
     return flags.EDIBLE_RAW or flags.EDIBLE_COOKED, brew
-end
-
-local function is_trader_item(item)
-    local ok, v = pcall(function() return item.flags.trader end)
-    return ok and v == true
 end
 
 local function need_focus(nd)
@@ -352,10 +341,10 @@ M["fort.vitals"] = function(args, ctx)
         for i = 0, #vec - 1 do
             local it = vec[i]
             if it then
-                if is_trader_item(it) then
+                if util.is_trader_item(it) then
                     trader_items_excluded = trader_items_excluded + 1
                 elseif is_revealed(it) then   -- the player hasn't seen the rest
-                    local t = type_name(it)
+                    local t = util.type_name(it)
                     items_by_type[t] = (items_by_type[t] or 0) + 1
                     if want_qty[t] then qty[t] = (qty[t] or 0) + stack_qty(it) end
                     if IS_TRADE_GOOD[t] and for_sale(it) then

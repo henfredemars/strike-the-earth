@@ -68,13 +68,6 @@ local function find_custom_workshop_def(name)
     return nil, 'no custom workshop named ' .. tostring(name)
 end
 
-local function make_extents(width, height)
-    local area = width * height
-    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
-    for i = 0, area - 1 do extents[i] = 1 end
-    return extents
-end
-
 local function plant_name(index)
     if not index or index < 0 then return nil end
     local plants = df.global.world.raws.plants.all
@@ -467,7 +460,7 @@ M["build.farm_plot"] = function(args, ctx)
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
     local fields = {
-        room = { x = pos.x, y = pos.y, width = width, height = height, extents = make_extents(width, height) },
+        room = { x = pos.x, y = pos.y, width = width, height = height, extents = util.make_extents(width, height) },
     }
     local bld, err = construct(ctx, 'farm plot', {
         type = df.building_type.FarmPlot,

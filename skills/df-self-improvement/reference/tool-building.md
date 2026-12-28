@@ -29,7 +29,8 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
 3. **Write the test first** in `tests/run_tests.py`. It should fail. A new `bin/`
    command gets one in `tests/test_bin.py`.
 4. **Write the operation** in `lua/dfctl/ops/<family>.lua`, with an entry in
-   `M._meta`. Lua reloads on every call, so no restart is needed.
+   `M._meta`. Lua is loaded once: after every edit, restart the test game
+   (`bin/df-down --profile test && bin/df-up --test && bin/df-open --test`).
    While working, `python3 tests/run_tests.py <part of a group name>` runs just that group.
 5. **Run everything:** `python3 tests/run_tests.py`, then `python3 tests/test_bin.py`. Fix the cause of any failure.
    Never weaken a test to make it pass.

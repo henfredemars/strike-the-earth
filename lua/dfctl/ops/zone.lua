@@ -1,13 +1,6 @@
 local util = require('dfctl.util')
 local M = {}
 
-local function make_extents(width, height)
-    local area = width * height
-    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
-    for i = 0, area - 1 do extents[i] = 1 end
-    return extents
-end
-
 local function all_zones()
     local out = {}
     local all = df.global.world.buildings.all
@@ -97,8 +90,6 @@ local function location_type_name(loc_id)
     return tname
 end
 
-local function english(name) return util.utf8(dfhack.translation.translateName(name, true)) end
-
 -- The religions citizens belong to and the gods they worship, with how many:
 -- what the Locations screen offers when a temple is founded.
 local function faiths()
@@ -138,10 +129,10 @@ M['zone.religions'] = function(args, ctx)
     local religions, gods = faiths()
     local out = { religions = {}, gods = {} }
     for id, n in pairs(religions) do
-        out.religions[#out.religions + 1] = { religion = id, name = english(df.historical_entity.find(id).name), followers = n }
+        out.religions[#out.religions + 1] = { religion = id, name = util.english(df.historical_entity.find(id).name), followers = n }
     end
     for id, n in pairs(gods) do
-        out.gods[#out.gods + 1] = { deity = id, name = english(df.historical_figure.find(id).name), followers = n }
+        out.gods[#out.gods + 1] = { deity = id, name = util.english(df.historical_figure.find(id).name), followers = n }
     end
     for _, list in pairs(out) do table.sort(list, function(a, b) return a.followers > b.followers end) end
     return out
@@ -304,7 +295,7 @@ M["zone.create"] = function(args, ctx)
             return nil, 'guildhall location requires a valid profession (e.g. profession=Mason)'
         end
     end
-    local extents = make_extents(width, height)
+    local extents = util.make_extents(width, height)
     local fields = {
         assigned_unit_id = assigned or -1,
         room = { x = pos.x, y = pos.y, width = width, height = height, extents = extents },
@@ -719,10 +710,17 @@ local function seat(r, pos)
     end
 end
 
+local function find_location(id)
+    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
+        if l.id == id and not l.flags.DOES_NOT_EXIST then return l end
+    end
+    return nil, 'no location with id ' .. id .. ' (see zone.locations)'
+end
+
 local function priesthood(l)
     local r, pos = religion_of(l)
     if not r then return nil end
-    local out = { religion = util.utf8(dfhack.translation.translateName(r.name, true)),
+    local out = { religion = util.english(r.name),
         title = pos and util.utf8(pos.name[0]), members = members(r), priests = {} }
     for _, u in ipairs(dfhack.units.getCitizens()) do
         for _, held in ipairs(dfhack.units.getNoblePositions(u) or {}) do
@@ -735,7 +733,7 @@ local function priesthood(l)
     if high and seat(r, high) then
         out.high_priest = { title = util.utf8(high.name[0]) }
         local hf = df.historical_figure.find(seat(r, high).histfig)
-        out.high_priest.name = hf and english(hf.name) or nil
+        out.high_priest.name = hf and util.english(hf.name) or nil
     end
     return out
 end
@@ -747,7 +745,7 @@ function M._locations()
             local ok, c = pcall(function() return l:getContents() end)
             if ok and c then
                 out[#out + 1] = { id = l.id, type = df.abstract_building_type[l:getType()],
-                    name = util.utf8(dfhack.translation.translateName(l:getName(), true)),
+                    name = util.english(l:getName()),
                     value = c.location_value, zones = #c.building_ids, staff = staff(l.id),
                     priesthood = priesthood(l) }
             end
@@ -855,12 +853,8 @@ M['zone.assign_priest'] = function(args, ctx)
     if not okf then return nil, errf end
     local id, e = util.integer(args.location, 'location', { min = 0 }); if not id then return nil, e end
     local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
-    local place
-    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
-        if l.id == id and not l.flags.DOES_NOT_EXIST then place = l end
-    end
-    if not place then return nil, 'no location with id ' .. id .. ' (see zone.locations)' end
-    local name = util.utf8(dfhack.translation.translateName(place:getName(), true))
+    local place, pe = find_location(id); if not place then return nil, pe end
+    local name = util.english(place:getName())
     local r, pos, pos_index = religion_of(place)
     if not (r and pos) then
         return nil, name .. ' is not a temple to an organized religion, so it can have no priest'
@@ -903,7 +897,7 @@ M['zone.assign_priest'] = function(args, ctx)
         post = recognize(r, pos, pos_index)
     elseif post.histfig ~= -1 then
         local old = df.historical_figure.find(post.histfig)
-        out.replaced = old and english(old.name) or nil
+        out.replaced = old and util.english(old.name) or nil
         release(r, pos, post)
     end
     -- one office each: a priest made high priest leaves the lower seat, as the game does
@@ -925,23 +919,19 @@ M['zone.high_priest_ui'] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local id, e = util.integer(args.location, 'location', { min = 0 }); if not id then return nil, e end
-    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
-        if l.id == id and not l.flags.DOES_NOT_EXIST then
-            local r, pos = religion_of(l)
-            if not (r and pos and seat(r, pos)) then return nil, 'that temple has no recognized priesthood yet' end
-            local high = position(r, 'HIGH_PRIEST')
-            if high and seat(r, high) then return { already = true, title = util.utf8(high.name[0]) } end
-            local c = l:getContents()
-            if c.location_tier < 2 then
-                return nil, ('a high priest needs a temple complex (worth 10000); the game has it at %d')
-                    :format(c.location_value)
-            end
-            local zone = c.building_ids[0]
-            if args.select then df.global.game.main_interface.civzone.cur_bld = df.building.find(zone) end
-            return { zone = zone }
-        end
+    local l; l, e = find_location(id); if not l then return nil, e end
+    local r, pos = religion_of(l)
+    if not (r and pos and seat(r, pos)) then return nil, 'that temple has no recognized priesthood yet' end
+    local high = position(r, 'HIGH_PRIEST')
+    if high and seat(r, high) then return { already = true, title = util.utf8(high.name[0]) } end
+    local c = l:getContents()
+    if c.location_tier < 2 then
+        return nil, ('a high priest needs a temple complex (worth 10000); the game has it at %d')
+            :format(c.location_value)
     end
-    return nil, 'no location with id ' .. id .. ' (see zone.locations)'
+    local zone = c.building_ids[0]
+    if args.select then df.global.game.main_interface.civzone.cur_bld = df.building.find(zone) end
+    return { zone = zone }
 end
 
 M._meta = {

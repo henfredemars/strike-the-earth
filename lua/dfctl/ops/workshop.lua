@@ -4,11 +4,6 @@
 local util = require('dfctl.util')
 local M = {}
 
-local function is_trader_item(item)
-    local ok, v = pcall(function() return item.flags.trader end)
-    return ok and v == true
-end
-
 local function craft_special_defs(b)
     if b:getType() ~= df.building_type.Workshop then return {} end
     local st = b:getSubtype()
@@ -539,7 +534,7 @@ local function preflight_def(def, opts)
             local item = all[i]
             if item then
                 if material_category_matches(item, def.job_fields) then
-                    if exclude_trader and is_trader_item(item) then
+                    if exclude_trader and util.is_trader_item(item) then
                         if item_matches_filter(item, f, ji) then trader_excluded = trader_excluded + 1 end
                     elseif item_matches_filter(item, f, ji) then
                         count = count + 1

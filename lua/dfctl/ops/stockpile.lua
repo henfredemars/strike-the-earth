@@ -42,13 +42,6 @@ local function preset_files(cats)
     return files
 end
 
-local function make_extents(width, height)
-    local area = width * height
-    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
-    for i = 0, area - 1 do extents[i] = 1 end
-    return extents
-end
-
 local function find_stockpile(id)
     local sps = df.global.world.buildings.other.STOCKPILE
     for i = 0, #sps - 1 do
@@ -108,7 +101,7 @@ M["stockpile.create"] = function(args, ctx)
     if type(cats) ~= 'table' then return nil, 'categories must be an array' end
     local files, fe = preset_files(cats)
     if not files then return nil, fe end
-    local extents = make_extents(width, height)
+    local extents = util.make_extents(width, height)
     local fields = {
         room = { x = okp.x, y = okp.y, width = width, height = height, extents = extents },
     }

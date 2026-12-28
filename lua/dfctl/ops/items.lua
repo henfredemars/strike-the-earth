@@ -18,12 +18,6 @@ local CATEGORY_TYPES = {
     finished_goods = { RING = true, AMULET = true, CROWN = true, BRACELET = true, EARRING = true, FIGURINE = true, TOY = true, INSTRUMENT = true, BOOK = true, GOBLET = true, SCEPTER = true },
 }
 
-local function type_name(item)
-    local ok, n = pcall(function() return df.item_type[item:getType()] end)
-    if ok and type(n) == 'string' then return n end
-    return tostring(item:getType())
-end
-
 local function category_of(t, item)
     if t == 'TOOL' and item and util.is_food_container(item) then return 'containers' end
     for cat, set in pairs(CATEGORY_TYPES) do
@@ -73,11 +67,6 @@ local function container_type(t)
     return (CATEGORY_TYPES.containers[t] == true)
 end
 
-local function is_trader_item(item)
-    local ok, v = pcall(function() return item.flags.trader end)
-    return ok and v == true
-end
-
 local function contained_items(item)
     local ok, items = pcall(dfhack.items.getContainedItems, item)
     if ok and type(items) == 'table' then return items end
@@ -85,7 +74,7 @@ local function contained_items(item)
 end
 
 local function item_brief(item, include_flags)
-    local t = type_name(item)
+    local t = util.type_name(item)
     local out = {
         id = item.id,
         type = t,
@@ -97,7 +86,7 @@ local function item_brief(item, include_flags)
         stack_size = sfield(item, 'stack_size'),
         pos = item_pos(item),
         description = clean_desc(item),
-        trader = is_trader_item(item),
+        trader = util.is_trader_item(item),
     }
     if container_type(t) or util.is_food_container(item) then
         local n = #contained_items(item)
@@ -139,7 +128,7 @@ M["items.stocks"] = function(args, ctx)
     local total = 0
     for _, item in ipairs(iterate_items('all')) do
         if is_revealed(item) then
-            local t = type_name(item)
+            local t = util.type_name(item)
             local c = category_of(t, item)
             cats[c] = (cats[c] or 0) + 1
             types[t] = (types[t] or 0) + 1
@@ -195,9 +184,9 @@ M["items.list"] = function(args, ctx)
     local flag_filter = args.flag and tostring(args.flag) or nil
     local trader_excluded = 0
     for _, item in ipairs(iterate_items(source)) do
-        local t = type_name(item)
+        local t = util.type_name(item)
         local keep = true
-        if owned_only and is_trader_item(item) then keep = false; trader_excluded = trader_excluded + 1 end
+        if owned_only and util.is_trader_item(item) then keep = false; trader_excluded = trader_excluded + 1 end
         if keep and type_filter and t ~= type_filter then keep = false end
         if keep and cat_filter and category_of(t, item) ~= cat_filter then keep = false end
         if keep and only_forbid ~= nil and (item.flags.forbid and true or false) ~= only_forbid then keep = false end
@@ -245,7 +234,7 @@ M["items.detail"] = function(args, ctx)
     if out.container then
         out.contained_items = {}
         for _, child in ipairs(contained_items(item)) do
-            local ct = type_name(child)
+            local ct = util.type_name(child)
             out.contained_items[#out.contained_items + 1] = {
                 id = child.id,
                 type = ct,
@@ -275,7 +264,7 @@ M["items.set_flag"] = function(args, ctx)
         local item = df.item.find(id)
         local before = item.flags[flag] and true or false
         item.flags[flag] = enable
-        return { id = id, type = type_name(item), flag = flag, before = before, after = item.flags[flag] and true or false }
+        return { id = id, type = util.type_name(item), flag = flag, before = before, after = item.flags[flag] and true or false }
     end
     if type(ids) ~= 'table' then return nil, 'ids must be an array' end
     if #ids == 0 then return nil, 'ids must not be empty' end

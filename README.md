@@ -40,7 +40,6 @@ this repository only.
   civilian alert.
 - Pasture animals and mark them for slaughter.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
-- Squad management, combat, and defensive posturing.
 
 **Adapted to LLMs**
 
@@ -194,8 +193,9 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 - Two profiles, one at a time: `main` (`saves/`, container `df`) and `test`
   (`test-saves/`, container `df-test`, cheats allowed). Both use port 6080.
 - `bin/dfctl` writes a request into `run/`, `dfhack-run` executes it, and the
-  reply comes back as JSON; both files are then deleted. Lua reloads on every
-  call. Actions are logged to `logs/`.
+  reply comes back as JSON; both files are then deleted. Lua is loaded once, so
+  restart the game after changing it or pulling changes. Actions are logged to
+  `logs/`.
 - The browser view is bound to `127.0.0.1` with no password; DFHack's RPC port
   is never published.
 - The real fort is played fairly (only what a normal player could do), with two
@@ -260,5 +260,3 @@ version change: `military.squad_create` can only succeed once per world.
   and again if it stalls. Temple promises do work—recognizing the priesthood
   (`zone.assign_priest`) fulfills them, verified by hand on a copy of a real
   fort.
-- Finally, after the items above: a pass for code quality, simplification and
-  readability.

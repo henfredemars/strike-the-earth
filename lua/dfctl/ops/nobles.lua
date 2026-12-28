@@ -4,12 +4,6 @@
 local util = require('dfctl.util')
 local M = {}
 
-local function fort_entity()
-    local gid = df.global.plotinfo.group_id
-    if gid == nil or gid < 0 then return nil end
-    return df.historical_entity.find(gid)
-end
-
 local function position_defs(e)
     local by_code, by_id = {}, {}
     for i = 0, #e.positions.own - 1 do
@@ -121,7 +115,7 @@ end
 M["nobles.list"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return nil, 'cannot find fortress entity' end
     local vacant_only, ve = util.bool_arg(args.vacant_only, 'vacant_only', false)
     if vacant_only == nil then return nil, ve end
@@ -146,7 +140,7 @@ M["nobles.assign"] = function(args, ctx)
     code = code:upper()
     local uid, e2 = util.integer(args.unit_id, 'unit_id', { min = 0 })
     if not uid then return nil, e2 end
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return nil, 'cannot find fortress entity' end
     local defs, _ = position_defs(e)
     local def = defs[code]
@@ -263,7 +257,7 @@ end
 M["nobles.manager_status"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return nil, 'cannot find fortress entity' end
     local defs = position_defs(e)
     local out = {
@@ -365,7 +359,7 @@ M["nobles.vacate"] = function(args, ctx)
     local code, e1 = util.str(args.position or args.position_code, 'position', { minlen = 1 })
     if not code then return nil, e1 end
     code = code:upper()
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return nil, 'cannot find fortress entity' end
     local defs, _ = position_defs(e)
     local def = defs[code]
@@ -457,7 +451,7 @@ function M._demands()
                 item = thing(d.item_type, d.item_subtype, d.mat_type, d.mat_index), days_left = days_left(d) }
         end
     end
-    local e = fort_entity()
+    local e = util.fort_entity()
     if not e then return out end
     local defs = {}
     for _, def in ipairs(e.positions.own) do defs[def.id] = def end

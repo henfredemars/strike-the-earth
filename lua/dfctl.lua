@@ -10,12 +10,7 @@ end
 package.path = '/opt/df/dfhack-config/scripts/?.lua;/opt/df/dfhack-config/scripts/?/init.lua;'
     .. package.path
 
--- Hot-reload operation modules on every call; keep only the pulse state.
-for k in pairs(package.loaded) do
-    if tostring(k):match('^dfctl%.') and k ~= 'dfctl.pulse' then
-        package.loaded[k] = nil
-    end
-end
+-- Operation modules are loaded once and stay until the game restarts.
 local util = require('dfctl.util')
 local run_dir = '/opt/df-run'
 local req_path = ('%s/req-%s.json'):format(run_dir, id)

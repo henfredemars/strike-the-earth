@@ -30,10 +30,6 @@ local function screen()
     if t.open and not t.choosing_merchant then return t end
 end
 
-local function type_name(it)
-    return df.item_type[it:getType()] or tostring(it:getType())
-end
-
 local function describe(it)
     return util.utf8(dfhack.items.getDescription(it, 0, true))
 end
@@ -164,7 +160,7 @@ M["trade.goods"] = function(args, ctx)
     local d, cv = depot(), caravan()
     local rows = {}
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
-        local t = type_name(it)
+        local t = util.type_name(it)
         if (args.all or CRAFTS[t] or (d and at_depot(it, d))) and sellable(it, d) then
             local value = shown_value(it, cv)
             rows[#rows + 1] = { id = it.id, name = describe(it), type = t, value = value,
@@ -199,7 +195,7 @@ M["trade.haul"] = function(args, ctx)
     end
     local marked, total, skipped, earlier = 0, 0, 0, 0
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
-        local t = type_name(it)
+        local t = util.type_name(it)
         local wanted = (ids[it.id] or t == kind or (crafts and CRAFTS[t])) and sellable(it, d)
         if wanted and (at_depot(it, d) or being_hauled(it)) then
             earlier = earlier + 1
@@ -225,7 +221,7 @@ local function entries(t, side)
     for i, it in ipairs(t.good[side]) do
         local value, text = shown_value(it, t.mer)
         rows[#rows + 1] = { side = side == 0 and 'theirs' or 'ours', id = it.id, name = describe(it),
-            type = type_name(it), value = value, shown = text, weight = weight(it),
+            type = util.type_name(it), value = value, shown = text, weight = weight(it),
             selected = t.goodflag[side][i].selected }
     end
     return rows

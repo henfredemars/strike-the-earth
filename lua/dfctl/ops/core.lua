@@ -125,8 +125,8 @@ M["core.pause"] = function(args, ctx)
     return set_pause(true, ctx)
 end
 
--- Pulse state lives in package.loaded so it survives across dfctl calls in the
--- same DF process. A generation counter makes stale timers harmless.
+-- Pulse state lives in package.loaded, shared by every dfctl call in the same DF
+-- process. A generation counter makes stale timers harmless.
 local pulse = package.loaded['dfctl.pulse']
 if not pulse then
     pulse = { gen = 0, active = false }

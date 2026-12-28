@@ -164,6 +164,9 @@ function M.utf8(s)
     return s
 end
 
+-- the English form of a name, as the game shows it
+function M.english(name) return M.utf8(dfhack.translation.translateName(name, true)) end
+
 function M.translate_name(name)
     if name == nil then return nil end
     local ok, s = pcall(dfhack.translation.translateName, name, true)
@@ -409,6 +412,31 @@ function M.workshop_builder_labors(workshop_type)
 end
 
 -- Barrels, and tools made for food storage (large pots are TOOL items).
+-- every tile of a rectangle, for a new stockpile, zone or building
+function M.make_extents(width, height)
+    local area = width * height
+    local extents = df.reinterpret_cast(df.building_extents_type, df.new('uint8_t', area))
+    for i = 0, area - 1 do extents[i] = 1 end
+    return extents
+end
+
+function M.is_trader_item(item)
+    local ok, v = pcall(function() return item.flags.trader end)
+    return ok and v == true
+end
+
+function M.type_name(item)
+    local ok, n = pcall(function() return df.item_type[item:getType()] end)
+    if ok and type(n) == 'string' then return n end
+    return tostring(item:getType())
+end
+
+function M.fort_entity()
+    local gid = df.global.plotinfo.group_id
+    if gid == nil or gid < 0 then return nil end
+    return df.historical_entity.find(gid)
+end
+
 function M.is_food_container(item)
     local t = item:getType()
     if t == df.item_type.BARREL then return true end
