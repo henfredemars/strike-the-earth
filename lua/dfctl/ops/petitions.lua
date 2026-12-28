@@ -39,6 +39,47 @@ local function brief(a)
     return out
 end
 
+-- What still stands between a promised temple or guildhall and the game
+-- counting it: the right place, its value, and for a temple a priest.
+local function unmet(a, row)
+    local want = a.details[0].data.Location
+    local temple = want.type == df.abstract_building_type.TEMPLE
+    local best, place
+    for _, l in ipairs(df.global.world.world_data.active_site[0].buildings) do
+        local ok = l:getType() == want.type and not l.flags.DOES_NOT_EXIST
+        if ok and temple then
+            ok = l.deity_type == want.deity_type and l.deity_data.Religion == want.deity_data.Religion
+        elseif ok then
+            ok = l.contents.profession == want.profession
+        end
+        if ok and (not best or l.contents.location_value > best) then
+            best, place = l.contents.location_value, l.id
+        end
+    end
+    row.best_value = best
+    if not place then
+        return { temple and ('no temple dedicated to them: zone.create type=Temple petition=%d'):format(a.id)
+            or ('no guildhall for them: zone.create type=MeetingHall location=guildhall profession=%s')
+                :format(row.profession_hall or '?') }
+    end
+    local missing = {}
+    if best < row.needs_value then
+        missing[#missing + 1] = ('location %d is worth %d of %d: add valuable furniture (recounted about weekly)')
+            :format(place, best, row.needs_value)
+    end
+    if temple then
+        for _, l in ipairs(require('dfctl.ops.zone')._locations()) do
+            local p = l.id == place and l.priesthood
+            if p then
+                missing[#missing + 1] = ('priesthood not recognized, which is what keeps the promise: '
+                    .. 'zone.assign_priest location=%d unit_id=N (an adult follower; needs the value above and '
+                    .. '10 citizen followers, now %d)'):format(place, p.members)
+            end
+        end
+    end
+    return missing
+end
+
 M["petitions.list"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -54,14 +95,16 @@ M["petitions.list"] = function(args, ctx)
     for _, p in ipairs(pending) do waiting[p.id] = true end
     for _, list in ipairs({ temples, halls }) do
         for _, a in ipairs(list) do
-            if not waiting[a.id] then promised[#promised + 1] = brief(a) end
+            -- the script reads every agreement as a location one; keep those that are
+            local d = a.details[0]
+            if not waiting[a.id] and d and d.type == df.agreement_details_type.Location then
+                promised[#promised + 1] = brief(a)
+            end
         end
     end
-    local places = require('dfctl.ops.zone')._locations()
     for _, p in ipairs(promised) do
-        for _, l in ipairs(places) do
-            if l.type == p.wants then p.best_value = math.max(p.best_value or 0, l.value) end
-        end
+        p.missing = unmet(df.agreement.find(p.id), p)
+        if #p.missing == 0 then p.missing = { 'nothing seen: the game has not counted it yet' } end
     end
     local screen = df.global.game.main_interface.petitions
     return { count = #pending, petitions = pending, promised = promised, screen_open = screen.open }
@@ -83,7 +126,7 @@ M["petitions.select_ui"] = function(args, ctx)
 end
 
 M._meta = {
-    ["petitions.list"] = { read = true, description = "Petitions waiting for an answer, and temples or guildhalls promised but not built. Answer with petitions.answer_ui id=N answer=approve|deny", params = {} },
+    ["petitions.list"] = { read = true, description = "Petitions waiting for an answer, and temples or guildhalls promised, each with what is still missing. Answer with petitions.answer_ui id=N answer=approve|deny", params = {} },
     ["petitions.select_ui"] = { read = false, description = "Pick a petition on the open petitions screen (petitions.answer_ui does this and then presses the button)", params = { "id" } },
 }
 

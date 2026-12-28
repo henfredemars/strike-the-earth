@@ -614,11 +614,9 @@ def attention_lines(before, now):
             todo.append(f"{r['who']} has no {r['room']} and needs at least a {r['needs']}: "
                         "zone.create, zone.assign_unit")
     for a in now.get("agreements") or []:
-        have = a.get("best_value")
-        if have is None or have < a.get("needs_value", 0):
-            state = "none exists" if have is None else f"best is worth {have}"
-            todo.append(f"promised a {a['wants'].lower()} worth {a.get('needs_value')} ({state}): "
-                        "zone.locations, and see commands.md, Petitions")
+        if a.get("missing"):
+            todo.append(f"promised a {a['wants'].lower()} to {a.get('who') or 'petitioners'}: "
+                        + "; ".join(a["missing"]))
     crops = now.get("kitchen") or []
     if crops:
         todo.append(f"the kitchen may cook {count(len(crops), 'crop')} and lose the seed "

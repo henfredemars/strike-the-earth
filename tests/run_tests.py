@@ -2138,6 +2138,28 @@ def test_petitions():
     left = {p["id"] for p in call("petitions.list")["data"]["petitions"] or []}
     assert not left & {first, second}, left
     assert focus() == "dwarfmode/Default", focus()
+    # temple and guildhall requests: approved ones are listed as promised until built
+    call("test.create_petition", {"kind": "nonsense"}, expect_ok=False)
+    for kind, extra in (("temple", {"type": "Temple"}),
+                        ("guildhall", {"type": "MeetingHall", "location": "guildhall", "profession": "MASON"})):
+        pid = call("test.create_petition", {"kind": kind})["data"]["id"]
+        row = {p["id"]: p for p in call("petitions.list")["data"]["petitions"]}[pid]
+        assert row["wants"] == kind.upper() and row["needs_value"] == 2000, row
+        call("petitions.answer_ui", {"id": pid, "answer": "approve"})
+        promised = {p["id"]: p for p in call("petitions.list")["data"]["promised"]}
+        assert pid in promised and not {first, second} & set(promised), promised
+        assert "zone.create" in promised[pid]["missing"][0], promised[pid]
+        x, y = find_spot(3, 3)
+        args = dict(extra, x=x, y=y, z=ov_z(), width=3, height=3)
+        if kind == "temple":
+            args["petition"] = pid
+        zone = call("zone.create", args)["data"]
+        assert zone.get("location_id") is not None, zone
+        if kind == "temple":   # dedicated to the religion that asked, not to nobody
+            place = {l["id"]: l for l in call("zone.locations")["data"]["locations"]}[zone["location_id"]]
+            assert place.get("priesthood", {}).get("religion"), place
+        missing = " ".join({p["id"]: p for p in call("petitions.list")["data"]["promised"]}[pid]["missing"])
+        assert "worth" in missing and ("priesthood" in missing) == (kind == "temple"), missing
 
 
 def test_stone_and_export_orders():

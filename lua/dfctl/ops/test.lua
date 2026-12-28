@@ -147,10 +147,40 @@ M["test.create_petition"] = function(args, ctx)
     if not ok then return nil, err end
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
+    local kind = tostring(args.kind or 'residency'):lower()
     local unit = dfhack.units.getCitizens()[1]
+    -- who asks: a citizen for residency; an organisation for a temple or guildhall
+    local party, religion = { 'histfig_ids', unit.hist_figure_id }, nil
+    if kind ~= 'residency' then
+        if kind ~= 'temple' and kind ~= 'guildhall' then return nil, 'kind must be residency, temple or guildhall' end
+        -- a temple is asked for by the religion most citizens belong to, so that
+        -- a priest can be recognized; a guildhall by any guild
+        local found
+        if kind == 'temple' then
+            local count, best = {}, 0
+            for _, u in ipairs(dfhack.units.getCitizens()) do
+                local hf = df.historical_figure.find(u.hist_figure_id)
+                for _, link in ipairs(hf and hf.entity_links or {}) do
+                    local e = df.historical_entity.find(link.entity_id)
+                    if e and e.type == df.historical_entity_type.Religion then
+                        count[e.id] = (count[e.id] or 0) + 1
+                        if count[e.id] > best then found, best = e.id, count[e.id] end
+                    end
+                end
+            end
+            religion = found
+        else
+            for _, e in ipairs(df.global.world.entities.all) do
+                if e.type == df.historical_entity_type.Guild then found = e.id break end
+            end
+        end
+        -- the game ignores Approve unless a religion or a guild is asking
+        if not found then return nil, 'this world has no organisation that could ask' end
+        party = { 'entity_ids', found }
+    end
     local a = df.agreement:new()
     a.id = df.global.agreement_next_id
-    for i, fill in ipairs({ { 'histfig_ids', unit.hist_figure_id }, { 'entity_ids', df.global.plotinfo.group_id } }) do
+    for i, fill in ipairs({ party, { 'entity_ids', df.global.plotinfo.group_id } }) do
         local p = df.agreement_party:new()
         p.id = i - 1
         p[fill[1]]:insert('#', fill[2])
@@ -160,12 +190,31 @@ M["test.create_petition"] = function(args, ctx)
     local d = df.agreement_details:new()
     d.id = 0
     d.year, d.year_tick = df.global.cur_year, df.global.cur_year_tick
-    d.type = df.agreement_details_type.Residency
-    d.data.Residency = df.agreement_details_data_residency:new()
-    d.data.Residency.applicant, d.data.Residency.government = 0, 1
-    d.data.Residency.reason = df.history_event_reason.scholarship
-    d.data.Residency.site = df.global.plotinfo.site_id
-    d.data.Residency.end_year = -1
+    if kind == 'residency' then
+        d.type = df.agreement_details_type.Residency
+        d.data.Residency = df.agreement_details_data_residency:new()
+        d.data.Residency.applicant, d.data.Residency.government = 0, 1
+        d.data.Residency.reason = df.history_event_reason.scholarship
+        d.data.Residency.site = df.global.plotinfo.site_id
+        d.data.Residency.end_year = -1
+    else
+        d.type = df.agreement_details_type.Location
+        local l = df.agreement_details_data_location:new()
+        l.applicant, l.government, l.site = 0, 1, df.global.plotinfo.site_id
+        l.tier = 1
+        if kind == 'temple' then
+            l.type = df.abstract_building_type.TEMPLE
+            l.deity_type = df.religious_practice_type.RELIGION_ENID
+            l.deity_data.Religion = religion
+            l.profession = -1
+        else
+            l.type = df.abstract_building_type.GUILDHALL
+            l.deity_type = -1
+            l.deity_data.Deity = -1
+            l.profession = df.profession.MASON
+        end
+        d.data.Location = l
+    end
     a.details:insert('#', d)
     a.next_details_id = 1
     a.flags.petition_not_accepted = true
@@ -228,7 +277,7 @@ M._meta = {
     ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
     ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },
-    ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending residency petition", params = {} },
+    ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending petition: kind=residency (default), temple or guildhall", params = { "kind" } },
     ["test.create_mandate"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a mandate to make two doors", params = {} },
     ["test.set_health"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: mark a unit as needing diagnosis", params = { "id", "needs_diagnosis" } },
     ["test.set_artifact"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: flag an item as an artifact, or not", params = { "id", "artifact" } },

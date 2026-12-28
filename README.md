@@ -228,8 +228,10 @@ version change: `military.squad_create` can only succeed once per world.
 - No command appoints a high priest, and `zone.create` can dedicate a temple to a
   religion only through a petition. A priest cannot be replaced yet, and the tests
   cannot reach the ten worshippers that recognizing a priesthood needs.
-- Never tried against a real case: a temple dedicated with `zone.create petition=ID`,
-  and the promised temple or guildhall entries in `petitions.list`.
+- Guildhall promises have not been seen kept. A faked guild's hall worth 2,259 still
+  read "No established guild"; a real guild petition is needed to learn what else
+  counts. Temple promises work: recognizing the priesthood keeps them
+  (`zone.assign_priest` does this), checked by hand on a copy of a real fort.
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
 - Last, after the items above: a pass for code quality, simplification and
   readability.

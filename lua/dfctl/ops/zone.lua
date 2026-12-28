@@ -116,6 +116,7 @@ local function attach_location(zone, loc_type, args)
         end
         pcall(function() loc.contents.profession = prof end)
     end
+    local dedication
     if args.petition ~= nil and loc_type == 'temple' then
         -- the god or faith the petitioners asked for, as picked on the Locations screen
         local a = df.agreement.find(tonumber(args.petition) or -1)
@@ -123,8 +124,7 @@ local function attach_location(zone, loc_type, args)
         if not d or df.agreement_details_type[d.type] ~= 'Location' then
             return nil, 'petition= must be a temple petition id (see petitions.list)'
         end
-        loc.deity_type = d.data.Location.deity_type
-        loc.deity_data.Deity = d.data.Location.deity_data.Deity   -- one number, whichever kind it is
+        dedication = d.data.Location
     end
     loc.id = site.next_building_id
     loc.site_id = site.id
@@ -164,6 +164,11 @@ local function attach_location(zone, loc_type, args)
     local stored = site.buildings[#site.buildings - 1]
     apply_flags(stored)
     if spec.configure then spec.configure(stored) end
+    -- after configure, which leaves a temple dedicated to nobody
+    if dedication then
+        stored.deity_type = dedication.deity_type
+        stored.deity_data.Religion = dedication.deity_data.Religion   -- one number, whichever kind it is
+    end
     stored.contents.building_ids:insert('#', zone.id)
     zone.site_id = site.id
     zone.location_id = loc.id
@@ -723,6 +728,25 @@ local function appoint(r, pos, a, hf)
     df.global.world.flags.an_entity_has_evaluate_position_profile_activity = true
 end
 
+-- The "Recognize priesthood" button also marks a temple promise to that
+-- religion as kept, which is all that keeps it: no priest need be seated.
+local function keep_promises(r, place)
+    local kept = 0
+    local temples = reqscript('list-agreements').get_fort_agreements(true)   -- approved, still open
+    for _, a in ipairs(temples) do
+        local d = a.details[0]
+        if d.type == df.agreement_details_type.Location then
+            local want = d.data.Location
+            if want.deity_type == df.religious_practice_type.RELIGION_ENID and want.deity_data.Religion == r.id
+                    and place:getContents().location_tier >= want.tier then
+                a.flags.convicted_accepted = true
+                kept = kept + 1
+            end
+        end
+    end
+    return kept > 0 or nil
+end
+
 M['zone.assign_priest'] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -751,7 +775,7 @@ M['zone.assign_priest'] = function(args, ctx)
     local out = { location = name, title = util.utf8(pos.name[0]), unit_id = uid, name = util.unit_name(u),
         recognized_now = post == nil }
     if post and post.histfig == hf.id then
-        out.already = true
+        out.already, out.promise_kept = true, keep_promises(r, place)
         return out
     elseif post and post.histfig ~= -1 then
         return nil, name .. ' already has a priest; replacing one is not supported'
@@ -767,6 +791,7 @@ M['zone.assign_priest'] = function(args, ctx)
         post = recognize(r, pos, pos_index)
     end
     appoint(r, pos, post, hf)
+    out.promise_kept = keep_promises(r, place)
     return out
 end
 
