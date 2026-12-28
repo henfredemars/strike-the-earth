@@ -110,7 +110,29 @@ M["ui.text"] = function(args, ctx)
     return { width = w, height = h, screen = screen_type(), lines = lines, text = table.concat(lines, '\n') }
 end
 
+-- The note the agent-note overlay shows, kept with the fort's save.
+M["ui.agent_note"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local note = dfhack.persistent.getSiteData('dfctl-agent-note') or {}
+    local now = df.global.cur_year * 403200 + df.global.cur_year_tick
+    local changed = false
+    for _, key in ipairs({ 'goal', 'doing' }) do
+        if args[key] ~= nil then
+            local text, e = util.str(args[key], key, { minlen = 0, maxlen = 200 })
+            if not text then return nil, e end
+            if key == 'goal' and text ~= note.goal then note.goal_tick = now end
+            note[key], changed = text, true
+        end
+    end
+    if changed then dfhack.persistent.saveSiteData('dfctl-agent-note', note) end
+    local goal = note.goal ~= '' and note.goal or nil
+    return { goal = goal, goal_age_days = goal and (now - note.goal_tick) // 1200 or nil,
+        doing = note.doing }
+end
+
 M._meta = {
+    ["ui.agent_note"] = { read = false, description = "Set or read the on-screen note for someone watching: goal (kept until changed; \"\" removes it) and doing", params = { "goal", "doing" } },
     ["ui.click"] = { read = false, description = "Click a DF viewscreen at grid x,y (fallback UI input)", params = { "x", "y", "button" } },
     ["ui.press"] = { read = false, description = "Press a DF interface key on the current viewscreen", params = { "key" } },
     ["ui.reveal"] = { read = false, description = "Center/scroll the fortress map view on x,y,z (moves the visible Z level); optional highlight", params = { "x", "y", "z", "center=true", "highlight=false" } },

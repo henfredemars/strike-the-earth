@@ -67,6 +67,8 @@ EOF
 ```
 
 - A step is any line from `commands.md` without `bin/dfctl`.
+- A step `goal house the migrants before winter` is shown on screen to whoever is watching
+  and kept until you change it. Send it when your aim changes.
 - The trade buttons (`trade.open_ui`, `trade.offer_ui`...) work as steps too.
 - `name = step` saves the result. Then `$name` is its id and `at=$name` its place.
 - `wait days=2 for=$shop` waits for what that step in the same call made: a building, or

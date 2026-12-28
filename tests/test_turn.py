@@ -316,6 +316,16 @@ def grazers_without_a_pasture_are_said():
     assert "zone.set_active all=true" in turn.attention_lines({}, {"zones_off": 1})[0][0]
 
 
+def the_turn_is_summed_up_and_the_goal_asked_for():
+    steps = [(None, "designate.rect", {}), (None, "build.workshop", {"type": "Still"}),
+             (None, "units.list", {}), (None, "plan.apply", {"name": "hall"})]
+    assert turn.summary(steps, 3) == "dig; build Still; build the hall plan; then 3 days pass"
+    assert turn.summary([(None, "fort.vitals", {})], 0) == ""
+    assert "none set" in turn.goal_line({})
+    assert turn.goal_line({"goal": "beds", "goal_age_days": 2}) == "GOAL: beds (set 2 days ago)"
+    assert "Still true?" in turn.goal_line({"goal": "beds", "goal_age_days": 90})
+
+
 def a_standing_squad_order_is_said():
     orders = [{"squad_id": 9, "type": "station", "pos": {"x": 1, "y": 2, "z": 3}},
               {"squad_id": 10, "type": "kill", "targets_left": 1}]
@@ -409,7 +419,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

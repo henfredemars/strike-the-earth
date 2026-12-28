@@ -953,6 +953,24 @@ def test_tool_work_detail():
     run_until(lambda: who not in claimed())
 
 
+def test_agent_note():
+    """The note is kept with the fort, and the overlay draws it on the map."""
+    leave_menus()
+    lua_line("dfhack.run_command('overlay','rescan'); dfhack.run_command('overlay','enable','agent-note.note'); print('ok')")
+    note = call("ui.agent_note", {"goal": "Zweibeds before winter", "doing": "dig; build Still"})["data"]
+    assert note["goal_age_days"] == 0 and note["doing"] == "dig; build Still", note
+    assert call("ui.agent_note")["data"]["goal"] == "Zweibeds before winter"
+
+    def screen():
+        time.sleep(2.5)
+        return "\n".join(call("ui.text")["data"]["lines"])
+
+    shown = screen()
+    assert "Zweibeds before winter" in shown and "Now: dig; build Still" in shown, shown[:1500]
+    call("ui.agent_note", {"goal": "", "doing": ""})
+    assert "Zweibeds" not in screen()
+
+
 def test_military_uniform_and_equip():
     squads = call("military.squads")["data"]["squads"]
     if not squads:
@@ -2058,6 +2076,7 @@ def main() -> int:
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
         ("tool work detail", test_tool_work_detail),
+        ("agent note", test_agent_note),
         ("standing orders", test_standing_orders),
         ("fort vitals", test_fort_vitals),
         ("pulse auto-pause", test_pulse),

@@ -14,6 +14,7 @@ $name is its id, at=$name its x y z, $name.key any other field. A step that fail
 is skipped, with any step that needs its result, and the rest of the turn goes on.
 No time passes if a defence step (military, burrow, lever, lock) failed or warned.
 A notice or other danger while time runs stops everything, paused.
+A line "goal <your aim>" is kept and shown on the game screen to whoever is watching.
 More than 6 days (up to 28) is a long turn: only for a stable fort, run in the
 background. Read it with: turn.py --wait
 It only runs ordinary dfctl operations, so the fair-play rules are unchanged.
@@ -74,6 +75,58 @@ FURNITURE = (("BED", "beds"), ("DOOR", "doors"), ("TABLE", "tables"), ("CHAIR", 
 
 def guarded(op, args):
     return op.startswith(GUARDED) or (op == "designate.rect" and args.get("mode") == "clear")
+
+
+GOAL_STALE = 84       # game days (a season) before the report asks if the goal still holds
+
+
+def summary(parsed, days):
+    """A few words on what this turn's steps do, for the on-screen note."""
+    said = []
+    for _, op, raw in parsed:
+        kind = raw.get("type", "")
+        if op == "designate.trees":
+            text = "fell trees"
+        elif op == "designate.plants":
+            text = "gather plants"
+        elif op.startswith("designate.") and raw.get("mode") != "clear" and op != "designate.progress":
+            text = "dig"
+        elif op in ("build.remove", "build.rename", "build.list", "build.pull_lever", "build.link_lever"):
+            text = {"build.pull_lever": "pull a lever", "build.link_lever": "link a lever"}.get(op)
+        elif op.startswith("build."):
+            text = f"build {kind or op[6:].replace('_', ' ')}"
+        elif op == "workshop.add_job":
+            text = raw.get("job", "queue jobs")
+        elif op in ("workorder.add", "workorder.apply_set"):
+            text = "set work orders"
+        elif op == "plan.apply":
+            text = f"build the {raw.get('name') or (raw.get('$name') or 'drawn')} plan"
+        elif op == "zone.create":
+            text = f"zone a {kind}"
+        elif op == "stockpile.create":
+            text = "lay out a stockpile"
+        elif op.startswith("military.") and op != "military.squads":
+            text = "see to the squad"
+        elif op.startswith("trade.") and op not in ("trade.status", "trade.goods", "trade.list"):
+            text = "trade with the caravan"
+        else:
+            text = None
+        if text and text not in said:
+            said.append(text)
+    if len(said) > 5:
+        said = said[:5] + [f"{len(said) - 5} more things"]
+    later = f"then {days:g} day{'' if days == 1 else 's'} pass" if days else ""
+    return "; ".join(said + ([later] if later else []))[:200]
+
+
+def goal_line(note):
+    if not note.get("goal"):
+        return 'GOAL: none set. Say what you are aiming for with a step: goal <a few words>'
+    days = note.get("goal_age_days") or 0
+    text = f"GOAL: {note['goal']} (set {days} days ago)"
+    if days >= GOAL_STALE:
+        text += ". Still true? Restate or change it with a goal step"
+    return text
 
 
 class Stop(Exception):
@@ -769,6 +822,8 @@ def main():
         return follow(lock, log)
     lines = [] if sys.stdin.isatty() else [x.strip() for x in sys.stdin]
     lines = [x for x in lines if x and not x.startswith("#")]
+    goals = [x for x in lines if re.match(r"goal(\s|$)", x)]
+    steps = [x for x in lines if x not in goals]
     held = None
     if not ns.detached:   # a background turn inherits its parent's lock
         held = take(lock)
@@ -780,7 +835,7 @@ def main():
     try:
         # Catch typing mistakes before anything changes.
         known = {o["name"] for o in turn.need("core.catalog")["data"]["operations"]}
-        for line in lines:
+        for line in steps:
             _, op, raw = turn.parse(line)
             if op in BLOCKED:
                 raise Stop(f"{op} is not a step. Use 'wait days=N' or --days for time")
@@ -789,13 +844,13 @@ def main():
                     raise Stop(f"use: wait days=N [for=$name or for=\"Job type\"], N up to {MAX_DAYS:g}")
             elif op not in known | BUTTONS:
                 raise Stop(f"unknown operation: {op}")
-        total = plain_days(turn, lines) + ns.days
+        total = plain_days(turn, steps) + ns.days
         if total > LONG_DAYS:
             raise Stop(f"this turn asks for {total:g} days (wait days=N lines plus --days); "
                        f"the limit is {LONG_DAYS:g}. Use one or the other")
         turn.long = total > MAX_DAYS
         if turn.long and not ns.detached:
-            start_background(lines, held, log)
+            start_background(lines, held, log)   # goal lines go along
             held.close()   # the background turn still holds the lock
             return follow(lock, log)
         if turn.long:
@@ -805,9 +860,15 @@ def main():
                 os._exit(1)
             signal.signal(signal.SIGTERM, stop)
             signal.signal(signal.SIGINT, stop)
+        parsed = [turn.parse(x) for x in steps]
+        doing = summary([p for p in parsed if p[1] != "wait"], total)
+        said = {"goal": goals[-1][4:].strip().strip('"')[:200]} if goals else {}
+        if doing:
+            said["doing"] = doing
+        note = turn.need("ui.agent_note", said).get("data") or {}
         before, seen = turn.look()
         noticed = turn.attention()
-        if any(turn.parse(x)[2].get("for") == "Dig" for x in lines if turn.parse(x)[1] == "wait"):
+        if any(turn.parse(x)[2].get("for") == "Dig" for x in steps if turn.parse(x)[1] == "wait"):
             rows = turn.need("jobs.list", {"type": "Dig", "limit": 2000})["data"]["jobs"] or []
             turn.old_jobs = {j["id"] for j in rows}
             if rows:
@@ -816,9 +877,9 @@ def main():
         print(f"STOPPED before doing anything: {e}")
         return 1
 
-    if lines:
+    if steps:
         print("STEPS")
-    problem, not_done = turn.play(lines, ns.days, ns.ok_warnings)
+    problem, not_done = turn.play(steps, ns.days, ns.ok_warnings)
     if problem:
         print(f"STOPPED: {problem}")
     if not_done:
@@ -833,6 +894,7 @@ def main():
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
         turn.advance_plans()
+        print(goal_line(note))
         undone = turn.plan_lines() + turn.unfinished_work()
         if undone:
             print("UNFINISHED")
@@ -846,9 +908,9 @@ def main():
     except Stop as e:
         print(f"could not read the fort: {e}")
         return 1
-    wait_step = any(turn.parse(x)[1] == "wait" for x in lines)
+    wait_step = any(turn.parse(x)[1] == "wait" for x in steps)
     if ns.days > 0 or wait_step:
-        jobs = sum(1 for x in lines if turn.parse(x)[1].startswith(WORK_PREFIXES))
+        jobs = sum(1 for x in steps if turn.parse(x)[1].startswith(WORK_PREFIXES))
         if jobs <= 1:
             print(f"ADVICE: only {jobs} work step(s) this turn. Batch more independent "
                   "jobs/steps (up to ~5, or 20 once predictions hold) in one call so time "
