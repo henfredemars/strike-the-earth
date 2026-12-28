@@ -288,8 +288,17 @@ appoints an adult follower of the temple's religion. It needs a temple dedicated
 shrine is not enough), with 10 worshippers; `zone.locations` shows the religion, members
 and priests. Precious-metal statues (gold, platinum) and artifacts on display reach the
 value with far fewer pieces than ordinary furniture. The game recounts the value only
-every week or so. No command appoints a high priest
-(temple complex, 10,000).
+every week or so.
+
+`replace=true` puts someone else in a filled post. A temple complex (worth 10,000) can also
+have a high priest: `zone.recognize_high_priest_ui location=ID` creates the post, and the game
+moves a seated priest up into it. After that, `zone.assign_priest ... post=high_priest`
+chooses the holder.
+
+**Founding a temple to a chosen faith:** `zone.religions` lists what citizens follow and how
+many follow each. Pass `religion=ID` or `deity=ID` to `zone.create ... location=temple`;
+without either, the temple is open to all. Only a temple to a religion can have priests, so
+pick the religion with the most followers (10 are needed).
 
 ## Defense and depot
 

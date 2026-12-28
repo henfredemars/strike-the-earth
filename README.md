@@ -225,9 +225,9 @@ version change: `military.squad_create` can only succeed once per world.
   is kept there before each meeting): a saved one-time meeting is what is needed to
   implement it, on a test copy. `tests/test_liaison.py` needs a saved meeting kept
   outside git.
-- No command appoints a high priest, and `zone.create` can dedicate a temple to a
-  religion only through a petition. A priest cannot be replaced yet, and the tests
-  cannot reach the ten worshippers that recognizing a priesthood needs.
+- The tests cannot reach the ten worshippers and the temple values that recognizing
+  a priest or a high priest needs; both were checked by hand on the test fort with
+  cheats.
 - Guildhall promises have not been seen kept. A faked guild's hall worth 2,259 still
   read "No established guild"; a real guild petition is needed to learn what else
   counts. When reviewing this list, look in `backups/petitions/`: the fort is

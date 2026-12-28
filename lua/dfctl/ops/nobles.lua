@@ -61,6 +61,8 @@ local function remove_responsibilities(e, def, a)
     end
 end
 
+M._remove_responsibilities = remove_responsibilities
+
 local function hf_name(hf_id)
     if not hf_id or hf_id < 0 then return nil end
     local ok, name = pcall(function()

@@ -1946,6 +1946,37 @@ def test_kitchen_nobles_locations():
     assert [p["unit_id"] for p in holy["priests"]] == [dwarf["id"]] and holy["members"] >= 1, holy
     assert call("zone.assign_priest", {"location": tid, **priest})["data"]["already"] is True
 
+    # replacing the holder
+    other = next(u for u in call("units.list")["data"]["units"] if u["id"] != dwarf["id"])
+    lua_line(f"local u=df.unit.find({other['id']}) df.historical_figure.find(u.hist_figure_id).entity_links:insert('#',"
+             f"{{new=df.histfig_entity_link_memberst,entity_id={religion},link_strength=100}}) print('ok')")
+    r = call("zone.assign_priest", {"location": tid, "unit_id": other["id"]}, expect_ok=False)
+    assert "replace=true" in r["error"], r
+    assert call("zone.assign_priest", {"location": tid, "unit_id": other["id"], "replace": True})["data"]["replaced"]
+    holy = next(l for l in temples() if l["id"] == tid)["priesthood"]
+    assert [p["unit_id"] for p in holy["priests"]] == [other["id"]], holy
+
+    # no high priest post until it is recognized, and that takes a temple complex
+    r = call("zone.assign_priest", {"location": tid, **priest, "post": "high_priest"}, expect_ok=False)
+    assert "recognize_high_priest_ui" in r["error"], r
+    call("zone.assign_priest", {"location": tid, **priest, "post": "pope"}, expect_ok=False)
+    r = call("zone.high_priest_ui", {"location": tid}, expect_ok=False)
+    assert "temple complex" in r["error"], r
+    r = call("zone.recognize_high_priest_ui", {"location": tid}, expect_ok=False)
+    assert "temple complex" in r["error"], r
+    call("zone.high_priest_ui", {"location": 999999}, expect_ok=False)
+
+    # founding a temple to a chosen faith
+    faiths = call("zone.religions")["data"]
+    assert any(f["religion"] == int(religion) for f in faiths["religions"]), faiths
+    x, y = find_spot(3, 3)
+    where = {"type": "MeetingHall", "location": "temple", "x": x, "y": y, "z": ov_z(), "width": 3, "height": 3}
+    call("zone.create", {**where, "religion": 999999}, expect_ok=False)
+    had = {l["id"] for l in temples()}
+    call("zone.create", {**where, "religion": int(religion)})
+    new = next(l for l in temples() if l["id"] not in had)
+    assert new["priesthood"]["religion"], new
+
 
 def test_furniture_needs_an_item():
     """Placing more furniture than the fort has is refused, not left to be cancelled."""

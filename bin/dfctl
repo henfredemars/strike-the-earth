@@ -631,6 +631,58 @@ def stalled_guildhalls(data: dict) -> list:
             and str((a.get("missing") or [""])[0]).startswith("nothing seen")]
 
 
+def run_high_priest_macro(container: str, args: dict) -> dict:
+    """Press "Recognize high priest": the game invents the office and its title
+    itself, so this is the one priest step that is not written directly."""
+    def data(opname: str, opargs: dict | None = None) -> dict:
+        r = rpc_call(container, opname, opargs or {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or f"{opname} failed")
+        return r.get("data") or {}
+
+    def click(label: str, offset: int, optional: bool = False) -> None:
+        for _ in range(3):
+            time.sleep(0.6)   # the game draws the next frame
+            for y, line in enumerate(data("ui.text")["lines"]):
+                if label in line:
+                    data("ui.click", {"x": line.index(label) + offset, "y": y})
+                    return
+            if optional:
+                return
+        raise RuntimeError(f"no {label!r} button on the screen")
+
+    def to_map() -> None:
+        for _ in range(4):
+            time.sleep(0.3)
+            if data("core.status").get("focus") == "dwarfmode/Default":
+                return
+            data("ui.press", {"key": "LEAVESCREEN"})
+
+    try:
+        check = data("zone.high_priest_ui", {"location": args.get("location")})
+        if check.get("already"):
+            return {"ok": True, "data": check}
+        to_map()
+        data("ui.press", {"key": "D_CIVZONE"})
+        time.sleep(0.4)
+        try:
+            data("zone.high_priest_ui", {"location": args.get("location"), "select": True})
+            click("Okay", 2, optional=True)   # the zones help box, the first time
+            click("\u2302?", 0)              # the zone panel's location button
+            click("Recognize high priest", 8)
+            time.sleep(0.6)
+        finally:
+            to_map()
+        done = data("zone.high_priest_ui", {"location": args.get("location")})
+        if not done.get("already"):
+            raise RuntimeError("pressed the button, but no high priest post appeared")
+        return {"ok": True, "data": {"recognized": True, "title": done["title"],
+                                     "next_step": "the game moves a seated priest up, leaving the priest post "
+                                                  "free; zone.assign_priest post=high_priest to choose another"}}
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def run_petition_macro(container: str, args: dict) -> dict:
     """Answer one petition with the Petitions screen's own buttons."""
     def data(opname: str, opargs: dict | None = None) -> dict:
@@ -835,6 +887,9 @@ def invoke(argv: list | None = None) -> tuple:
             response = run_role_macro(container, args)
         elif op in ("diplomacy.meet_ui", "diplomacy.finish_ui"):
             response = run_meeting_macro(container, op)
+            response.setdefault("op", op)
+        elif op == "zone.recognize_high_priest_ui":
+            response = run_high_priest_macro(container, args)
             response.setdefault("op", op)
         elif op == "petitions.answer_ui":
             response = run_petition_macro(container, args)
