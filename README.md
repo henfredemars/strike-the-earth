@@ -51,6 +51,12 @@ this repository only.
   whoever is watching. To hide the box, turn off `agent-note.note` in DFHack's
   control panel.
 
+![Full game screen with the agent's goal note over an outpost with a walled entrance tunnel, workshops and stockpiles, and stocks, food, drink and date along the top](docs/images/agent-goal-screen.png)
+
+*Gemini 4 Helium's goal note and current steps on the full game screen, over
+the seven-dwarf outpost it was building, with stocks and the date along the
+top.*
+
 Most actions modify the game's data structures directly through DFHack, just as
 the matching UI would. A few operations (opening the trade screen, making an
 offer, answering a petition) still drive the UI, usually because the game does
