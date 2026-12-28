@@ -226,8 +226,6 @@ version change: `military.squad_create` can only succeed once per world.
 - No command appoints a priest (`zone.assign_role_ui` covers location staff).
 - Never tried against a real case: a temple dedicated with `zone.create petition=ID`,
   and the promised temple or guildhall entries in `petitions.list`.
-- `world.depot_access` missed a bridge blocking the way (reported in Run 3, not
-  yet checked).
 - Restoring a snapshot is manual: stop, then unpack it over the save folder.
 - Last, after the items above: a pass for code quality, simplification and
   readability.

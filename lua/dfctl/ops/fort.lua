@@ -117,7 +117,7 @@ end
 
 local function trade_telemetry(citizens)
     local trade = {
-        depots = {}, depot_count = 0,
+        depots = {}, depot_count = 0, wagons_accessible = nil,
         trader_requested = false,
         trade_at_depot_jobs = {}, trade_at_depot_unassigned = 0,
         broker = nil, caravans = {}, warnings = {},
@@ -142,12 +142,11 @@ local function trade_telemetry(citizens)
                 local d = {
                     id = b.id,
                     pos = { x = b.x1, y = b.y1, z = b.z },
-                    trader_requested = false, anyone_can_trade = false, accessible = nil,
+                    trader_requested = false, anyone_can_trade = false,
                 }
                 pcall(function()
                     d.trader_requested = b.trade_flags.trader_requested == true
                     d.anyone_can_trade = b.trade_flags.anyone_can_trade == true
-                    d.accessible = b.accessible == true
                 end)
                 if d.trader_requested then trade.trader_requested = true end
                 trade.depots[#trade.depots + 1] = d
@@ -155,6 +154,13 @@ local function trade_telemetry(citizens)
         end
     end)
     trade.depot_count = #trade.depots
+    -- Ask for the path as it is now: a depot's own `accessible` flag goes stale
+    -- (still false after every bridge is back down).
+    if trade.depot_count > 0 then
+        pcall(function()
+            trade.wagons_accessible = require('plugins.pathable').getDepotAccessibleByWagons(true) and true or false
+        end)
+    end
 
     -- Broker is the citizen holding the BROKER entity position assignment.
     local broker_u = nil

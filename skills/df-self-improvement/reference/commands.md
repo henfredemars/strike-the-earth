@@ -254,6 +254,7 @@ bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk th
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
 bin/dfctl build.trade_depot x=X y=Y z=Z            # 5x5 of clear floor
 bin/dfctl world.depot_access                           # want wagons: true
+# a lowered bridge does not block wagons (it can even be their way across); a raised one can
 ```
 
 **Bridges kill.** Check that nobody stands on or beside one before pulling its lever.

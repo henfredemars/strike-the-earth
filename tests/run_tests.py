@@ -1530,6 +1530,10 @@ def test_link_lever_and_depot_access():
         access = call("world.depot_access")["data"]
         assert access["depots"] >= 1, access
         assert isinstance(access["wagons"], bool) and isinstance(access["animals"], bool), access
+        # one answer, from the live path, not the depot's stale flag
+        trade = call("fort.vitals")["data"]["trade"]
+        assert trade["wagons_accessible"] == access["wagons"], (trade, access)
+        assert all("accessible" not in d for d in trade["depots"]), trade
     finally:
         # Built buildings are only queued for deconstruction; fine in the test world.
         for b in (lever, bridge, depot):
