@@ -100,6 +100,16 @@ bin/dfctl zone.create type=Office x=X y=Y z=Z width=3 height=3 assigned_unit_id=
 bin/dfctl build.remove id=0                              # deconstruct
 ```
 
+**Stockpiles:** `categories` takes broad names (`food`, `wood`, `stone`, `goods`...) or
+narrow ones such as `seeds`, `booze`, `flux`, `ironbars` or `preparedmeals`;
+`stockpile.presets` lists them. `stockpile.set_categories ... mode=set` keeps only what you
+name. New food piles allow a barrel per tile and goods piles a bin per tile;
+`stockpile.configure id=ID barrels= bins= wheelbarrows=` changes that (a stone pile hauls
+faster with `wheelbarrows=1`), and older piles may still allow none.
+`stockpile.link from=ID to=ID` feeds a pile or workshop from another (`remove=true` undoes
+it); with `links_only=true` a pile is used only through its links. For example, a `booze`
+pile beside the dining hall with `from=STILL to=PILE`.
+
 **A new farm plot has no crop**, even with `crop=` on `build.farm_plot`. Wait until
 it is built, then `build.farm_set_crop`.
 

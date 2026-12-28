@@ -423,6 +423,42 @@ def test_stockpile_and_zone():
     rm = call("stockpile.remove", {"id": sp["id"]})["data"]
     assert rm["removed"], rm
     assert not any(s["id"] == sp["id"] for s in call("stockpile.list")["data"]["stockpiles"])
+
+    # narrow presets, containers and links
+    assert "seeds" in call("stockpile.presets")["data"]["narrow"]
+    pile = lambda i: next(s for s in call("stockpile.list")["data"]["stockpiles"] if s["id"] == i)
+    piles = []
+    for cats in (["food"], ["seeds"]):
+        x, y = find_spot(2, 2)
+        piles.append(call("stockpile.create", {"x": x, "y": y, "z": z, "width": 2, "height": 2,
+                                               "categories": cats})["data"]["id"])
+    a, b = piles
+    assert pile(a)["barrels"] == 4 and pile(b)["barrels"] == 4 and pile(a)["bins"] == 0, pile(a)
+    call("stockpile.set_categories", {"id": b, "categories": ["booze"], "mode": "enable"})
+    call("stockpile.set_categories", {"id": b, "categories": ["seeds"], "mode": "disable"})
+    call("stockpile.set_categories", {"id": b, "categories": ["everything"], "mode": "disable"}, expect_ok=False)
+    call("stockpile.configure", {"id": b}, expect_ok=False)
+    call("stockpile.configure", {"id": b, "barrels": 5}, expect_ok=False)
+    set_ = call("stockpile.configure", {"id": b, "barrels": 1, "links_only": True, "name": "drinks"})["data"]
+    assert set_["barrels"] == 1 and set_["links_only"] and set_["name"] == "drinks", set_
+    x, y = find_spot(3, 3)
+    call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD"})
+    shop = call("build.workshop", {"type": "Still", "x": x, "y": y, "z": z})["data"]["id"]
+    call("test.finish_building", {"id": shop})
+    assert call("stockpile.link", {"from": a, "to": b})["data"]["changed"] is True
+    assert call("stockpile.link", {"from": a, "to": b})["data"]["changed"] is False
+    call("stockpile.link", {"from": b, "to": shop})
+    call("stockpile.link", {"from": shop, "to": a})
+    call("stockpile.link", {"from": shop, "to": shop}, expect_ok=False)
+    call("stockpile.link", {"from": a, "to": 999999}, expect_ok=False)
+    assert pile(a)["gives_to"] == [b] and pile(a)["takes_from_workshops"] == [shop], pile(a)
+    assert pile(b)["takes_from"] == [a] and pile(b)["gives_to_workshops"] == [shop], pile(b)
+    call("stockpile.link", {"from": a, "to": b, "remove": True})
+    assert "gives_to" not in pile(a) and "takes_from" not in pile(b)
+    for i in piles:
+        assert call("stockpile.remove", {"id": i})["data"]["removed"]
+    call("build.remove", {"id": shop})
+
     # General/all preset works for an underground general stockpile pit.
     x, y = find_spot(1, 1)
     sp_all = call("stockpile.create", {"x": x, "y": y, "z": z, "width": 1, "height": 1,
@@ -1382,7 +1418,7 @@ def test_invalid_usage_safety():
     sps = call("stockpile.list")["data"]["stockpiles"]
     if sps:
         bad("stockpile.set_categories", {"id": sps[0]["id"], "categories": ["all"], "mode": "disable"},
-            "no single disable flag")
+            "name what to disable")
     bad("zone.create", {"type": "Bedroom", "x": 99999, "y": 99999, "z": z, "width": 2, "height": 2},
         "outside the map")
     bad("zone.create", {"type": "NotAZone", "x": 0, "y": 0, "z": z, "width": 2, "height": 2},

@@ -218,7 +218,6 @@ version change: `military.squad_create` can only succeed once per world.
 ## Known gaps
 
 - Trading and petitions still depend on clicking the screen in places.
-- Stockpiles can be edited by category preset only.
 - The liaison's meeting has commands (`diplomacy.*`), but no command chooses a land
   holder (baron and up) in the rare meetings that ask for one, and that case is
   untried. When reviewing this list, look in `backups/meetings/` (a copy of the fort

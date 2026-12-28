@@ -1,31 +1,46 @@
 local util = require('dfctl.util')
 local M = {}
 
-local CATEGORY_FLAGS = {
-    ammo = 'ammo', animals = 'animals', armor = 'armor',
-    bars = 'bars_blocks', blocks = 'bars_blocks', bars_blocks = 'bars_blocks',
-    cloth = 'cloth', coins = 'coins', corpses = 'corpses',
-    goods = 'finished_goods', finished_goods = 'finished_goods',
-    food = 'food', drink = 'food', drinks = 'food', seeds = 'food', meat = 'food', plants = 'food',
-    furniture = 'furniture', gems = 'gems', leather = 'leather',
-    refuse = 'refuse', sheets = 'sheet', stone = 'stone', wood = 'wood',
-    weapons = 'weapons',
-}
-
 local CATEGORY_FILES = {
     all = 'all', general = 'all',
     ammo = 'cat_ammo', animals = 'cat_animals', armor = 'cat_armor',
     bars = 'cat_bars_blocks', blocks = 'cat_bars_blocks', bars_blocks = 'cat_bars_blocks',
     cloth = 'cat_cloth', coins = 'cat_coins', corpses = 'cat_corpses',
     goods = 'cat_finished_goods', finished_goods = 'cat_finished_goods',
-    food = 'cat_food', drink = 'cat_food', drinks = 'cat_food', seeds = 'cat_food', meat = 'cat_food', plants = 'cat_food',
+    food = 'cat_food', drink = 'booze', drinks = 'booze',
     furniture = 'cat_furniture', gems = 'cat_gems', leather = 'cat_leather',
     refuse = 'cat_refuse', sheets = 'cat_sheets', stone = 'cat_stone', wood = 'cat_wood',
     weapons = 'cat_weapons',
-    -- DFHack stockpile preset files for targeted stockpiles.  "buckets" accepts
-    -- bucket containers (including lye buckets); "lye" accepts the LYE liquid.
-    buckets = 'buckets', lye = 'miscliquid',
+    -- "buckets" accepts bucket containers (lye buckets too), "lye" the LYE liquid
+    lye = 'miscliquid',
 }
+
+local BINNED = { 'ammo', 'armor', 'bars_blocks', 'cloth', 'coins', 'finished_goods', 'gems', 'leather', 'sheet', 'weapons' }
+
+local function library()
+    local out = {}
+    for _, f in ipairs(dfhack.filesystem.listdir(dfhack.getHackPath() .. '/data/stockpiles') or {}) do
+        local name = f:match('^(.+)%.dfstock$')
+        if name and not name:startswith('cat_') then out[#out + 1] = name end
+    end
+    table.sort(out)
+    return out
+end
+
+local function preset_files(cats)
+    local own = {}
+    for _, name in ipairs(library()) do own[name] = name end
+    local files = {}
+    for _, c in ipairs(cats) do
+        local key = tostring(c):lower()
+        local f = CATEGORY_FILES[key] or own[key]
+        if not f then
+            return nil, 'unknown stockpile category: ' .. tostring(c) .. ' (see stockpile.presets)'
+        end
+        files[#files + 1] = f
+    end
+    return files
+end
 
 local function make_extents(width, height)
     local area = width * height
@@ -54,8 +69,18 @@ local function active_categories(b)
     return out
 end
 
+local function ids(vec)
+    local out = {}
+    for _, x in ipairs(vec) do out[#out + 1] = x.id end
+    return #out > 0 and out or nil
+end
+
 local function brief(b)
     return {
+        barrels = b.storage.max_barrels, bins = b.storage.max_bins, wheelbarrows = b.storage.max_wheelbarrows,
+        links_only = b.stockpile_flag.use_links_only or nil,
+        gives_to = ids(b.links.give_to_pile), gives_to_workshops = ids(b.links.give_to_workshop),
+        takes_from = ids(b.links.take_from_pile), takes_from_workshops = ids(b.links.take_from_workshop),
         id = b.id,
         stockpile_number = b.stockpile_number,
         name = (b.name and b.name ~= '') and b.name or nil,
@@ -81,14 +106,8 @@ M["stockpile.create"] = function(args, ctx)
     local cats = args.categories or args.presets or {}
     if type(cats) == 'string' then cats = { cats } end
     if type(cats) ~= 'table' then return nil, 'categories must be an array' end
-    local files = {}
-    for _, c in ipairs(cats) do
-        local f = CATEGORY_FILES[tostring(c):lower()]
-        if not f then
-            return nil, 'unknown stockpile category: ' .. tostring(c) .. '; choices: ' .. table.concat(util.sorted_keys(CATEGORY_FILES), ', ')
-        end
-        files[#files + 1] = f
-    end
+    local files, fe = preset_files(cats)
+    if not files then return nil, fe end
     local extents = make_extents(width, height)
     local fields = {
         room = { x = okp.x, y = okp.y, width = width, height = height, extents = extents },
@@ -116,6 +135,12 @@ M["stockpile.create"] = function(args, ctx)
     end
     local found = find_stockpile(bld.id)
     if not found then return nil, 'stockpile was not found after creation' end
+    -- as a pile painted in the game would: a container for every tile
+    local flags = found.settings.flags
+    if flags.food then found.storage.max_barrels = width * height end
+    for _, flag in ipairs(BINNED) do
+        if flags[flag] then found.storage.max_bins = width * height end
+    end
     local out = brief(found)
     out.categories = applied
     out.revealed = util.auto_reveal(args, {
@@ -164,37 +189,33 @@ M["stockpile.set_categories"] = function(args, ctx)
     if mode ~= 'enable' and mode ~= 'disable' and mode ~= 'set' then
         return nil, 'mode must be enable, disable, or set'
     end
-    local files = {}
-    for _, c in ipairs(cats) do
-        local f = CATEGORY_FILES[tostring(c):lower()]
-        if not f then
-            return nil, 'unknown stockpile category: ' .. tostring(c) .. '; choices: ' .. table.concat(util.sorted_keys(CATEGORY_FILES), ', ')
-        end
-        files[#files + 1] = f
-    end
+    local files, fe = preset_files(cats)
+    if not files then return nil, fe end
     local before = active_categories(b)
     local stockpiles = require('plugins.stockpiles')
     local applied = {}
     if mode == 'disable' then
-        for _, c in ipairs(cats) do
-            local flag = CATEGORY_FLAGS[tostring(c):lower()]
-            if not flag then
-                return nil, ('category %q has no single disable flag; use mode=set with enable categories'):format(tostring(c))
+        for _, f in ipairs(files) do
+            if f == 'all' or f == 'everything' then
+                return nil, 'name what to disable, or use mode=set with what to keep'
             end
-            local okf2, err2 = pcall(function() b.settings.flags[flag] = false end)
-            if not okf2 then return nil, 'failed to disable category ' .. tostring(c) .. ': ' .. tostring(err2) end
-            applied[#applied + 1] = flag
         end
-    else
-        for i, f in ipairs(files) do
-            local apply_mode = mode
-            if mode == 'set' then apply_mode = (i == 1) and 'set' or 'enable' end
-            local ok, ierr = pcall(stockpiles.import_settings, 'library/' .. f, { id = b.id, mode = apply_mode })
-            if not ok then
-                return nil, ('stockpile preset %s failed (%s): %s'):format(f, apply_mode, tostring(ierr))
-            end
-            applied[#applied + 1] = f
+    end
+    for i, f in ipairs(files) do
+        local apply_mode = mode
+        if mode == 'set' and i > 1 then apply_mode = 'enable' end
+        local ok, ierr = true, nil
+        local whole = mode == 'disable' and f:match('^cat_(.+)$')
+        if whole then
+            -- importing with mode=disable empties a category but leaves it switched on
+            b.settings.flags[whole == 'sheets' and 'sheet' or whole] = false
+        else
+            ok, ierr = pcall(stockpiles.import_settings, 'library/' .. f, { id = b.id, mode = apply_mode })
         end
+        if not ok then
+            return nil, ('stockpile preset %s failed (%s): %s'):format(f, apply_mode, tostring(ierr))
+        end
+        applied[#applied + 1] = f
     end
     local found = find_stockpile(id)
     return {
@@ -227,7 +248,83 @@ M["stockpile.contents"] = function(args, ctx)
     return { id = id, name = (b.name and b.name ~= '') and b.name or nil, count = #out, items = out }
 end
 
+M["stockpile.presets"] = function(args, ctx)
+    local broad = {}
+    for name in pairs(CATEGORY_FILES) do broad[#broad + 1] = name end
+    table.sort(broad)
+    return { broad = broad, narrow = library() }
+end
+
+M["stockpile.configure"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_stockpile(id)
+    if not b then return nil, 'no stockpile with id ' .. id end
+    local tiles = (b.x2 - b.x1 + 1) * (b.y2 - b.y1 + 1)
+    local set = {}
+    for _, key in ipairs({ 'barrels', 'bins', 'wheelbarrows' }) do
+        if args[key] ~= nil then
+            local n; n, e = util.integer(args[key], key, { min = 0, max = tiles })
+            if not n then return nil, e end
+            set['max_' .. key] = n
+        end
+    end
+    local only, be = util.bool_arg(args.links_only, 'links_only', nil)
+    if be then return nil, be end
+    if not next(set) and only == nil and args.name == nil then
+        return nil, 'give at least one of barrels, bins, wheelbarrows, links_only, name'
+    end
+    for field, n in pairs(set) do b.storage[field] = n end
+    if only ~= nil then b.stockpile_flag.use_links_only = only end
+    if args.name ~= nil then b.name = tostring(args.name) end
+    return brief(b)
+end
+
+-- One end of a link: a stockpile, or a workshop or furnace. Each keeps the
+-- link in its own list, which the game expects to match.
+local function link_end(id)
+    local b = df.building.find(id)
+    if df.building_stockpilest:is_instance(b) then return b, b.links, true end
+    if df.building_workshopst:is_instance(b) or df.building_furnacest:is_instance(b) then
+        return b, b.profile.links, false
+    end
+    return nil, nil, nil
+end
+
+local function set_member(vec, x, present)
+    for i = #vec - 1, 0, -1 do
+        if vec[i].id == x.id then
+            if present then return false end
+            vec:erase(i)
+            return true
+        end
+    end
+    if not present then return false end
+    vec:insert('#', x)
+    return true
+end
+
+M["stockpile.link"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local from, e = util.integer(args.from, 'from', { min = 0 }); if not from then return nil, e end
+    local to; to, e = util.integer(args.to, 'to', { min = 0 }); if not to then return nil, e end
+    local remove, be = util.bool_arg(args.remove, 'remove', false)
+    if be then return nil, be end
+    local a, al, a_pile = link_end(from)
+    local b, bl, b_pile = link_end(to)
+    if not a or not b then return nil, 'from= and to= are ids of stockpiles, workshops or furnaces' end
+    if from == to or not (a_pile or b_pile) then return nil, 'a link joins a stockpile to another pile or a workshop' end
+    local changed = set_member(b_pile and al.give_to_pile or al.give_to_workshop, b, not remove)
+    set_member(a_pile and bl.take_from_pile or bl.take_from_workshop, a, not remove)
+    return { from = from, to = to, linked = not remove, changed = changed }
+end
+
 M._meta = {
+    ["stockpile.presets"] = { read = true, description = "Names stockpiles accept as categories: broad ones, and narrow ones such as seeds, booze, flux or ironbars" },
+    ["stockpile.configure"] = { read = false, description = "Set a stockpile's barrels, bins, wheelbarrows, name or links_only", params = { "id", "barrels", "bins", "wheelbarrows", "links_only", "name" } },
+    ["stockpile.link"] = { read = false, description = "Feed one stockpile or workshop from another (from= gives to to=); remove=true unlinks", params = { "from", "to", "remove" } },
     ["stockpile.create"] = { read = false, description = "Create a stockpile rectangle with category presets", params = { "x", "y", "z", "width", "height", "categories", "name" } },
     ["stockpile.list"] = { read = true, description = "List stockpiles including active category flags" },
     ["stockpile.set_categories"] = { read = false, description = "Change stockpile categories using preset files: mode=enable (add), disable (remove), or set (clear and replace)", params = { "id", "categories", "mode=enable" } },
