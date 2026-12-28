@@ -109,8 +109,10 @@ and to `equipment.assigned_items`, then set `equipment.update.<slot>` and
   merchant goods.
 - `dfhack.items.getValue` ignores container contents; add them recursively.
 - Depot state: `trade_flags.trader_requested` and the `TradeAtDepot` job.
-- Setting `trader_requested` from Lua does not create the `TradeAtDepot` job, so
-  `trade.call_broker_ui`, `trade.open_ui` and `trade.offer_ui` click the real buttons (in
+- Setting `trader_requested` alone does not call the broker: `trade.call_broker` also makes
+  the `TradeAtDepot` job (with a `building_holder` ref to the depot, linked into the world).
+  The broker takes it like the button's job (checked 2026-12-27). The trade screen needs clicks:
+  `trade.open_ui` and `trade.offer_ui` click the real buttons (in
   `bin/dfctl`, so the game can redraw in between).
 - DFHack puts "are you sure?" boxes on trading and on leaving with items ticked.
 - After a counter-offer, `main_interface.trade.counter_offer` stays true and the

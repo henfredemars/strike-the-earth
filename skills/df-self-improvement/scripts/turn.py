@@ -56,7 +56,7 @@ ROUTINE = ["has been completed", "has been appointed to the position", "has beco
            "Autumn has come", "Winter is upon you", "has arrived on the calendar"]
 BLOCKED = {"core.pulse", "core.save"}
 # Trade buttons that bin/dfctl presses itself, so they are not in the catalog.
-BUTTONS = {"trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui",
+BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
            "petitions.answer_ui"}
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")

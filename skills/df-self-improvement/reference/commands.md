@@ -270,7 +270,7 @@ afterwards. The seal and wagon checks look at this level only.
 bin/dfctl nobles.assign position=BROKER unit_id=UNIT   # once; pick someone not busy
 bin/dfctl trade.goods brief=true                       # what you can sell, dearest first
 bin/dfctl trade.haul goods=crafts                      # or type=GEM, or ids=[1,2]; value=2000 stops there
-bin/dfctl trade.call_broker_ui                            # then let a day or two pass
+bin/dfctl trade.call_broker                            # then let a day or two pass
 bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
 bin/dfctl trade.list side=theirs type=ANVIL brief=true # their goods; side=ours for yours
 bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # ids from trade.list

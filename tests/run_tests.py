@@ -1610,8 +1610,12 @@ def test_trade():
     def fresh(s):
         return any(c["state"] in ("Approaching", "AtDepot") and c["days_left"] >= 12 for c in s["caravans"])
 
-    if not fresh(status()):   # a leftover caravan would leave halfway through: see it off
-        run_until("old caravan never left", lambda s: not s["caravans"], days=60)
+    if not fresh(status()):
+        # A leftover caravan would leave halfway through, and on some saves its merchants never
+        # get off the map: drop it (a test-only edit) before calling a new one.
+        lua_line("for _,u in ipairs(df.global.world.units.active) do if u.flags1.merchant then "
+                 "u.flags1.inactive=true; u.flags1.left=true end end local c=df.global.plotinfo.caravans "
+                 "for i=#c-1,0,-1 do c:erase(i) end print('ok')")
         call("test.command", {"command": "force", "args": ["Caravan", "player"]})
     run_until("caravan never arrived", lambda s: fresh(s) and s["caravans"][0]["state"] == "AtDepot")
     if not status().get("broker"):
@@ -1620,10 +1624,19 @@ def test_trade():
     call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE", "count": 8})
     assert call("trade.goods")["data"]["count"] >= 8
     assert call("trade.haul", {"goods": "crafts"})["data"]["marked"] >= 8
-    call("trade.call_broker_ui")
+    call("trade.call_broker")
     run_until("broker or goods never reached the depot",
               lambda s: s["broker_at_depot"] and s["goods_at_depot"] >= 8 and not s["goods_being_hauled"])
-    time.sleep(1)
+    for _ in range(40):   # the merchants may still be unloading
+        time.sleep(1)
+        try:
+            call("trade.open_ui")
+            break
+        except AssertionError as e:
+            if "unloading" not in str(e):
+                raise
+        subprocess.run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=600",
+                        "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
     call("trade.open_ui")
     ours, theirs = rows("ours"), rows("theirs")
     assert len(ours) >= 8 and theirs and all(r["value"] > 0 for r in ours), (len(ours), len(theirs))

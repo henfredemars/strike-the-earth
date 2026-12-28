@@ -261,7 +261,7 @@ def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -
         return {"ok": False, "error": f"{opname}: bad response: {exc}"}
 
 
-TRADE_MACROS = ("trade.call_broker_ui", "trade.open_ui", "trade.offer_ui", "trade.close_ui")
+TRADE_MACROS = ("trade.open_ui", "trade.offer_ui", "trade.close_ui")
 
 
 def run_trade_macro(container: str, op: str, args: dict) -> dict:
@@ -345,19 +345,6 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
         if op == "trade.close_ui":
             close()
             return {"ok": True, "data": {"focus": focus()}}
-        if op == "trade.call_broker_ui":
-            if not status.get("broker"):
-                raise RuntimeError("no broker: nobles.assign position=BROKER unit_id=UNIT")
-            if status.get("broker_called"):
-                return {"ok": True, "data": {"broker_called": True, "already": True}}
-            open_depot(status)
-            press("Broker requested at depot")
-            time.sleep(0.6)
-            called = data("trade.status")["broker_called"]
-            data("ui.press", {"key": "LEAVESCREEN"})
-            if not called:
-                raise RuntimeError("pressed the button, but the game did not call the broker")
-            return {"ok": True, "data": {"broker_called": True, "next_step": "let a day pass, then trade.status"}}
         if op == "trade.open_ui":
             if status.get("trade_screen_open"):
                 return {"ok": True, "data": {"open": True, "already": True}}
@@ -366,8 +353,12 @@ def run_trade_macro(container: str, op: str, args: dict) -> dict:
             open_depot(status)
             press("Trade", on_row_with="\u2502 Trade ")
             time.sleep(1.0)
-            if not data("trade.status")["trade_screen_open"]:
-                raise RuntimeError("pressed Trade, but the trade screen did not open (are merchants still unloading?)")
+            opened = data("trade.status")
+            if not opened["trade_screen_open"]:
+                raise RuntimeError("pressed Trade, but the trade screen did not open")
+            if opened.get("merchants_unloading"):   # the screen has no Trade button yet
+                close()
+                raise RuntimeError("the merchants are still unloading: let a day pass, then trade.open_ui")
             return {"ok": True, "data": {"open": True, "next_step": "trade.list, then trade.offer_ui"}}
 
         accept = args.get("accept") is True

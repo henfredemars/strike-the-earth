@@ -1,6 +1,6 @@
 -- Trading with caravans. These read what the depot and trade screens show and do
 -- what their buttons do. Pressing the buttons themselves is bin/dfctl's job
--- (trade.call_broker_ui, trade.open_ui, trade.offer_ui): the game must redraw in between.
+-- (trade.open_ui, trade.offer_ui): the game must redraw in between.
 local util = require('dfctl.util')
 local M = {}
 
@@ -111,6 +111,7 @@ M["trade.status"] = function(args, ctx)
     local out = { caravans = caravans, depot = d and d.id or nil, broker = broker and util.unit_name(broker) or nil,
         broker_at_depot = false, broker_called = false, goods_at_depot = 0, goods_being_hauled = 0,
         trade_screen_open = screen() ~= nil, popup = #df.global.world.status.popups > 0 }
+    if screen() and screen().stillunloading ~= 0 then out.merchants_unloading = true end
     if d then
         out.broker_called = d.trade_flags.trader_requested
         for _, job in ipairs(d.jobs) do
@@ -135,7 +136,7 @@ M["trade.status"] = function(args, ctx)
     elseif out.popup then step = 'ui.dismiss_popup'
     elseif not broker then step = 'nobles.assign position=BROKER unit_id=UNIT'
     elseif out.goods_at_depot + out.goods_being_hauled == 0 then step = 'trade.haul goods=crafts'
-    elseif not out.broker_called then step = 'run bin/dfctl trade.call_broker_ui'
+    elseif not out.broker_called then step = 'run bin/dfctl trade.call_broker'
     elseif not out.broker_at_depot then step = 'let a day pass: the broker is on the way'
     elseif not out.trade_screen_open then step = 'run bin/dfctl trade.open_ui'
     else step = 'trade.list, then bin/dfctl trade.offer_ui give=[ids] take=[ids]' end
@@ -256,6 +257,28 @@ M["trade.list"] = function(args, ctx)
         counter_pending = t.counter_offer or nil }
 end
 
+-- What the depot's "Broker requested at depot" button does: the request flag and one job for it.
+M["trade.call_broker"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local d = depot()
+    if not d then return nil, 'no finished trade depot' end
+    if not dfhack.units.getUnitByNobleRole('broker') then
+        return nil, 'no broker: nobles.assign position=BROKER unit_id=UNIT'
+    end
+    for _, job in ipairs(d.jobs) do
+        if job.job_type == df.job_type.TradeAtDepot then return { broker_called = true, already = true } end
+    end
+    local job = df.job:new()
+    job.job_type = df.job_type.TradeAtDepot
+    job.pos.x, job.pos.y, job.pos.z = -30000, -30000, -30000
+    job.general_refs:insert('#', { new = df.general_ref_building_holderst, building_id = d.id })
+    d.jobs:insert('#', job)
+    dfhack.job.linkIntoWorld(job, true)
+    d.trade_flags.trader_requested = true
+    return { broker_called = true, next_step = 'let a day pass, then trade.status' }
+end
+
 -- Tick exactly these boxes on the trade screen.
 M["trade.select_ui"] = function(args, ctx)
     local t = screen()
@@ -313,6 +336,7 @@ M._meta = {
     ["trade.goods"] = { read = true, description = "Our goods that can be sold, dearest first, valued as the broker sees them; all=true for more than crafts", params = { "all", "limit" } },
     ["trade.haul"] = { read = false, description = "Mark goods to be carried to the depot (needs a caravan)", params = { "goods=crafts", "type", "ids", "value" } },
     ["trade.list"] = { read = true, description = "Both sides of the open trade screen", params = { "side=ours|theirs", "type", "limit" } },
+    ["trade.call_broker"] = { read = false, description = "Ask the broker to come to the depot, as the depot's button does", params = {} },
     ["trade.select_ui"] = { read = false, description = "Tick these items on the open trade screen (trade.offer_ui does this and then presses Trade)", params = { "give", "take" } },
     ["ui.dismiss_popup"] = { read = false, description = "Read and close the full-screen message box (its Okay button)", params = {} },
 }
