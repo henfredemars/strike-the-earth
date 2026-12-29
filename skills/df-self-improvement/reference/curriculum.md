@@ -97,8 +97,11 @@ for stone").
 - [ ] Soldiers kept in their armor, ready to respond: a `constant_training` or `ready`
       routine (`military.set_routine`), not `off_duty`
 - [ ] `world.depot_access` says `wagons: true`; broker assigned
-- [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
-      metal bars, cloth and food. Start with `bin/dfctl trade.status`
+- [ ] First trade when the caravan comes (autumn): crafts for an anvil if you have
+      none, then priority goods according to the fort's need. Good examples: metal
+      bars and weapons or armor for the squad; cloth and leather for clothes; food,
+      drink and seeds if stocks are low; wood if trees are scarce. Start with
+      `bin/dfctl trade.status`
 - [ ] Their caged animals checked for egg layers and breeding pairs
       (`industry.md`, "Egg layers" and "Breeding for meat")
 - [ ] Two miners, two or more Craftsdwarfs workshops, spare picks
