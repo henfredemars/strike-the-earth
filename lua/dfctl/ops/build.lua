@@ -109,6 +109,11 @@ local function building_brief(b)
         build_stage = (function() local ok, v = pcall(function() return b:getBuildStage() end); return ok and v or nil end)(),
         max_build_stage = (function() local ok, v = pcall(function() return b:getMaxBuildStage() end); return ok and v or nil end)(),
     }
+    pcall(function()
+        for _, j in ipairs(b.jobs) do
+            if j.flags.suspend then out.suspended = true end
+        end
+    end)
     if btype == 'Workshop' then
         out.kind = tostring(df.workshop_type[out.subtype])
     elseif btype == 'Furnace' then

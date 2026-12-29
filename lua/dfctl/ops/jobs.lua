@@ -461,7 +461,8 @@ M["workorder.add"] = function(args, ctx)
     if type(order) ~= 'table' then return nil, 'order must be an object' end
     if type(order.job) ~= 'string' then return nil, 'order.job must be a job type name (e.g. ConstructTable, MakeBarrel, PrepareMeal)' end
     if df.job_type[order.job] == nil then
-        return nil, 'unknown job type: ' .. order.job .. ' (use workorder --listtypes in the container for names)'
+        return nil, 'unknown job type: ' .. order.job .. '. Armor and weapons are ordered by group with item_subtype, e.g. job=MakeArmor item_subtype=ITEM_ARMOR_BREASTPLATE; '
+            .. 'the groups are MakeArmor, MakeHelm, MakeGloves, MakePants, MakeShoes, MakeShield, MakeWeapon'
     end
     if order.amount_total == nil and order.job ~= 'MilkCreature' and order.job ~= 'ShearCreature' then
         order.amount_total = 1

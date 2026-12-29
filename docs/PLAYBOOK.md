@@ -50,6 +50,8 @@ where possible.
 - Designations turn into Dig jobs on the next tick and the tile flags clear.
   Check `jobs.list type=Dig` after time passes. Cancel stale jobs that repeat
   "Inappropriate dig square".
+- A stairway started from an open floor needs a down stair on top, not an
+  up/down stair, or the dig is cancelled the same way.
 - Mined stone is `BOULDER`. Keep ore for metal; use plain stone for crafts.
 - Stone under workshops, walls or in stockpiles may be unusable to crafters.
   "Needs non-economic hard stone boulders" means: mine a fresh room.

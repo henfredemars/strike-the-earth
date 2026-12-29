@@ -232,7 +232,12 @@ local function squad_brief(s)
         routine = r and (ROUTINE_NAMES[r] or tostring(r)) or nil,
         barracks = barracks_list(s),
         order = order_of(s),
-        leader = s.positions[0].occupant >= 0,
+        -- a seat still names a leader who has died or gone
+        leader = (function()
+            local hf = df.historical_figure.find(s.positions[0].occupant)
+            local u = hf and df.unit.find(hf.unit_id)
+            return u ~= nil and dfhack.units.isAlive(u)
+        end)(),
         ammo = ammo_list(s.ammo.ammunition),
     }
 end
@@ -304,6 +309,7 @@ M["military.squad_create"] = function(args, ctx)
                 if not util.seat_leader(s) then ctx.warn(NO_LEADER) end
                 return {
                     created = true,
+                    id = s.id,
                     squad = squad_brief(s),
                     assignment = { id = c.id, code = c.code },
                 }

@@ -87,6 +87,8 @@ tiles are already dug or the coordinates are wrong. Use `clear` to undo.
 
 ## Build
 
+`world.find_spot` doesn't know the wagon route: a clear tile inside the entrance
+tunnel counts as a spot, so check the place it returns.
 Find a clear spot first with `world.find_spot`. `found: false` means there is no room
 that size nearby: dig one, or search with a larger `radius`.
 

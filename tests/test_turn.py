@@ -128,6 +128,27 @@ def animals_growing_up_is_routine():
     assert any(r in "An animal has grown to become a Stray Horse." for r in turn.ROUTINE)
 
 
+def a_dwarf_who_is_gone_is_said():
+    def vitals(deaths):
+        return {"date": {"year": 1, "month": 1, "day": 1}, "warnings": [], "beds": {"shortfall": 0},
+                "population": {"alive": 7, "peak": 8, "below_fail_threshold": False, "recent_deaths": deaths},
+                "supplies": {k: 100 for k in ("drinks_units", "food_units_total", "seeds_units", "brewable_units",
+                                              "empty_food_containers", "wood", "boulders", "finished_goods")},
+                "happiness": {"median_category": "Content", "p10_worst_category": "Content"},
+                "wealth": {"created": 0, "exported": 0},
+                "exports": {"goods_count": 0, "goods_value": 0, "made_this_season": 0},
+                "operations": {"idle_citizens": 0, "jobs_by_type": {}}}
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        turn.report(vitals([]), set(), vitals([{"unit_id": 649, "name": "Olin"}]), {}, 1200)
+    assert "GONE, died or left: Olin" in out.getvalue(), out.getvalue()
+
+
+def a_bookkeeper_without_an_office_is_routine():
+    assert any(r in "Urist, Bookkeeper cancels Update stockpile records: Need office." for r in turn.ROUTINE)
+
+
 def unfinished_rooms_and_extra_hospitals_are_listed():
     def room(i, x, owner=None):
         return {"id": i, "type": "Bedroom", "pos": {"x": x, "y": 0, "z": 1}, "width": 1, "height": 3,
@@ -455,7 +476,7 @@ TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, animals_growing_up_is_routine, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
-         notice_stops_everything]
+         notice_stops_everything, a_dwarf_who_is_gone_is_said, a_bookkeeper_without_an_office_is_routine]
 
 if __name__ == "__main__":
     failed = 0

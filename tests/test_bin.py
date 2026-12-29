@@ -238,6 +238,24 @@ def df_down():
     run("dfctl", "core.status", rc=2)
 
 
+def crash_logs_are_kept():
+    """A game that dies on its own leaves its logs behind when it is started again."""
+    logs = ROOT / "logs"
+    run("df-up", "--test")
+    subprocess.run(["podman", "kill", "df-test"], capture_output=True, check=True)
+    before = set(logs.glob("crash-*"))
+    try:
+        assert "did not stop cleanly" in run("df-up", "--test")
+        new = set(logs.glob("crash-*")) - before
+        assert len(new) == 1, new
+        kept = new.pop()
+        assert (kept / "exit-code").read_text().strip() == "137" and (kept / "stderr.log").exists(), list(kept.iterdir())
+    finally:
+        for d in set(logs.glob("crash-*")) - before:
+            shutil.rmtree(d)
+        run("df-down", "--profile", "test")
+
+
 def df_restore():
     backups, saves = ROOT / "backups", ROOT / "test-saves"
     with tempfile.TemporaryDirectory() as d:
@@ -266,7 +284,7 @@ def df_restore():
 
 TESTS = [df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
          df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down,
-         df_restore]   # last: it needs the game stopped
+         crash_logs_are_kept, df_restore]   # these two need the game stopped
 
 
 def main() -> int:

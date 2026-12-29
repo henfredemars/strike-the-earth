@@ -275,7 +275,10 @@ M["trade.list"] = function(args, ctx)
             counter[#counter + 1] = { id = it.id, name = describe(it), value = shown_value(it, t.mer) }
         end
     end
-    return { count = #rows, items = out, counter_offer = counter,
+    if #rows > #out then
+        ctx.warn(('only %d of %d rows shown: narrow with side= or type=, or raise limit='):format(#out, #rows))
+    end
+    return { count = #rows, returned = #out, items = out, counter_offer = counter,
         counter_pending = t.counter_offer or nil }
 end
 

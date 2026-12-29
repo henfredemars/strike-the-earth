@@ -49,6 +49,9 @@ stay unbuilt, turn on `BUILD_CONSTRUCTION` and the `HAUL_*` labors for one or tw
 4. Is the only miner doing crafts? Remove their craft labors, not `MINE`.
 5. "Inappropriate dig square" repeating? Old jobs: list with `jobs.list type=Dig`
    and `jobs.cancel` them.
+6. A building that stays unbuilt with `suspended` in `build.list` ("Cannot reach
+   site")? Once a dwarf can walk there, find its job with
+   `jobs.list suspended_only=true` and run `jobs.suspend id=JOB suspended=false`.
 
 ## Cancelled jobs
 

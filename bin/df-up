@@ -39,6 +39,18 @@ if podman container exists "$CONTAINER" 2>/dev/null; then
         "$ROOT/bin/df-url"
         exit 0
     fi
+    # df-down stops with 143. Anything else died some other way, and its logs go
+    # with the container, so keep them.
+    code=$(podman inspect -f '{{.State.ExitCode}}' "$CONTAINER" 2>/dev/null || echo unknown)
+    if [ "$code" != 143 ]; then
+        crash="$ROOT/logs/crash-$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "$crash"
+        printf '%s\n' "$code" > "$crash/exit-code"
+        for f in stderr.log errorlog.txt gamelog.txt; do
+            podman cp "$CONTAINER:/opt/df/$f" "$crash/$f" >/dev/null 2>&1 || true
+        done
+        echo "the last game did not stop cleanly (exit $code); its logs are in $crash" >&2
+    fi
     podman rm -f "$CONTAINER" >/dev/null 2>&1 || true
 fi
 

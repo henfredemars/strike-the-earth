@@ -51,6 +51,7 @@ ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on pu
            "nappropriate dig square", "ob item misplaced", "etting something to eat",
            "etting something to drink", "oing to sleep",
            "have embarked on their journey",
+           "cancels Update stockpile records: Need office",
            " is visiting.", "is visiting",
            "attracted no migrants this season", "You have struck ",
            "You have found ", "has created a masterpiece",
@@ -807,6 +808,10 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     if b["population"]["below_fail_threshold"]:
         todo.append("fewer than half of peak population is alive: the fort has FAILED")
     todo += [w for w in b["warnings"] if not w.startswith("excluded")]
+    before = [d["unit_id"] for d in a["population"].get("recent_deaths") or []]
+    gone = [d["name"] for d in b["population"].get("recent_deaths") or [] if d["unit_id"] not in before]
+    if gone:
+        todo.append(f"GONE, died or left: {', '.join(gone)}. Find out why before the next turn")
     if trade:
         todo.append(trade)
     todo += found

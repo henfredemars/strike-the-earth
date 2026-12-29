@@ -492,6 +492,24 @@ local function find_work_detail(detail_arg)
     return nil, 'no work detail named/indexed ' .. tostring(detail_arg)
 end
 
+-- Whether some work detail still lets this unit do the labor.
+local function labor_granted(labor, unit_id)
+    local vec = work_details_vec()
+    for i = 0, #vec - 1 do
+        local d = vec[i]
+        if d.allowed_labors[labor] then
+            local mode = tostring(df.work_detail_mode[d.flags.mode])
+            if mode == 'EverybodyDoesThis' then return true end
+            if mode == 'OnlySelectedDoesThis' then
+                for j = 0, #d.assigned_units - 1 do
+                    if d.assigned_units[j] == unit_id then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
 M["units.set_work_detail_mode"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -518,7 +536,19 @@ M["units.set_work_detail_mode"] = function(args, ctx)
     -- Do NOT call dfhack.units.setAutomaticProfessions here: in DF 53.18 it
     -- enables every labor on the unit. Work detail mode changes only alter who
     -- is allowed to perform the detail's allowed labors.
-    return { detail = wd.name and util.utf8(tostring(wd.name)) or nil, index = wd_index, before = before, after = after }
+    local disabled = 0
+    if after == 'NobodyDoesThis' then
+        for _, u in ipairs(dfhack.units.getCitizens()) do
+            for labor, v in pairs(wd.allowed_labors) do
+                if v == true and u.status.labors[labor] and not labor_granted(labor, u.id) then
+                    u.status.labors[labor] = false
+                    disabled = disabled + 1
+                end
+            end
+        end
+    end
+    return { detail = wd.name and util.utf8(tostring(wd.name)) or nil, index = wd_index, before = before, after = after,
+             labors_disabled = disabled }
 end
 
 local function work_detail_brief(wd)

@@ -271,6 +271,15 @@ def test_units():
     # Work-detail listing exposes assignment and allowed labor metadata.
     wds2 = call("units.work_details")["data"]["work_details"]
     assert wds2 and all("allowed_labors" in w and "assigned_units" in w for w in wds2), wds2[:1]
+    # "nobody does this" takes the labor away from a dwarf who has it
+    fish = next(w for w in wds2 if "FISH" in w["allowed_labors"])
+    call("units.set_labor", {"id": uid, "labors": ["FISH"], "enabled": True})
+    try:
+        r = call("units.set_work_detail_mode", {"detail": fish["name"], "mode": "NobodyDoesThis"})["data"]
+        assert r["labors_disabled"] >= 1 and "FISH" not in labors(uid), r
+    finally:
+        call("units.set_work_detail_mode", {"detail": fish["name"], "mode": fish["mode"]})
+        call("units.restore_labors", {"snapshot": snap})
     prof = call("units.profile", {"id": uid})["data"]
     assert len(prof.get("traits", {})) > 10 and prof.get("needs") is not None, prof
     assert prof.get("physical_attributes") and prof.get("mental_attributes"), prof
@@ -1572,6 +1581,7 @@ def test_invalid_usage_safety():
     uid = units[0]["id"]
 
     # Boolean and count validation on listing/labor operations.
+    bad("workorder.add", {"job": "MakeBreastplate"}, "job=MakeArmor")
     bad("units.list", {"citizens": "maybe"}, "citizens must be boolean")
     bad("units.list", {"alive": "maybe"}, "alive must be boolean")
     bad("units.list", {"limit": 0}, "limit must be >=")
@@ -1760,6 +1770,8 @@ def test_zone_assign_and_job_suspend():
         jid = call("jobs.list", {"building_id": shop["id"]})["data"]["jobs"][0]["id"]
         assert call("jobs.suspend", {"id": jid})["data"]["suspended"] is True
         assert call("jobs.detail", {"id": jid})["data"]["suspended"] is True
+        built = call("build.list", {"type": "Workshop"})["data"]["buildings"]
+        assert next(b for b in built if b["id"] == shop["id"])["suspended"] is True, built
         assert call("jobs.suspend", {"id": jid, "suspended": False})["data"]["suspended"] is False
     finally:
         call("build.remove", {"id": shop["id"]})
@@ -1930,8 +1942,9 @@ def test_plan():
 def test_squad_create():
     before = len(call("military.squads")["data"]["squads"])
     if before == 0:
-        assert call("military.squad_create", {"name": "Test Guard"})["data"]["created"] is True
-        assert len(call("military.squads")["data"]["squads"]) == 1
+        made = call("military.squad_create", {"name": "Test Guard"})["data"]
+        squads = call("military.squads")["data"]["squads"]
+        assert made["created"] is True and [s["id"] for s in squads] == [made["id"]], (made, squads)
     else:
         # A test fort has one militia slot and squads cannot be removed.
         r = call("military.squad_create", {"name": "Extra Guard"}, expect_ok=False)
@@ -2013,6 +2026,8 @@ def test_trade():
                         "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
     call("trade.open_ui")
     ours, theirs = rows("ours"), rows("theirs")
+    short = call("trade.list", {"limit": 1})
+    assert short["data"]["returned"] == 1 and any("rows shown" in w for w in short["warnings"]), short
     assert len(ours) >= 8 and theirs and all(r["value"] > 0 for r in ours), (len(ours), len(theirs))
     for r in theirs:   # what a caravan cages varies
         if "animal" in r:
