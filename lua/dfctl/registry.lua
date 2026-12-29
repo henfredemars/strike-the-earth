@@ -73,4 +73,27 @@ for _, name in ipairs({
     register(mod)
 end
 
+-- Argument names from a catalog entry such as "width=3", "rows (first time)" or
+-- "x1,y1,z1 OR x,y,z,radius".
+local function declared(op)
+    local names = { auto_reveal = true }
+    for _, param in ipairs(op.params or {}) do
+        local bare = tostring(param):gsub('%b()', ''):gsub('=.*', ''):gsub(' OR ', ',')
+        for name in bare:gmatch('[%a_][%w_]*') do names[name] = true end
+    end
+    if names.x then names.pos = true end -- pos={x,y,z} stands for x, y and z
+    return names
+end
+
+function M.unknown_args(op, args)
+    local out = {}
+    if op.open_args then return out end
+    local names = declared(op)
+    for key in pairs(args) do
+        if not names[key] then out[#out + 1] = tostring(key) end
+    end
+    table.sort(out)
+    return out
+end
+
 return M

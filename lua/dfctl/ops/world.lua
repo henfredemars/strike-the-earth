@@ -128,6 +128,10 @@ M["world.tile"] = function(args, ctx)
     look_at(args, p, p)
     local info = tile_info(p)
     info.pos = { x = p.x, y = p.y, z = p.z }
+    if not info.hidden then
+        local site = util.farm_site(p.x, p.y, p.z)
+        if next(site) then info.farm_crops = util.farm_crops_at(site) end
+    end
     local okblk, blk = pcall(dfhack.maps.getTileBlock, p)
     if okblk and blk then
         pcall(function() info.block_designated = blk.flags.designated == true end)
@@ -270,10 +274,19 @@ M["world.scan"] = function(args, ctx)
                 if not info.hidden then counts.visible = (counts.visible or 0) + 1 else counts.hidden = (counts.hidden or 0) + 1 end
                 if info.dig ~= 'No' then counts.designated = (counts.designated or 0) + 1 end
                 if info.smooth and info.smooth > 0 then counts.smooth = (counts.smooth or 0) + 1 end
-                if want and cat == want then
-                    local list = samples[cat] or {}
+                -- soil, stone and mineral are what a tile is made of, whatever its shape
+                local made_of = nil
+                if not info.hidden then
+                    local material = tostring(info.material or '')
+                    if material == 'SOIL' or material:find('^GRASS') then made_of = 'soil'
+                    elseif material == 'STONE' then made_of = 'stone'
+                    elseif material == 'MINERAL' then made_of = 'mineral' end
+                end
+                if made_of and made_of ~= cat then counts[made_of] = (counts[made_of] or 0) + 1 end
+                if want and (cat == want or made_of == want) then
+                    local list = samples[want] or {}
                     if #list < sample_limit then list[#list + 1] = { x = x, y = y, z = z, type = info.type, shape = info.shape } end
-                    samples[cat] = list
+                    samples[want] = list
                 end
             end
         end
@@ -332,6 +345,12 @@ M["world.find_spot"] = function(args, ctx)
     -- larger areas (workshops, plots) stay outside zones unless asked.
     local allow_zones, aze = util.bool_arg(args.allow_zones, 'allow_zones', width == 1 and height == 1)
     if allow_zones == nil then return nil, aze end
+    local plant
+    if args.crop ~= nil then
+        local idx, p = util.find_plant(args.crop)
+        if not idx then return nil, p end
+        plant = p
+    end
     local function blocker(pos)
         local info = tile_info(pos)
         local flags = dfhack.maps.getTileFlags(pos)
@@ -343,6 +362,9 @@ M["world.find_spot"] = function(args, ctx)
         if not allow_zones then
             local okc, cz = pcall(dfhack.buildings.findCivzonesAt, pos)
             if okc and cz and #cz > 0 then return 'zone' end
+        end
+        if plant and not util.crop_grows(plant, util.farm_site(pos.x, pos.y, pos.z)) then
+            return 'crop_cannot_grow'
         end
         if check_reach and not util.reachable_from_fort(pos) then return 'unreachable' end
     end
@@ -485,11 +507,11 @@ M["world.depot_access"] = function(args, ctx)
 end
 
 M._meta = {
-    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone", params = { "x", "y", "z", "auto_reveal" } },
+    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone, and on farmable floor the crops that grow there", params = { "x", "y", "z", "auto_reveal" } },
     ["world.map"] = { read = true, description = "Draw one z-level rectangle as text with a legend (max 100x100); unrevealed tiles show as ?", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "auto_reveal" } },
-    ["world.scan"] = { read = true, description = "Scan a map region for terrain/feature counts and sample positions", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "find", "auto_reveal" } },
+    ["world.scan"] = { read = true, description = "Scan a map region for terrain/feature counts and sample positions", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "find", "auto_reveal", "sample_limit" } },
     ["world.reachable"] = { read = true, description = "Check whether citizens can path to a tile (or adjacent tile)", params = { "x", "y", "z" } },
-    ["world.find_spot"] = { read = true, description = "Find a clear reachable floor rectangle (no buildings/stockpiles/liquid) in bounds; 1x1 may be inside a zone, larger areas not unless allow_zones=true; when none, rejected counts why", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "width=1", "height=1", "check_reachability=true", "allow_zones", "auto_reveal" } },
+    ["world.find_spot"] = { read = true, description = "Find a clear reachable floor rectangle (no buildings/stockpiles/liquid) in bounds, with crop= only where it can be farmed; 1x1 may be inside a zone, larger areas not unless allow_zones=true; when none, rejected counts why", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "width=1", "height=1", "crop", "check_reachability=true", "allow_zones", "auto_reveal" } },
     ["world.aquifer"] = { read = false, description = "List or drain aquifer tiles in a bounded region (or all=true map-wide) with DFHack aquifer command; supports dry_run", params = { "action=list|drain", "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "all=false", "dry_run=false" } },
     ["world.depot_access"] = { read = true, description = "Query DFHack pathable plugin for Trade Depot accessibility by wagons (3-wide route from map edge) and pack animals", params = {} },
 }

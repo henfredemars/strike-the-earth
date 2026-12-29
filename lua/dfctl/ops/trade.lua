@@ -46,12 +46,23 @@ local function weight(it)
     return ok and w or 0
 end
 
-local function at_depot(it, d)
-    if not it.flags.in_building or dfhack.items.getHolderBuilding(it) ~= d then return false end
-    for _, ci in ipairs(d.contained_items) do   -- what the depot was built from is not for sale
+-- Lying in building b, as opposed to being part of what it was built from.
+local function stored_in(it, b)
+    for _, ci in ipairs(b.contained_items) do
         if ci.item == it then return ci.use_mode == df.building_item_role_type.TEMP end
     end
     return false
+end
+
+local function at_depot(it, d)
+    return it.flags.in_building and dfhack.items.getHolderBuilding(it) == d and stored_in(it, d)
+end
+
+-- Finished goods waiting in a shop. The game's move-goods screen lists them.
+local function in_workshop(it)
+    local b = dfhack.items.getHolderBuilding(it)
+    local t = b and b:getType()
+    return (t == df.building_type.Workshop or t == df.building_type.Furnace) and stored_in(it, b) or false
 end
 
 local function being_hauled(it)
@@ -71,7 +82,8 @@ local function sellable(it, d)
     if f.in_job and not being_hauled(it) then return false end
     local pos = xyz2pos(dfhack.items.getPosition(it))
     if not pos.x or not dfhack.maps.isTileVisible(pos) then return false end
-    if d and at_depot(it, d) then return true end   -- DFHack calls anything in a building untradeable
+    -- DFHack calls anything in a building untradeable, though it marks it fine.
+    if (d and at_depot(it, d)) or in_workshop(it) then return true end
     return dfhack.items.canTradeWithContents(it)
 end
 

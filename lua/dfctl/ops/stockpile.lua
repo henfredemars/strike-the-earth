@@ -318,9 +318,9 @@ M._meta = {
     ["stockpile.presets"] = { read = true, description = "Names stockpiles accept as categories: broad ones, and narrow ones such as seeds, booze, flux or ironbars" },
     ["stockpile.configure"] = { read = false, description = "Set a stockpile's barrels, bins, wheelbarrows, name or links_only", params = { "id", "barrels", "bins", "wheelbarrows", "links_only", "name" } },
     ["stockpile.link"] = { read = false, description = "Feed one stockpile or workshop from another (from= gives to to=); remove=true unlinks", params = { "from", "to", "remove" } },
-    ["stockpile.create"] = { read = false, description = "Create a stockpile rectangle with category presets", params = { "x", "y", "z", "width", "height", "categories", "name" } },
+    ["stockpile.create"] = { read = false, description = "Create a stockpile rectangle with category presets", params = { "x", "y", "z", "width", "height", "categories", "name", "presets" } },
     ["stockpile.list"] = { read = true, description = "List stockpiles including active category flags" },
-    ["stockpile.set_categories"] = { read = false, description = "Change stockpile categories using preset files: mode=enable (add), disable (remove), or set (clear and replace)", params = { "id", "categories", "mode=enable" } },
+    ["stockpile.set_categories"] = { read = false, description = "Change stockpile categories using preset files: mode=enable (add), disable (remove), or set (clear and replace)", params = { "id", "categories", "mode=enable", "presets" } },
     ["stockpile.remove"] = { read = false, description = "Remove a stockpile by id", params = { "id" } },
     ["stockpile.contents"] = { read = true, description = "List items currently in a stockpile", params = { "id" } },
 }

@@ -148,6 +148,10 @@ def test_world():
     assert info["world"] and info["map_size"], info
     scan = call("world.scan", {"x": 20, "y": 20, "z": ov_z(), "radius": 5})["data"]
     assert scan["scanned"] == 121 and scan["counts"], scan
+    # soil counts whatever its shape: the surface is soil floor and grass
+    soil = call("world.scan", {"x": 96, "y": 96, "z": ov_z(), "radius": 40, "find": "soil"})["data"]
+    assert soil["counts"].get("soil") and soil["samples"]["soil"], soil["counts"]
+    assert any(s["shape"] == "FLOOR" for s in soil["samples"]["soil"]), soil["samples"]
     t = call("world.tile", call("units.list", {"limit": 1})["data"]["units"][0]["position"])["data"]
     buried = call("world.tile", {"x": 2, "y": 2, "z": 5})["data"]
     assert buried["hidden"] and "material" not in buried and "type" not in buried, buried
@@ -555,11 +559,12 @@ def test_build_and_jobs():
     assert wdefs["count"] > 0 and any(j["name"] == "make barrel" for j in wdefs["jobs"]), wdefs
     pf = call("workshop.preflight", {"building_id": w["id"], "job": "make barrel"})["data"]
     assert pf["job_type"] == "MakeBarrel" and pf["filters"] and "ready" in pf, pf
-    # Flag-aware preflight: custom-reaction lookalike requires plant+edged logs
-    # and must not falsely report ready just because plain wood exists.
-    pf_look = call("workshop.preflight", {"building_id": w["id"], "job": "make wooden barrel"})["data"]
-    if pf_look.get("job_type") == "CustomReaction":
-        assert pf_look["ready"] is False and pf_look.get("warnings"), pf_look
+    # Only what the game's menu offers: no adventure-mode recipes (they need an
+    # edged tool), and shields and training weapons are the ordinary jobs.
+    offered = {j["name"]: j["job_type"] for j in call("workshop.list_jobs", {"building_id": w["id"]})["data"]["jobs"]}
+    assert "make wooden barrel" not in offered, offered
+    assert offered["make wooden shield"] == "MakeShield", offered
+    assert offered["make wooden training axe"] == "MakeWeapon", offered
     assert pf.get("exclude_trader") is True and isinstance(pf.get("trader_items_excluded"), int), pf
     pf_all = call("workshop.preflight", {"building_id": w["id"], "job": "make barrel",
                                          "exclude_trader": False})["data"]
@@ -574,16 +579,38 @@ def test_build_and_jobs():
     assert mdetail["required_items"], mdetail
     assert any("WOOD" == (it.get("item_type") or "") for it in mdetail["required_items"]), mdetail
     call("jobs.cancel", {"id": made_id})
+    # A queue holds 10: ask for more than fits and get what fits.
+    call("workshop.add_job", {"building_id": w["id"], "job": "make wooden shield", "count": 4})
+    part = call("workshop.add_job", {"building_id": w["id"], "job": "make wooden training axe", "count": 8})["data"]
+    assert (part["added"], part["not_added"], part["queue"]) == (6, 2, "10/10"), part
+    full = call("workshop.add_job", {"building_id": w["id"], "job": "make barrel"}, expect_ok=False)
+    assert "full" in full["error"], full
+    for j in call("jobs.list", {"building_id": w["id"]})["data"]["jobs"]:
+        if j["id"] != jobs[0]["id"] and j["job_type"] != "ConstructBuilding":
+            call("jobs.cancel", {"id": j["id"]})
 
     # Farm plot, furniture, and construction placement create building jobs.
-    x, y = find_spot(2, 2)
-    fp = call("build.farm_plot", {"x": x, "y": y, "z": z, "width": 2, "height": 2, "crop": "plump helmet"})["data"]
+    # A plot takes only the crops the game's menu would offer on that ground.
+    size = call("core.status")["data"]["map_size"]
+    spot = call("world.find_spot", {"x1": 3, "y1": 3, "z1": z, "x2": size["x"] - 4, "y2": size["y"] - 4,
+                                    "z2": z, "width": 2, "height": 2, "crop": "turnip"})["data"]
+    assert spot["found"], spot
+    x, y = spot["x"], spot["y"]
+    tile = call("world.tile", {"x": x, "y": y, "z": z})["data"]
+    crops = tile["farm_crops"]
+    assert crops["with_seeds"] or crops["without_seeds"], tile
+    cave = {"x": x, "y": y, "z": z, "width": 2, "height": 2, "crop": "plump helmet"}
+    refused = call("build.farm_plot", cave, expect_ok=False)
+    assert "cannot grow" in refused["error"], refused
+    fp = call("build.farm_plot", {**cave, "crop": "turnip"})["data"]
     assert fp["type"] == "FarmPlot" and fp.get("crops") and fp["crops"][0], fp
-    fc = call("build.farm_set_crop", {"id": fp["id"], "crop": "plump helmet", "season": "winter"})["data"]
+    fc = call("build.farm_set_crop", {"id": fp["id"], "crop": "turnip", "season": "winter"})["data"]
     assert fc["crops_by_season"]["winter"] and fc["plant_ids"][3] >= 0, fc
+    refused = call("build.farm_set_crop", {"id": fp["id"], "crop": "plump helmet"}, expect_ok=False)
+    assert "cannot grow" in refused["error"], refused
     fp_list = call("build.list", {"type": "FarmPlot"})["data"]["buildings"]
     fp_b = next(b for b in fp_list if b["id"] == fp["id"])
-    assert fp_b.get("crops") and fp_b["crops"][1], fp_b
+    assert fp_b.get("crops") and fp_b["crops"][1] and fp_b["crops"][3], fp_b
     x, y = find_spot(1, 1)
     call("test.create_item", {"item": "BED", "material": "PLANT:OAK:WOOD"})
     bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
@@ -1091,6 +1118,35 @@ def test_military_uniform_and_equip():
     assert e2.get("already") is True, e2
     assert call("military.equip", {"unit_id": mid, "item_id": 999999999}, expect_ok=False)["ok"] is False
     assert call("military.equip", {"unit_id": 999999999, "item_id": armor_id}, expect_ok=False)["ok"] is False
+    # A second soldier must not be handed what the first one holds, not even
+    # after the game has had time to equip them.
+    def held():
+        sq = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
+        return {m["unit_id"]: {i for slot in (m.get("uniform") or {}).get("slots", [])
+                               for spec in slot["specs"] for i in spec["assigned"]}
+                for m in sq["members"]}
+    other = next(u["id"] for u in call("units.list", {"limit": 20})["data"]["units"]
+                 if u["id"] not in held() and u.get("squad_id") is None)
+    call("military.assign", {"unit_id": other, "squad_id": sid})
+    call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})
+    assert not any(held().values()), held()  # reapplying hands everything back first
+    for _ in range(3):
+        call("core.pulse", {"seconds": 5})
+        time.sleep(5.5)
+    gear = held()
+    assert any(gear.values()) and not (gear[mid] & gear[other]), gear  # the fort has few items
+    call("military.equip", {"unit_id": mid, "item_id": armor_id})
+    for _ in range(3):
+        call("core.pulse", {"seconds": 5})
+        time.sleep(5.5)
+    gear = held()
+    assert armor_id in gear[mid] and not (gear[mid] & gear[other]), gear
+    # Leaving the squad frees the gear for someone else.
+    call("military.unassign", {"unit_id": mid})
+    call("military.equip", {"unit_id": other, "item_id": armor_id, "replace": True})
+    call("military.unassign", {"unit_id": other})
+    call("military.assign", {"unit_id": mid, "squad_id": sid})
+    call("military.equip", {"unit_id": mid, "item_id": armor_id})
     # Gear upgrade: replace=true swaps the slot's assigned items.
     call("test.create_item", {"item": "ARMOR", "material": "IRON", "subtype": 1, "count": 1})
     armors2 = call("items.list", {"type": "ARMOR", "name": "iron mail shirt", "limit": 500})["data"]["items"]
@@ -1318,6 +1374,12 @@ def test_invalid_usage_safety():
     """Invalid argument types, missing identifiers, and impossible targets must
     fail loudly instead of being silently ignored or coerced into a different
     action (safety checks for agent/human callers)."""
+    # a misspelled argument is refused, not dropped
+    r = call("units.list", {"citizens_only": False}, expect_ok=False)
+    assert "citizens_only" in r["error"] and "citizens" in r["error"].split("takes:")[1], r
+    r = call("designate.trees", {"cuont": 5}, expect_ok=False)
+    assert "unknown argument: cuont" in r["error"], r
+
     def bad(op, args, needle):
         r = call(op, args, expect_ok=False)
         err = (r.get("error") or "").lower()
@@ -1743,6 +1805,18 @@ def test_trade():
         call("nobles.assign", {"position": "BROKER", "unit_id": unit})
     call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE", "count": 8})
     assert call("trade.goods")["data"]["count"] >= 8
+    # Goods lying in a workshop are on the game's move-goods screen too.
+    x, y = find_spot(3, 3)
+    call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 1})
+    shop = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": ov_z()})["data"]["id"]
+    def shop_built(_):
+        return any(b["id"] == shop and b["build_stage"] == b["max_build_stage"]
+                   for b in call("build.list", {"type": "Workshop"})["data"]["buildings"])
+    run_until("workshop never built", shop_built)
+    goblet = int(lua_line(f"local b=df.building.find({shop}) for _,it in ipairs(df.global.world.items.other.GOBLET) do "
+                          "if not it.flags.in_job and not it.flags.trader and not it.flags.owned and "
+                          "dfhack.items.moveToBuilding(it,b,df.building_item_role_type.TEMP) then print(it.id) break end end"))
+    assert goblet in {r["id"] for r in call("trade.goods", {"limit": 2000})["data"]["items"]}, goblet
     assert call("trade.haul", {"goods": "crafts"})["data"]["marked"] >= 8
     call("trade.call_broker")
     run_until("broker or goods never reached the depot",

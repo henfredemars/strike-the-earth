@@ -423,6 +423,7 @@ M["fort.vitals"] = function(args, ctx)
     local beds_built, beds_with_jobs, bedrooms, dormitories, barracks = 0, 0, 0, 0, 0
     local bridges, bridges_raised, levers, levers_linked = 0, 0, 0, 0
     local wood_furnaces, farm_plots, farm_plant_jobs = 0, 0, 0
+    local dead_farms = {}
     local pending_workshops = {}
     local workshops = { built = 0, empty = 0 }
     local craft = { with_work = 0, without_work = {} }
@@ -479,6 +480,22 @@ M["fort.vitals"] = function(args, ctx)
                     end)
                 elseif bt == 'FarmPlot' then
                     farm_plots = farm_plots + 1
+                    local site = util.farm_site(b.x1, b.y1, b.z, b.x2 - b.x1 + 1, b.y2 - b.y1 + 1)
+                    local plants = df.global.world.raws.plants.all
+                    local bad, order = {}, {}
+                    for season = 0, 3 do
+                        local index = b.plant_id[season]
+                        if index >= 0 and not util.crop_grows(plants[index], site, season) then
+                            if not bad[index] then bad[index], order[#order + 1] = {}, index end
+                            table.insert(bad[index], util.SEASONS[season + 1]:lower())
+                        end
+                    end
+                    for _, index in ipairs(order) do
+                        local plant = plants[index]
+                        local why = util.crop_grows(plant, site) and 'out of season' or util.farm_advice(site)
+                        dead_farms[#dead_farms + 1] = ('farm plot %d: %s will not be planted in %s (%s)')
+                            :format(b.id, util.utf8(plant.name), table.concat(bad[index], ', '), why)
+                    end
                     pcall(function()
                         for j = 0, #b.jobs - 1 do
                             local job = b.jobs[j]
@@ -620,6 +637,7 @@ M["fort.vitals"] = function(args, ctx)
     work_equipment.miners_without_claim = miners_without_claim
 
     local warnings = {}
+    for _, w in ipairs(dead_farms) do warnings[#warnings + 1] = w end
     if (labor_coverage.BUILD_CONSTRUCTION or 0) == 0 then
         warnings[#warnings + 1] = 'no adults have BUILD_CONSTRUCTION enabled; construction/deconstruction jobs will stall'
     end

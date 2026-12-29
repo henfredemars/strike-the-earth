@@ -57,7 +57,7 @@ stay unbuilt, turn on `BUILD_CONSTRUCTION` and the `HAUL_*` labors for one or tw
 | empty container / barrel | No empty barrel or pot. `make barrel` at a Carpenters. |
 | unrotten fermentable plant | Leaves and many fruits don't brew. Grow plump helmets, pig tails, cave wheat. Fruit uses its own brew job. |
 | hard stone boulders | Ore and coal don't count, and stone trapped under buildings can't be used. Mine a fresh room. |
-| edged logs | Wrong recipe. Use `make barrel`. |
+| edged logs | An adventure-mode recipe (old job). Cancel it and queue the job again. |
 | logs / bed | Real shortage. Cut trees; beds come first when wood is scarce. |
 | refined coal | Turn on `BURN_WOOD` and make charcoal at a WoodFurnace. |
 

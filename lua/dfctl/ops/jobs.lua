@@ -754,13 +754,13 @@ M["workorder.cancel"] = function(args, ctx)
 end
 
 M._meta = {
-    ["jobs.list"] = { read = true, description = "List current jobs with worker, building, suspend state", params = { "worker_id", "building_id", "type", "manager_only", "limit" } },
+    ["jobs.list"] = { read = true, description = "List current jobs with worker, building, suspend state", params = { "worker_id", "building_id", "type", "manager_only", "limit", "suspended_only" } },
     ["jobs.detail"] = { read = true, description = "Job detail and required items", params = { "id" } },
     ["jobs.explain"] = { read = true, description = "Say why something is not happening: a job (id), an item (item_id) or a building (building_id). Returns why[] plus usable/blocked counts for unclaimed job materials (material match is approximate)", params = { "id", "item_id", "building_id" } },
     ["jobs.cancel"] = { read = false, description = "Cancel a job (player-equivalent)", params = { "id" } },
     ["jobs.suspend"] = { read = false, description = "Suspend or unsuspend a job", params = { "id", "suspended" } },
     ["workorder.list"] = { read = true, description = "List manager work orders" },
-    ["workorder.add"] = { read = false, description = "Add a manager work order (wraps DFHack workorder script); requires manager noble in game for orders to run. Generic construct jobs require material_category (e.g. [\"wood\"]) or material token; rejects malformed 'unknown material' orders. Supports frequency (OneTime/Daily/Monthly/Seasonally/Yearly) and conditional item_conditions, e.g. [{condition='LessThan',value=20,item_type='DRINK'}] or [{condition='LessThan',value=2,item_type='BARREL',flags=['empty']}]", params = { "order", "job", "amount_total", "frequency", "item_conditions", "material_category", "material", "item_type", "item_subtype", "reaction", "workshop_id" } },
+    ["workorder.add"] = { open_args = true, read = false, description = "Add a manager work order (wraps DFHack workorder script); requires manager noble in game for orders to run. Generic construct jobs require material_category (e.g. [\"wood\"]) or material token; rejects malformed 'unknown material' orders. Supports frequency (OneTime/Daily/Monthly/Seasonally/Yearly) and conditional item_conditions, e.g. [{condition='LessThan',value=20,item_type='DRINK'}] or [{condition='LessThan',value=2,item_type='BARREL',flags=['empty']}]", params = { "order", "job", "amount_total", "frequency", "item_conditions", "material_category", "material", "item_type", "item_subtype", "reaction", "workshop_id" } },
     ["workorder.apply_set"] = { read = false, description = "Set up standing manager orders for the workshops the fort has. name=basics: drink, pots, beds, doors, chests, charcoal, soap, clothes, sized to the population; name=exports: daily rock crafts and mugs. Safe to run again", params = { "name", "population" } },
     ["workorder.cancel"] = { read = false, description = "Cancel a manager work order by id, or every order with all=true", params = { "id", "all" } },
 }

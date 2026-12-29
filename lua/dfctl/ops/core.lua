@@ -206,6 +206,7 @@ local DEFAULT_IGNORE_NOTICES = {
     'unable to complete',
     'there is nothing to catch in the',
     'has become a ',
+    ' has grown to become ',
 }
 
 local function normalize_ignore_notices(args)
@@ -867,7 +868,7 @@ M._meta = {
     ["core.status"] = { read = true, description = "World/fort status, pause state, date, map size, screen, window, mouse" },
     ["core.catalog"] = { read = true, description = "List available dfctl operations" },
     ["core.pause"] = { read = false, description = "Pause the game" },
-    ["core.pulse"] = { read = false, description = "Bounded unpause with in-game auto-pause; optional until condition string with comma-separated AND checks: job_gone:<id>, job_present:<id>, jobs_empty:<building_id>, order_gone:<id>, order_validated:<id>, order_active:<id> (use with bin/dfctl --wait)", params = { "seconds", "ticks", "until", "bail_on_notice", "ignore_notices", "default_ignore_notices" } },
+    ["core.pulse"] = { read = false, description = "Bounded unpause with in-game auto-pause; optional until condition string with comma-separated AND checks: job_gone:<id>, job_present:<id>, jobs_empty:<building_id>, order_gone:<id>, order_validated:<id>, order_active:<id> (use with bin/dfctl --wait)", params = { "seconds", "ticks", "until", "bail_on_notice", "ignore_notices", "default_ignore_notices", "notice_blacklist" } },
     ["core.pulse_state"] = { read = true, description = "Current/last pulse state" },
     ["core.save"] = { read = false, description = "Request a DFHack quicksave, then auto-pause after the save window" },
     ["core.announcements"] = { read = true, description = "Player-visible notices: recent announcements plus the report log (which can retain older UI entries), with ids/sources/repeat counts; clear addressed items with core.clear_announcements", params = { "limit", "reports_limit" } },

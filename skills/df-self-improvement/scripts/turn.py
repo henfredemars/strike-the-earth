@@ -46,6 +46,7 @@ LOW_FOOD = 10
 # so list only routine reasons here. If unsure about one, leave it out.
 ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
            "has been appointed to the position", "has become a ",
+           " has grown to become ",                    # young animals and children
            "there is nothing to catch in the", "eeds ", "tem inaccessible",
            "nappropriate dig square", "ob item misplaced", "etting something to eat",
            "etting something to drink", "oing to sleep",
@@ -252,6 +253,12 @@ class Turn:
             shown = ["at %(x)s,%(y)s,%(z)s" % data]
         shown += [f"{k}={data[k]}" for k in ("changed", "skipped", "marked", "count", "ready", "removed")
                   if isinstance(data.get(k), (int, bool))]
+        if data.get("queue"):   # a workshop holds 10 jobs
+            shown.append(f"added={data.get('added')} queue={data['queue']}")
+            if data.get("not_added"):
+                shown.append(f"NOT added={data['not_added']}")
+        if data.get("not_in_season"):
+            shown.append("not planted in " + ",".join(data["not_in_season"]))
         print(f"  ok   {line}" + (f"   -> {' '.join(shown)}" if shown else ""))
         warnings = list(r.get("warnings") or [])
         if op == "designate.rect" and args.get("mode") != "clear" and data.get("changed") == 0 and data.get("skipped"):

@@ -339,6 +339,135 @@ function M.placement_reachable(pos, width, height)
     return false
 end
 
+-- Which crops the game's farm plot menu offers. Only soil or muddy floor counts;
+-- outdoors a tile's biome allows its seed plants, underground the cavern crops.
+-- A plot offers what any of its tiles allows. Seeds in stock don't matter.
+M.SEASONS = { 'SPRING', 'SUMMER', 'AUTUMN', 'WINTER' }
+
+local FARM_SHAPES = { FLOOR = true, BOULDER = true, PEBBLES = true, SHRUB = true, SAPLING = true }
+
+local function muddy(x, y, z)
+    for _, ev in ipairs(dfhack.maps.getTileBlock(x, y, z).block_events) do
+        if ev:getType() == df.block_square_event_type.material_spatter
+            and ev.mat_type == df.builtin_mats.MUD and ev.amount[x % 16][y % 16] > 0 then
+            return true
+        end
+    end
+    return false
+end
+
+-- The plant flag a tile answers to, or nil if nothing can be planted on it.
+local function farm_flag(x, y, z)
+    local tt = dfhack.maps.getTileType(x, y, z)
+    if not tt then return nil end
+    local attrs = df.tiletype.attrs[tt]
+    if not FARM_SHAPES[df.tiletype_shape[attrs.shape]] then return nil end
+    local material = df.tiletype_material[attrs.material]
+    if not (material == 'SOIL' or material:find('^GRASS') or material == 'PLANT' or muddy(x, y, z)) then
+        return nil
+    end
+    if dfhack.maps.getTileFlags(x, y, z).subterranean then return 'BIOME_SUBTERRANEAN_WATER' end
+    local region = df.coord2d:new()
+    region.x, region.y = dfhack.maps.getTileBiomeRgn(x, y, z)
+    local biome = df.biome_type[dfhack.maps.getBiomeType(region)]
+    region:delete()
+    return 'BIOME_' .. biome
+end
+
+-- The set of flags under a rectangle. Empty means nothing can be planted there.
+function M.farm_site(x, y, z, width, height)
+    local site = {}
+    for dx = 0, (width or 1) - 1 do
+        for dy = 0, (height or 1) - 1 do
+            local flag = farm_flag(x + dx, y + dy, z)
+            if flag then site[flag] = true end
+        end
+    end
+    return site
+end
+
+-- season is 0..3, or nil for any season
+function M.crop_grows(plant, site, season)
+    local f = plant.flags
+    if not f.SEED or f.TREE then return false end
+    if season then
+        if not f[M.SEASONS[season + 1]] then return false end
+    elseif not (f.SPRING or f.SUMMER or f.AUTUMN or f.WINTER) then
+        return false
+    end
+    for flag in pairs(site) do
+        local ok, here = pcall(function() return f[flag] end) -- some biomes have no plant flag
+        if ok and here then return true end
+    end
+    return false
+end
+
+-- What grows at a site: the crops there are seeds for by name, the rest counted.
+function M.farm_crops_at(site)
+    local seeded = {}
+    for _, it in ipairs(df.global.world.items.other.SEEDS) do
+        local f = it.flags
+        if not (f.trader or f.forbid or f.garbage_collect or f.removed)
+            and dfhack.maps.isTileVisible(dfhack.items.getPosition(it)) then
+            seeded[it.mat_index] = true
+        end
+    end
+    local with_seeds, others = {}, 0
+    local plants = df.global.world.raws.plants.all
+    for i = 0, #plants - 1 do
+        if M.crop_grows(plants[i], site) then
+            if seeded[i] then
+                with_seeds[#with_seeds + 1] = M.utf8(plants[i].name)
+            else
+                others = others + 1
+            end
+        end
+    end
+    return { with_seeds = with_seeds, without_seeds = others }
+end
+
+-- A sentence for why a crop was refused or a spot is no good for farming.
+function M.farm_advice(site)
+    if not next(site) then return 'no soil or muddy floor here' end
+    local crops = M.farm_crops_at(site)
+    if #crops.with_seeds > 0 then return 'with seeds in stock, this spot grows: ' .. table.concat(crops.with_seeds, ', ') end
+    if crops.without_seeds > 0 then
+        return ('no seeds in stock grow here (%d other crops would)'):format(crops.without_seeds)
+    end
+    return 'no crop grows on this ground (wrong biome)'
+end
+
+function M.find_plant(name)
+    local plants = df.global.world.raws.plants.all
+    local want = tostring(name or ''):lower():gsub('_', ' ')
+    if want == '' then return nil, 'crop name is required' end
+    for i = 0, #plants - 1 do
+        local p = plants[i]
+        local fields = {
+            tostring(p.id or ''):lower():gsub('_', ' '),
+            tostring(p.name or ''):lower(),
+            tostring(p.name_plural or ''):lower(),
+        }
+        for _, f in ipairs(fields) do
+            if f == want then return i, p end
+        end
+    end
+    local matches = {}
+    for i = 0, #plants - 1 do
+        local p = plants[i]
+        local id = tostring(p.id or ''):lower()
+        local nm = tostring(p.name or ''):lower()
+        if id:find(want, 1, true) or nm:find(want, 1, true) then
+            matches[#matches + 1] = string.format('%s (#%d)', tostring(p.name or p.id), i)
+            if #matches >= 8 then break end
+        end
+    end
+    if #matches > 0 then
+        return nil, 'crop name ambiguous or not exact: ' .. tostring(name) .. '; matches: ' .. table.concat(matches, ', ')
+    end
+    return nil, 'unknown crop/plant: ' .. tostring(name)
+end
+
 function M.round(v, places)
     places = places or 2
     local m = 10 ^ places

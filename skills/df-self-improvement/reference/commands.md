@@ -23,6 +23,7 @@ bin/dfctl fort.status                          # overview; full=true lists every
 bin/dfctl core.announcements limit=20 reports_limit=0
 bin/dfctl jobs.list type=Dig                   # leave out type= for all jobs
 bin/dfctl units.list                           # citizens and their ids
+bin/dfctl units.list citizens=false            # everyone on the map: animals, wildlife, visitors
 bin/dfctl units.detail id=UNIT
 bin/dfctl units.roster skill=MASON              # who should be my mason; idle=true, or no filter
 bin/dfctl units.suggest_labors                  # labor gaps; you decide
@@ -117,6 +118,11 @@ pile beside the dining hall with `from=STILL to=PILE`.
 **A new farm plot has no crop**, even with `crop=` on `build.farm_plot`. Wait until
 it is built, then `build.farm_set_crop`.
 
+**Choose the spot by the crop.** Farming needs soil or muddy floor, and outdoors the
+ground differs from tile to tile: a forest site can be mostly mountain, where nothing
+grows. `world.find_spot ... crop=turnip` finds ground that takes it, and `world.tile`
+lists what grows on a tile.
+
 **Every `build.` placement needs its materials free now**, or it is refused: not
 in another building, forbidden, a trader's, or promised to an unfinished one.
 Make or gather them first. `plan.apply` instead waits for them, and orders
@@ -143,7 +149,8 @@ Job names, exactly as typed:
 | Craftsdwarfs | `make rock crafts` |
 | Still | `brew drink from plant` |
 
-Do not use "make wooden barrel"; it is a different recipe with odd requirements.
+Wooden barrels are `make barrel`; shields and training weapons are `make wooden shield`,
+`make wooden training axe` (also sword, spear).
 
 Standing order (needs a manager with an office):
 
@@ -181,6 +188,10 @@ bin/dfctl military.set_routine squad_id=SQUAD routine=constant_training   # off_
 bin/dfctl military.set_uniform squad_id=SQUAD template_id=1 weapon_subtype="battle axe"   # copy a uniform template to a squad, lock one weapon type
 bin/dfctl military.equip unit_id=UNIT item_id=ITEM                  # assign a specific item to that unit's uniform slot
 ```
+
+Soldiers collect a new uniform over the next few days; `military.squads` shows what each
+holds. The game may swap a `military.equip` pick for something better. If a soldier stays
+bare though the gear is free, `military.unassign` and `military.assign` them again.
 
 Squad orders, one per squad at a time, held until cancelled:
 
@@ -559,7 +570,7 @@ The room positions in turns 2 and 3 assume the fort spreads east of the stairs; 
 to suit your design.
 
 Turn 2 (run with `--days 0`): farm (needs soil), still, carpenter, storage, dormitory dig. A workshop
-queue holds 10 jobs. Barrels come before brewing: the starting ones are full.
+queue holds 10 jobs; `add_job` queues what fits and reports `queue=N/10`. Barrels come before brewing: the starting ones are full.
 
 ```
 plot = build.farm_plot x=X+1 y=Y-3 z=Z-1 width=3 height=3

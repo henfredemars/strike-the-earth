@@ -1,4 +1,5 @@
 local util = require('dfctl.util')
+local utils = require('utils')
 local M = {}
 
 local function squad_name(s)
@@ -11,7 +12,6 @@ local function squad_name(s)
 end
 
 local UNIFORM_CATEGORIES = { [0] = 'armor', [1] = 'helm', [2] = 'pants', [3] = 'gloves', [4] = 'shoes', [5] = 'shield', [6] = 'weapon' }
-local UNIFORM_UPDATE_FLAGS = { 'armor', 'helm', 'pants', 'gloves', 'shoes', 'shield', 'weapon' }
 
 local function uniform_summary(pos)
     local out = { slots = {}, assigned_items = {} }
@@ -57,6 +57,45 @@ local function squad_members(s)
     end
     table.sort(members, function(a, b) return (a.squad_pos or 0) < (b.squad_pos or 0) end)
     return members
+end
+
+-- Squad equipment invariants. The game holds the same fact in several places and
+-- repairs none of them, so every change here has to keep all of these true:
+--   1. plotinfo.equipment.items_assigned[TYPE] and items_unassigned[TYPE] are
+--      vectors of item ids (plain numbers, not items), sorted ascending. Keep
+--      them sorted: the game appears to search them that way.
+--   2. An id a squad position holds is in items_assigned, not items_unassigned.
+--      Otherwise the game takes it for free and gives it to a second soldier.
+--   3. An id is held by at most one position, across all squads.
+--   4. pos.equipment.assigned_items is the sorted ids of that position's
+--      uniform[slot][n].assigned.
+--   5. A vacant position holds no ids. Its uniform specs may stay.
+-- So release a position before dropping its specs: afterwards nothing says what
+-- it held. No pcall around these writes; a silent failure here broke rule 2.
+local function record(id, assigned)
+    local item = df.item.find(id)
+    if not item then return end
+    local kind = df.item_type[item:getType()]
+    local lists = df.global.plotinfo.equipment
+    local into, from = lists.items_assigned[kind], lists.items_unassigned[kind]
+    if not assigned then into, from = from, into end
+    utils.insert_sorted(into, id)
+    utils.erase_sorted(from, id)
+end
+
+-- Take back everything a squad position holds; its uniform stays.
+local function release_position(pos)
+    local eq = pos.equipment
+    local ids = {}
+    for k = 0, #eq.uniform - 1 do
+        for _, spec in ipairs(eq.uniform[k]) do
+            for _, id in ipairs(spec.assigned) do ids[#ids + 1] = id end
+            spec.assigned:resize(0)
+        end
+    end
+    for _, id in ipairs(eq.assigned_items) do ids[#ids + 1] = id end
+    eq.assigned_items:resize(0)
+    for _, id in ipairs(ids) do record(id, false) end
 end
 
 local function weapon_subtype_choices()
@@ -370,12 +409,25 @@ M["military.unassign"] = function(args, ctx)
     if not u then return nil, 'no unit with id ' .. uid end
     local prev = u.military.squad_id
     if prev == -1 or prev == nil then return { unit_id = uid, removed = false, note = 'unit was not in a squad' } end
+    local s, index = find_squad(prev), u.military.squad_position
     local ok, res = pcall(dfhack.military.removeFromSquad, uid)
+    if ok and s and index >= 0 then release_position(s.positions[index]) end
     local after = util.unit_by_id(uid)
     if not ok then return nil, 'unassign failed: ' .. tostring(res) end
     return { unit_id = uid, previous_squad_id = prev, removed = after and (after.military.squad_id == -1), squad_id = after and after.military.squad_id or nil }
 end
 
+
+-- What the squad screen raises after a change. Without the squad's own flags
+-- (under `ammo`, though they cover all gear) the game never hands anything out.
+local function request_equip(s)
+    for _, flags in ipairs({ s.ammo.update, df.global.plotinfo.equipment.update }) do
+        for _, k in ipairs({ 'weapon', 'armor', 'shoes', 'shield', 'helm', 'gloves',
+                             'ammo', 'pants', 'backpack', 'quiver', 'flask' }) do
+            flags[k] = true
+        end
+    end
+end
 
 M["military.set_uniform"] = function(args, ctx)
     local okf, errf = util.require_fort()
@@ -400,25 +452,25 @@ M["military.set_uniform"] = function(args, ctx)
             weapon_subtype = wst
         end
     end
-    local positions = {}
+    -- Like the squad screen: dress every position, vacant ones too.
+    local positions, occupied = {}, 0
     for i = 0, #s.positions - 1 do
         local pos = s.positions[i]
-        if pos.occupant >= 0 then
-            local fig = df.historical_figure.find(pos.occupant)
-            local u = fig and df.unit.find(fig.unit_id)
-            if u then positions[#positions + 1] = { pos = pos, unit = u, squad_pos = i } end
-        end
+        local fig = pos.occupant >= 0 and df.historical_figure.find(pos.occupant)
+        local u = fig and df.unit.find(fig.unit_id) or nil
+        if u then occupied = occupied + 1 end
+        positions[#positions + 1] = { pos = pos, unit = u }
     end
-    if #positions == 0 then return nil, 'squad has no occupied positions' end
+    if occupied == 0 then return nil, 'squad has no occupied positions' end
     local updated, cleared, member_ids = 0, 0, {}
+    -- all first, so gear that two soldiers were given ends up free
+    for _, p in ipairs(positions) do release_position(p.pos) end
     for _, p in ipairs(positions) do
         local eq = p.pos.equipment
         if clear then
             for k = 0, #eq.uniform - 1 do eq.uniform[k]:resize(0) end
-            eq.assigned_items:resize(0)
-            cleared = cleared + 1
+            if p.unit then cleared = cleared + 1 end
         else
-            eq.assigned_items:resize(0)
             for k = 0, #eq.uniform - 1 do eq.uniform[k]:resize(0) end
             for k = 0, #tmpl.uniform_item_types - 1 do
                 local types = tmpl.uniform_item_types[k]
@@ -449,14 +501,15 @@ M["military.set_uniform"] = function(args, ctx)
                     eq.uniform[k]:insert('#', sp)
                 end
             end
-            updated = updated + 1
+            eq.flags.whole = tmpl.flags.whole
+            if p.unit then updated = updated + 1 end
         end
-        p.unit.uniform.pickup_flags.update = true
-        member_ids[#member_ids + 1] = p.unit.id
+        if p.unit then
+            p.unit.uniform.pickup_flags.update = true
+            member_ids[#member_ids + 1] = p.unit.id
+        end
     end
-    for _, cat in ipairs(UNIFORM_UPDATE_FLAGS) do
-        pcall(function() df.global.plotinfo.equipment.update[cat] = true end)
-    end
+    request_equip(s)
     return {
         squad_id = sid, cleared = cleared, positions_updated = updated,
         template_id = tmpl and tmpl.id or nil,
@@ -498,6 +551,12 @@ M["military.equip"] = function(args, ctx)
     local desc = dfhack.items.getDescription(item, 0)
     if slot == nil then
         return nil, ('item %d (%s, type %s) has no uniform slot on unit %d; call military.set_uniform first'):format(iid, desc, tname, uid)
+    end
+    -- a vacated position holds nothing
+    for _, s2 in ipairs(fort_squads()) do
+        for j = 0, #s2.positions - 1 do
+            if s2.positions[j].occupant < 0 then release_position(s2.positions[j]) end
+        end
     end
     -- already assigned? same position+slot is idempotent; anywhere else is an error
     for _, s2 in ipairs(fort_squads()) do
@@ -553,27 +612,10 @@ M["military.equip"] = function(args, ctx)
         end
     end
     target.assigned:insert('#', iid)
-    local ins = pos.equipment.assigned_items
-    local placed = false
-    for i = 0, #ins - 1 do
-        if ins[i] > iid then ins:insert(i, iid); placed = true; break end
-    end
-    if not placed then ins:insert('#', iid) end
-    pcall(function()
-        local eqp = df.global.plotinfo.equipment
-        local va = eqp.items_assigned[tname]
-        if va then
-            local found = false
-            for i = 0, #va - 1 do if va[i].id == iid then found = true; break end end
-            if not found then va:insert('#', item) end
-        end
-        local vu = eqp.items_unassigned[tname]
-        if vu then
-            for i = #vu - 1, 0, -1 do if vu[i].id == iid then vu:erase(i) end end
-        end
-    end)
-    local cat = UNIFORM_CATEGORIES[slot] or 'weapon'
-    pcall(function() df.global.plotinfo.equipment.update[cat] = true end)
+    utils.insert_sorted(pos.equipment.assigned_items, iid)
+    for _, old in ipairs(removed) do record(old, false) end
+    record(iid, true)
+    request_equip(s)
     u.uniform.pickup_flags.update = true
     local assigned = {}
     for z = 0, #target.assigned - 1 do assigned[#assigned + 1] = target.assigned[z] end
@@ -672,7 +714,7 @@ M._meta = {
     ["military.squad_create"] = { read = false, description = "Create a squad from an available militia assignment", params = { "name" } },
     ["military.assign"] = { read = false, description = "Assign a unit to a squad", params = { "unit_id", "squad_id", "squad_pos" } },
     ["military.unassign"] = { read = false, description = "Remove a unit from its squad", params = { "unit_id" } },
-    ["military.assign_barracks"] = { read = false, description = "Assign a squad to a Barracks zone via DFHack updateRoomAssignments, with sleep/train/indiv_eq/squad_eq flags", params = { "squad_id", "building_id", "sleep=false", "train=true", "indiv_eq=false", "squad_eq=false" } },
+    ["military.assign_barracks"] = { read = false, description = "Assign a squad to a Barracks zone via DFHack updateRoomAssignments, with sleep/train/indiv_eq/squad_eq flags", params = { "squad_id", "building_id", "sleep=false", "train=true", "indiv_eq=false", "squad_eq=false", "zone_id" } },
     ["military.set_routine"] = { read = false, description = "Set a squad's active routine index: 0 Off Duty, 1 Staggered Training, 2 Constant Training, 3 Ready (aliases accepted)", params = { "squad_id", "routine" } },
     ["military.set_uniform"] = { read = false, description = "Assign an entity uniform template to every occupied position of a squad (copying its per-slot specs and triggering equipment update), optionally locking the weapon slot to one weapon type by name or subtype; clear=true empties the squad uniform. Use military.equip to issue specific items.", params = { "squad_id", "template", "template_id", "weapon_subtype", "clear=false" } },
     ["military.equip"] = { read = false, description = "Assign a specific owned item to a squad member's uniform slot (player-equivalent uniform item assignment); validates the squad uniform spec, item type/subtype, and that the item is not forbidden/trader/in a job/held elsewhere. replace=true clears the slot's existing assigned items first (gear upgrade). Returns before/after assigned ids and removed ids.", params = { "unit_id", "item_id", "replace=false" } },

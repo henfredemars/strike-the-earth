@@ -167,6 +167,48 @@ local function patch_known_defs(b, defs)
     end
 end
 
+-- The game's "make wooden shield / training axe" tasks. DFHack's table has only
+-- adventure-mode reactions of the same names, which need an edged tool.
+local function carpenter_arms_defs(b)
+    if b:getType() ~= df.building_type.Workshop
+        or b:getSubtype() ~= df.workshop_type.Carpenters then
+        return {}
+    end
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    local raws = df.global.world.raws.itemdefs
+    local log = { item_type = df.item_type.WOOD, quantity = 1,
+        vector_id = df.job_item_vector_id.WOOD }
+    local defs = {}
+    local function add(job_type, subtype, name)
+        defs[#defs + 1] = { name = 'make wooden ' .. name, items = { log },
+            job_fields = { job_type = job_type, item_subtype = subtype,
+                material_category = { wood = true } } }
+    end
+    for _, sub in ipairs(civ.resources.shield_type) do
+        add(df.job_type.MakeShield, sub, raws.shields[sub].name)
+    end
+    for _, sub in ipairs(civ.resources.training_weapon_type) do
+        add(df.job_type.MakeWeapon, sub, raws.weapons[sub].name)
+    end
+    return defs
+end
+
+local find_raw_reaction   -- defined with the other reaction helpers below
+
+-- DFHack lists every reaction for a building, including ones this fort's menu
+-- never shows (adventure-mode crafting, other civilizations' instruments).
+local function drop_unpermitted_reactions(defs)
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    local permitted = {}
+    for _, i in ipairs(civ.entity_raw.workshops.permitted_reaction_id) do permitted[i] = true end
+    local out = {}
+    for _, d in pairs(defs) do
+        local reaction = find_raw_reaction(d.job_fields.reaction_name)
+        if not reaction or permitted[reaction.index] then out[#out + 1] = d end
+    end
+    return out
+end
+
 local function job_defs_for(b)
     local ok, defs = pcall(function()
         return require('dfhack.workshops').getJobs(b:getType(), b:getSubtype(), b:getCustomType())
@@ -174,6 +216,10 @@ local function job_defs_for(b)
     if not ok then return nil, 'cannot load workshop job definitions: ' .. tostring(defs) end
     if not defs then return nil, 'no job definitions for this building type' end
     patch_known_defs(b, defs)
+    defs = drop_unpermitted_reactions(defs)
+    for _, d in ipairs(carpenter_arms_defs(b)) do
+        defs[#defs + 1] = d
+    end
     for _, d in ipairs(craft_special_defs(b)) do
         defs[#defs + 1] = d
     end
@@ -298,7 +344,7 @@ local function contained_reagent_indices(raw_reaction)
     return out
 end
 
-local function find_raw_reaction(code)
+function find_raw_reaction(code)
     if not code or code == '' then return nil end
     local ok, r = pcall(function()
         local reactions = df.global.world.raws.reactions
@@ -723,9 +769,11 @@ M["workshop.add_job"] = function(args, ctx)
         table.sort(names)
         return nil, ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
     end
-    if #b.jobs + count > 10 then
-        return nil, ('workshop queue has %d/10 jobs; cannot add %d more'):format(#b.jobs, count)
-    end
+    -- A queue holds 10. Add what fits and say how many did not.
+    local room = 10 - #b.jobs
+    if room <= 0 then return nil, 'workshop queue is full (10/10); nothing added' end
+    local not_added = count > room and count - room or nil
+    count = math.min(count, room)
     local preflight = preflight_def(def, { exclude_trader = exclude_trader })
     preflight.workshop_reachable = workshop_reachable(b)
     for _, w in ipairs(preflight.warnings) do ctx.warn(w) end
@@ -758,6 +806,8 @@ M["workshop.add_job"] = function(args, ctx)
         job_type = def_job_type_name(def),
         key = key,
         added = #created,
+        not_added = not_added,
+        queue = #b.jobs .. '/10',
         jobs = created,
         preflight = preflight,
         revealed = (bx and bz) and util.auto_reveal(args, { x = bx, y = by, z = bz }) or nil,
@@ -799,8 +849,8 @@ end
 
 M._meta = {
     ["workshop.list_jobs"] = { read = true, description = "List jobs available at a workshop/furnace with their required item filters; optional filter substring matches job name/type", params = { "building_id", "filter" } },
-    ["workshop.add_job"] = { read = false, description = "Queue a job at a specific workshop/furnace using DFHack's native recipe filters; returns a material preflight and warns when no candidate items exist; exclude_trader defaults true", params = { "building_id", "job", "count", "exclude_trader" } },
-    ["workshop.preflight"] = { read = true, description = "Check whether a workshop job's required item filters have matching available items before queueing; trader-flagged items are excluded by default (exclude_trader=false to include)", params = { "building_id", "job", "exclude_trader" } },
+    ["workshop.add_job"] = { read = false, description = "Queue a job at a specific workshop/furnace using DFHack's native recipe filters; returns a material preflight and warns when no candidate items exist; exclude_trader defaults true; adds as many of count as the 10-job queue holds (queue, not_added)", params = { "building_id", "job", "count", "exclude_trader", "name", "owned_only" } },
+    ["workshop.preflight"] = { read = true, description = "Check whether a workshop job's required item filters have matching available items before queueing; trader-flagged items are excluded by default (exclude_trader=false to include)", params = { "building_id", "job", "exclude_trader", "name", "owned_only" } },
 }
 
 return M

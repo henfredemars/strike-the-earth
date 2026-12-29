@@ -274,7 +274,7 @@ M._meta = {
     ["test.set_stack"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how many an item stack holds", params = { "id", "size" } },
     ["test.set_bookkeeper"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: set how far the bookkeeper's counting has got", params = { "precision" } },
     ["test.move_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: put an item on any tile", params = { "id", "x", "y", "z" } },
-    ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count" } },
+    ["test.create_item"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: create items with DFHack createitem", params = { "item", "material", "count", "subtype" } },
     ["test.command"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: run an allowlisted DFHack cheat command", params = { "command", "args" } },
     ["test.finish_building"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: attach new materials to a pending building and complete it", params = { "id" } },
     ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending petition: kind=residency (default), temple or guildhall", params = { "kind" } },

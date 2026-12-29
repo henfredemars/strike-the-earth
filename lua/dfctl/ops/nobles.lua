@@ -516,8 +516,8 @@ M._meta = {
     ['nobles.room_sheet_ui'] = { read = false, description = 'Open a citizen Rooms tab (nobles.rooms_ui does this, reads it and closes it)', params = { 'unit_id' } },
     ['nobles.room_sheet_read_ui'] = { read = false, description = 'Read the open Rooms tab and close it (part of nobles.rooms_ui)', params = {} },
     ["nobles.list"] = { read = true, description = "List entity positions/assignments and holders", params = { "vacant_only" } },
-    ["nobles.assign"] = { read = false, description = "Appoint a citizen to a noble/administrator position (e.g. MANAGER, BOOKKEEPER, BROKER)", params = { "position", "unit_id" } },
-    ["nobles.vacate"] = { read = false, description = "Vacate a noble/administrator position", params = { "position", "assignment_id" } },
+    ["nobles.assign"] = { read = false, description = "Appoint a citizen to a noble/administrator position (e.g. MANAGER, BOOKKEEPER, BROKER)", params = { "position", "unit_id", "position_code" } },
+    ["nobles.vacate"] = { read = false, description = "Vacate a noble/administrator position", params = { "position", "assignment_id", "position_code" } },
     ["nobles.manager_status"] = { read = true, description = "Preflight manager readiness: assignment, office zone, table+chair, reachability, cooldown and order validation counts" },
 }
 

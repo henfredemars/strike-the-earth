@@ -59,6 +59,15 @@ if op.test_only and not test_mode then
     return
 end
 
+-- An argument the operation does not read would be ignored without a word
+-- (citizens_only= once listed citizens only), so refuse it before anything runs.
+local unknown = registry.unknown_args(op, req.args or {})
+if #unknown > 0 then
+    finish({ ok = false, op = opname, error = ('unknown argument: %s (%s takes: %s)'):format(
+        table.concat(unknown, ', '), opname, #(op.params or {}) > 0 and table.concat(op.params, ', ') or 'none') })
+    return
+end
+
 local ctx = {
     id = id,
     op = opname,

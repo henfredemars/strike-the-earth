@@ -89,37 +89,6 @@ local function farm_crops(b)
     return crops, ids
 end
 
-local function find_plant(name)
-    local plants = df.global.world.raws.plants.all
-    local want = tostring(name or ''):lower():gsub('_', ' ')
-    if want == '' then return nil, 'crop name is required' end
-    for i = 0, #plants - 1 do
-        local p = plants[i]
-        local fields = {
-            tostring(p.id or ''):lower():gsub('_', ' '),
-            tostring(p.name or ''):lower(),
-            tostring(p.name_plural or ''):lower(),
-        }
-        for _, f in ipairs(fields) do
-            if f == want then return i, p end
-        end
-    end
-    local matches = {}
-    for i = 0, #plants - 1 do
-        local p = plants[i]
-        local id = tostring(p.id or ''):lower()
-        local nm = tostring(p.name or ''):lower()
-        if id:find(want, 1, true) or nm:find(want, 1, true) then
-            matches[#matches + 1] = string.format('%s (#%d)', tostring(p.name or p.id), i)
-            if #matches >= 8 then break end
-        end
-    end
-    if #matches > 0 then
-        return nil, 'crop name ambiguous or not exact: ' .. tostring(name) .. '; matches: ' .. table.concat(matches, ', ')
-    end
-    return nil, 'unknown crop/plant: ' .. tostring(name)
-end
-
 local function building_brief(b)
     local name = nil
     pcall(function() name = b:getName() end)
@@ -459,6 +428,15 @@ M["build.farm_plot"] = function(args, ctx)
     local height; height, e = util.integer(args.height or 3, 'height', { min = 1, max = 10 }); if not height then return nil, e end
     local okreach, rerr = check_placement(args, ctx, pos, width, height)
     if not okreach then return nil, rerr end
+    local site = util.farm_site(pos.x, pos.y, pos.z, width, height)
+    local plant_idx, plant
+    if args.crop then
+        plant_idx, plant = util.find_plant(args.crop)
+        if not plant_idx then return nil, plant end
+        if not util.crop_grows(plant, site) then
+            return nil, ('%s cannot grow there: %s'):format(plant.name, util.farm_advice(site))
+        end
+    end
     local fields = {
         room = { x = pos.x, y = pos.y, width = width, height = height, extents = util.make_extents(width, height) },
     }
@@ -467,16 +445,17 @@ M["build.farm_plot"] = function(args, ctx)
         pos = pos, width = width, height = height, fields = fields,
     })
     if not bld then return nil, err end
-    local out = building_brief(bld)
-    if args.crop then
-        local idx, perr = find_plant(args.crop)
-        if not idx then
-            pcall(dfhack.buildings.deconstruct, bld)
-            return nil, perr
+    if plant_idx then
+        for season = 0, 3 do
+            if util.crop_grows(plant, site, season) then bld.plant_id[season] = plant_idx end
         end
-        for season = 0, 3 do pcall(function() bld.plant_id[season] = idx end) end
-        out = building_brief(bld)
     end
+    if not next(site) then
+        ctx.warn('nothing can be planted on this plot: it needs soil or muddy floor')
+    elseif #util.farm_crops_at(site).with_seeds == 0 then
+        ctx.warn('nothing in stock can be planted here: ' .. util.farm_advice(site))
+    end
+    local out = building_brief(bld)
     reveal_building(args, bld, out)
     return out
 end
@@ -755,22 +734,33 @@ M["build.farm_set_crop"] = function(args, ctx)
             seasons = { n }
         end
     end
-    local plant_idx = nil
     if args.crop == nil then
         return nil, 'crop is required (plant id/name, or "none" to clear)'
     end
-    if tostring(args.crop):lower() == 'none' or tostring(args.crop):lower() == 'clear' then
-        plant_idx = -1
-    else
-        local perr
-        plant_idx, perr = find_plant(args.crop)
-        if not plant_idx then return nil, perr end
+    local plant_idx, plant, skipped = -1, nil, {}
+    local names = { 'spring', 'summer', 'autumn', 'winter' }
+    if tostring(args.crop):lower() ~= 'none' and tostring(args.crop):lower() ~= 'clear' then
+        plant_idx, plant = util.find_plant(args.crop)
+        if not plant_idx then return nil, plant end
+        -- only what the game's own menu would offer
+        local site = util.farm_site(b.x1, b.y1, b.z, b.x2 - b.x1 + 1, b.y2 - b.y1 + 1)
+        if not util.crop_grows(plant, site) then
+            return nil, ('%s cannot grow on plot %d: %s'):format(plant.name, id, util.farm_advice(site))
+        end
+        local allowed = {}
+        for _, season in ipairs(seasons) do
+            if util.crop_grows(plant, site, season) then allowed[#allowed + 1] = season
+            else skipped[#skipped + 1] = names[season + 1] end
+        end
+        if #allowed == 0 then
+            return nil, ('%s is not planted in %s'):format(plant.name, table.concat(skipped, ', '))
+        end
+        seasons = allowed
     end
     for _, season in ipairs(seasons) do
         b.plant_id[season] = plant_idx
     end
     local crops, ids = farm_crops(b)
-    local names = { 'spring', 'summer', 'autumn', 'winter' }
     local out = {
         id = id, crop = plant_idx >= 0 and plant_name(plant_idx) or nil,
         seasons = seasons, season_names = (function()
@@ -780,6 +770,7 @@ M["build.farm_set_crop"] = function(args, ctx)
         end)(),
         crops_by_season = { spring = crops[1], summer = crops[2], autumn = crops[3], winter = crops[4] },
         plant_ids = ids,
+        not_in_season = #skipped > 0 and skipped or nil,
     }
     reveal_building(args, b, out)
     return out
@@ -834,18 +825,18 @@ M["build.remove"] = function(args, ctx)
 end
 
 M._meta = {
-    ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing a builder. Like every build placement, refused unless its materials are free", params = { "type", "x", "y", "z", "width=3", "height=3" } },
-    ["build.farm_plot"] = { read = false, description = "Place a farm plot rectangle; optional crop sets all seasons (e.g. \"plump helmet\")", params = { "x", "y", "z", "width=3", "height=3", "crop" } },
-    ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5" } },
+    ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing a builder. Like every build placement, refused unless its materials are free", params = { "type", "x", "y", "z", "width=3", "height=3", "allow_unreachable" } },
+    ["build.farm_plot"] = { read = false, description = "Place a farm plot rectangle; optional crop sets all seasons (e.g. \"plump helmet\")", params = { "x", "y", "z", "width=3", "height=3", "crop", "allow_unreachable" } },
+    ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5", "allow_unreachable" } },
     ["build.farm_set_crop"] = { read = false, description = "Set a farm plot's crop for all seasons or one season (spring/summer/autumn/winter; crop=\"none\" clears)", params = { "id", "crop", "season=all" } },
     ["build.lock_door"] = { read = false, description = "Instantly lock/unlock a door or hatch (no dwarf needed); lock closes the door; returns before/after lock state", params = { "id", "locked=true" } },
     ["build.rename"] = { read = false, description = "Rename a building (e.g. name levers and drawbridges clearly)", params = { "id", "name" } },
-    ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up" } },
-    ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name" } },
+    ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up", "allow_unreachable" } },
+    ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name", "allow_unreachable" } },
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
-    ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id" } },
-    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind)", params = { "type", "x", "y", "z" } },
-    ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z" } },
+    ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id", "lever", "target" } },
+    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind)", params = { "type", "x", "y", "z", "allow_unreachable" } },
+    ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z", "kind", "allow_unreachable" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
     ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },
 }

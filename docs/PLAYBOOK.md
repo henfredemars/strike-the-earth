@@ -18,6 +18,8 @@ where possible.
 ## Start
 
 - Deconstruct the wagon early (`build.remove id=0`) for wood.
+- The fort's biome label does not hold for every tile. Check the ground takes the
+  crop (`world.find_spot crop=`) before building a surface farm.
 - Farm plots start with no crop, and `crop=` on `build.farm_plot` does not stick
   to an unbuilt plot. Set every season (`build.farm_set_crop`) after
   the plot is built, then read it back with `build.list type=FarmPlot`. Planting
@@ -61,8 +63,8 @@ where possible.
   table is in the skill's `reference/troubleshooting.md`.
 - Each workshop does one job at a time and queues at most 10. For more output,
   add workshops.
-- Carpenters have `make barrel`. "make wooden barrel" is another recipe that
-  needs edged plant wood; don't use it.
+- Carpenters have `make barrel`. The "make wooden X" crafting reactions in the raws
+  are adventure-mode only; fort shields and training weapons are ordinary jobs.
 - Keep one or two general haulers (`HAUL_*`), or construction jobs sit unclaimed.
 - `units.apply_preset replace=true` wipes other labors. Keep
   `BUILD_CONSTRUCTION` on civilians.
