@@ -1,8 +1,10 @@
 -- Designs drawn as text: check one for faults, then dig and build it in stages.
 local util = require('dfctl.util')
+local utils = require('utils')
 local M = {}
 
 local STAIRS = { ['>'] = 'downstair', ['<'] = 'upstair', ['X'] = 'updownstair' }
+local SHELL = { W = 'Wall', F = 'Fortification' }
 local FURNITURE = { B = 'Bed', D = 'Door', A = 'Table', C = 'Chair', N = 'Cabinet', O = 'Box', K = 'Coffin' }
 -- what world.map draws for ground that is left alone
 local KEEP = { ['#'] = true, [' '] = true, ['?'] = true, ['-'] = true, ['"'] = true, ['T'] = true,
@@ -33,8 +35,10 @@ end
 
 ---------------------------------------------------------------- the drawing
 
+-- By world and site: the save folder's name changes as the game rotates autosaves.
 local function fort_prefix()
-    return ('%s-%d-'):format(dfhack.world.ReadWorldFolder(), df.global.plotinfo.site_id)
+    local world = util.translate_name(df.global.world.world_data.name)
+    return ('%s-%d-'):format((world:gsub('[^%w]+', '_')), df.global.plotinfo.site_id)
 end
 
 local function path_for(name) return PLAN_DIR .. '/' .. fort_prefix() .. name .. '.json' end
@@ -83,6 +87,7 @@ local function bedroom(tiles, bed)
             local nx, ny = x + d[1], y + d[2]
             local t = tiles[key(nx, ny)]
             if t and t.ch == 'D' then door = true
+            elseif t and SHELL[t.ch] then -- a wall of the room
             elseif t and not seen[key(nx, ny)] then
                 seen[key(nx, ny)] = true
                 queue[#queue + 1] = { nx, ny }
@@ -103,7 +108,7 @@ local function parse(plan, problems)
             local x, y = plan.x + i - 1, plan.y + j - 1
             if not KEEP[ch] then
                 local t = { x = x, y = y, ch = ch }
-                if ch == '.' or ch == '^' or STAIRS[ch] then
+                if ch == '.' or ch == '^' or STAIRS[ch] or SHELL[ch] then
                 elseif FURNITURE[ch] then
                     singles[#singles + 1] = { type = FURNITURE[ch], x = x, y = y }
                 elseif ch == 'M' or ch:match('[1-4]') then
@@ -196,6 +201,33 @@ local function building_at(x, y, z)
     return b
 end
 
+-- Rock that can be smoothed where it stands; soil and built walls can't.
+local function smoothable(x, y, z)
+    local m = df.tiletype.attrs[dfhack.maps.getTileType(x, y, z)].material
+    local t = df.tiletype_material
+    return m == t.STONE or m == t.MINERAL or m == t.FEATURE or m == t.LAVA_STONE or m == t.FROZEN_LIQUID
+end
+
+-- What a wall (W) or fortification (F) tile needs next: nil when it is there,
+-- else 'dig', 'smooth', 'carve', 'build' or 'unseen'.
+local function shell_step(t, z)
+    local g = ground(t.x, t.y, z)
+    if g == 'unknown' then return 'unseen' end
+    if g == 'rock' then
+        local tt = dfhack.maps.getTileType(t.x, t.y, z)
+        local attrs = df.tiletype.attrs[tt]
+        local slit = df.tiletype_shape[attrs.shape] == 'FORTIFICATION'
+        if t.ch == 'W' then
+            if not slit then return nil end
+            return 'blocked'
+        end
+        if slit then return nil end
+        if attrs.special == df.tiletype_special.SMOOTH then return 'carve' end
+        return smoothable(t.x, t.y, z) and 'smooth' or 'dig'
+    end
+    return 'build'
+end
+
 -- Is the drawn thing already there?
 local function existing(item, z)
     local b = building_at(item.x, item.y, z)
@@ -213,23 +245,30 @@ local function inspect(plan, problems, notes, tiles, order, items)
         local g = ground(t.x, t.y, z)
         t.ground = g
         local where = at(t.x, t.y)
-        if (g == 'floor' or g == 'boulder') and ground(t.x, t.y, z + 1) == 'open' then roofless[#roofless + 1] = where end
+        if not SHELL[t.ch] and (g == 'floor' or g == 'boulder') and ground(t.x, t.y, z + 1) == 'open' then roofless[#roofless + 1] = where end
         local function fault(why) bad[why] = bad[why] or {}; table.insert(bad[why], where) end
         if g == 'off' then fault('outside the map')
         elseif g == 'water' or g == 'magma' then fault(g .. ' in the way')
         elseif g == 'open' then fault('no ground to stand on')
         elseif g == 'tree' then fault('a tree stands here: designate.trees first')
+        elseif SHELL[t.ch] and g == 'root' then fault('tree roots where a wall goes: fell the tree first')
+        elseif SHELL[t.ch] then
+            local b = building_at(t.x, t.y, z)
+            if b and b:getType() ~= df.building_type.Construction then
+                fault(('a %s stands where a wall goes'):format(tostring(df.building_type[b:getType()])))
+            elseif shell_step(t, z) == 'blocked' then fault('a fortification stands where W wants a wall')
+            end
         elseif t.ch == '^' and (g == 'rock' or g == 'unknown') then fault('^ only keeps a ramp that is already there; ramps are not dug from a drawing')
         elseif g == 'root' then fault(('tree roots, which narrow the space: fell the trees above (designate.trees near each, with count=4: z=%d)'):format(z + 1))
         end
-        local dig = t.ch ~= '^' and (g == 'rock' or g == 'unknown' or (STAIRS[t.ch] and g == 'floor'))
+        local dig = t.ch ~= '^' and not SHELL[t.ch] and (g == 'rock' or g == 'unknown' or (STAIRS[t.ch] and g == 'floor'))
         t.dig = dig
         if dig then
             to_dig = to_dig + 1
             local above = ground(t.x, t.y, z + 1)
             if above == 'open' then sky[#sky + 1] = where end
         end
-        if g == 'rock' or g == 'unknown' then
+        if not SHELL[t.ch] and (g == 'rock' or g == 'unknown') then
             for _, d in ipairs(AROUND) do
                 local x, y = t.x + d[1], t.y + d[2]
                 local n = ground(x, y, z)   -- already open, whether or not the drawing covers it
@@ -297,6 +336,7 @@ local function seal(plan, problems, tiles, items)
             local nx, ny = x + d[1], y + d[2]
             local k = key(nx, ny)
             if not seen[k] and not blocked[k] then
+                if tiles[k] and SHELL[tiles[k].ch] then goto next_tile end
                 local walk = tiles[k] ~= nil
                 if not walk then
                     local n = ground(nx, ny, z)
@@ -304,6 +344,7 @@ local function seal(plan, problems, tiles, items)
                 end
                 if walk then seen[k] = true; queue[#queue + 1] = { nx, ny } end
             end
+            ::next_tile::
         end
     end
     if #leaks > 0 then
@@ -323,7 +364,7 @@ local function wagon(plan, problems, tiles, items)
     local function passable(x, y)
         local k = key(x, y)
         local t = tiles[k]
-        if solid[k] or (t and STAIRS[t.ch]) then return false end
+        if solid[k] or (t and (STAIRS[t.ch] or SHELL[t.ch])) then return false end
         local g = ground(x, y, z)
         if g == 'root' or g == 'water' or g == 'magma' or g == 'open' or g == 'tree' or g == 'off' then return false end
         if t then return true end
@@ -363,12 +404,91 @@ local function wagon(plan, problems, tiles, items)
     problems[#problems + 1] = ('no 3-wide wagon route from the depot to open ground on this level; the furthest a wagon gets is %s'):format(at(far[1], far[2]))
 end
 
+-- Would the finished walls shut anyone in? Looks around each wall still to go up for
+-- a space with no stair, no ramp and no end: this level only.
+local function enclosed(plan, problems, tiles, order)
+    local z = plan.z
+    local function open(x, y)
+        local t = tiles[key(x, y)]
+        if t then
+            if SHELL[t.ch] then return false end
+            return true, STAIRS[t.ch] ~= nil
+        end
+        local g = ground(x, y, z)
+        local way = g == 'stair' or g == 'ramp'
+        return way or g == 'floor' or g == 'boulder', way
+    end
+    local seen, shut = {}, {}
+    for _, w in ipairs(order) do
+        if SHELL[w.ch] and shell_step(w, z) then
+            for _, d in ipairs(AROUND) do
+                local sx, sy = w.x + d[1], w.y + d[2]
+                if open(sx, sy) and not seen[key(sx, sy)] then
+                    local queue, head, out = { { sx, sy } }, 1, false
+                    seen[key(sx, sy)] = queue
+                    while head <= #queue and not out do
+                        local x, y = queue[head][1], queue[head][2]
+                        head = head + 1
+                        local _, way = open(x, y)
+                        out = way or #queue > 3000
+                        for _, n in ipairs(AROUND) do
+                            local nx, ny = x + n[1], y + n[2]
+                            local k = key(nx, ny)
+                            if open(nx, ny) then
+                                -- joined to an area already searched: that one's answer stands
+                                if seen[k] and seen[k] ~= queue then out = true
+                                elseif not seen[k] then seen[k] = queue; queue[#queue + 1] = { nx, ny } end
+                            end
+                        end
+                    end
+                    if not out then shut[#shut + 1] = at(sx, sy) end
+                end
+            end
+        end
+    end
+    if #shut > 0 then
+        problems[#problems + 1] = ('walls would close in a space with no way out, which can trap the builder: at %s (leave a gap, a door (D) or stairs; force=true if meant)'):format(some(shut))
+    end
+end
+
+-- Digging that no open ground leads to is never done.
+local function cut_off(plan, notes, tiles, order)
+    local z, seen, lost = plan.z, {}, {}
+    for _, first in ipairs(order) do
+        if first.dig and not seen[key(first.x, first.y)] then
+            local queue, head, led = { first }, 1, false
+            seen[key(first.x, first.y)] = true
+            while head <= #queue do
+                local t = queue[head]
+                head = head + 1
+                led = led or STAIRS[t.ch] ~= nil
+                for _, d in ipairs(AROUND) do
+                    local x, y = t.x + d[1], t.y + d[2]
+                    local n = tiles[key(x, y)]
+                    if n and n.dig then
+                        if not seen[key(x, y)] then seen[key(x, y)] = true; queue[#queue + 1] = n end
+                    else
+                        local g = ground(x, y, z)
+                        led = led or g == 'floor' or g == 'ramp' or g == 'stair' or g == 'boulder'
+                    end
+                end
+            end
+            if not led then lost[#lost + 1] = at(first.x, first.y) end
+        end
+    end
+    if #lost > 0 then
+        notes[#notes + 1] = 'nothing open leads to the digging at ' .. some(lost) .. ': unless stairs reach it from another level, add a way in'
+    end
+end
+
 local function examine(plan)
     local problems, notes = {}, {}
     local tiles, order, items, links = parse(plan, problems)
     local to_dig = inspect(plan, problems, notes, tiles, order, items)
     seal(plan, problems, tiles, items)
     wagon(plan, problems, tiles, items)
+    enclosed(plan, problems, tiles, order)
+    cut_off(plan, notes, tiles, order)
     local unbuilt, unlinked = 0, 0
     for _, it in ipairs(items) do
         local b = existing(it, plan.z)
@@ -385,12 +505,16 @@ local function examine(plan)
         end
         if not l.done then unlinked = unlinked + 1 end
     end
+    local walls = 0
+    for _, t in ipairs(order) do
+        if SHELL[t.ch] and shell_step(t, plan.z) then walls = walls + 1 end
+    end
     local furniture = {}
     for _, it in ipairs(items) do
         if MAKE[it.type] and not it.building then furniture[it.type] = (furniture[it.type] or 0) + 1 end
     end
     local report = { name = plan.name, problems = problems, notes = notes, to_dig = to_dig,
-        unbuilt = unbuilt, unlinked = unlinked, mechanisms_needed = 2 * unlinked,
+        unbuilt = unbuilt, unlinked = unlinked, walls_left = walls > 0 and walls or nil, mechanisms_needed = 2 * unlinked,
         furniture = next(furniture) and furniture or nil }
     for _, it in ipairs(items) do
         if it.type == 'Lever' and not it.building then report.mechanisms_needed = report.mechanisms_needed + 1 end
@@ -594,6 +718,69 @@ M["plan.apply"] = function(args, ctx)
     mark()
 
     local build = require('dfctl.ops.build')
+
+    -- Walls and fortifications come after the digging, so nobody is walled off from it.
+    local digging = waiting['tiles still to be dug'] ~= nil
+    local walled = 0
+    local function job_at(x, y)
+        for _, job in utils.listpairs(df.global.world.jobs.list) do
+            if job.pos.x == x and job.pos.y == y and job.pos.z == z then return true end
+        end
+    end
+    local function order_mark(t, mode)
+        local flags = dfhack.maps.getTileFlags(t.x, t.y, z)
+        local set = mode == 'mine' and flags.dig ~= df.tile_dig_designation.No or mode ~= 'mine' and flags.smooth ~= 0
+        if set or job_at(t.x, t.y) then return true end
+        local _, err = designate({ x1 = t.x, y1 = t.y, z1 = z, x2 = t.x, y2 = t.y, z2 = z,
+            mode = mode, check_reachability = false }, ctx)
+        if err then wait(err) else marked = marked + 1 end
+        return not err
+    end
+    for _, t in ipairs(order) do
+        if SHELL[t.ch] then
+            local step = shell_step(t, z)
+            local name = SHELL[t.ch]:lower()
+            local b = building_at(t.x, t.y, z)
+            if not step then -- there already
+            elseif b then
+                local job = #b.jobs > 0 and b.jobs[0]
+                wait(planned(b) and (name .. ' placed, waiting for material')
+                    or job and job.flags.suspend and ('%s is suspended (something in the way?): jobs.suspend id=%d suspended=false'):format(name, job.id)
+                    or (name .. ' placed, not yet built'))
+            elseif digging then wait(name .. ' waits for the digging')
+            elseif step == 'unseen' then wait(name .. ' waits: its tile is not discovered yet')
+            elseif step == 'blocked' then wait(name .. ': a fortification stands there')
+            elseif step == 'smooth' then
+                order_mark(t, 'smooth')
+                wait('stone being smoothed for a fortification')
+            elseif step == 'carve' then
+                order_mark(t, 'fortification')
+                wait('fortification being carved')
+            elseif step == 'dig' then
+                -- soil can't be carved: dig it out, then build. Once only, unless asked again.
+                plan.dug = plan.dug or {}
+                if not (auto and plan.dug[key(t.x, t.y)]) and order_mark(t, 'mine') then
+                    plan.dug[key(t.x, t.y)] = true
+                    save(plan)
+                end
+                wait('soil being dug out for a fortification')
+            elseif ground(t.x, t.y, z) ~= 'floor' and ground(t.x, t.y, z) ~= 'boulder' then
+                wait(name .. ' waits for its floor to be clear')
+            else
+                ctx.will_wait = true
+                local result, err = build['build.construction']({ type = SHELL[t.ch], x = t.x, y = t.y, z = z,
+                    auto_reveal = false }, ctx)
+                ctx.will_wait = nil
+                if result then
+                    walled = walled + 1
+                    plan_it(result.id)
+                    wait(name .. ' placed, not yet built')
+                else
+                    wait(name .. ': ' .. tostring(err))
+                end
+            end
+        end
+    end
     local placed, zoned = 0, 0
     ctx.will_wait = true   -- buildingplan holds each placement until its items exist
     for _, it in ipairs(items) do
@@ -688,7 +875,7 @@ M["plan.apply"] = function(args, ctx)
     local list = {}
     for why, n in pairs(waiting) do list[#list + 1] = n > 1 and ('%s (%d)'):format(why, n) or why end
     table.sort(list)
-    return { name = plan.name, marked = marked, placed = placed, links_queued = queued,
+    return { name = plan.name, marked = marked, placed = placed + walled, links_queued = queued,
         zoned = zoned, ordered = next(ordered) and ordered or nil,
         waiting = list, done = #list == 0, problems = report.problems,
         next = #list > 0 and ('after time has passed: plan.apply name=' .. plan.name) or nil }

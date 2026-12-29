@@ -1047,6 +1047,38 @@ def test_caged_animal_release():
         call("build.remove", {"id": cage})
 
 
+def test_plan_walls():
+    """W and F are checked and built from a drawing; walls that would shut someone in are faulted."""
+    stock_materials()
+    x, y = find_spot(7, 7)
+    z = ov_z()
+
+    def check(rows):
+        return call("plan.check", {"name": "t-walls", "x": x, "y": y, "z": z, "rows": rows})["data"]
+
+    ring = ["#######", "#WWWWW#", "#W...W#", "#W...W#", "#W...W#", "#WWFWW#", "#######"]
+    shut = check(ring)
+    assert any("no way out" in p for p in shut["problems"]), shut
+    assert shut["walls_left"] == 16, shut
+    call("plan.apply", {"name": "t-walls", "x": x, "y": y, "z": z, "rows": ring}, expect_ok=False)
+    for gap in (["#######", "#WWWWW#", "#W...W#", "#W...W#", "#W...W#", "#WW.WW#", "#######"],
+                ["#######", "#WWWWW#", "#W...W#", "#W.>.W#", "#W...W#", "#WWFWW#", "#######"]):
+        open_ = check(gap)
+        assert not any("no way out" in p for p in open_["problems"]), open_
+    try:
+        made = call("plan.apply", {"name": "t-walls", "x": x, "y": y, "z": z, "rows": ["#W", "#F"]})["data"]
+        assert made["placed"] == 2 and not made["done"], made
+        assert "t-walls" in [p["name"] for p in call("plan.list")["data"]["plans"]]
+        assert "autosave" not in lua_line(
+            "for _,f in ipairs(dfhack.filesystem.listdir('/opt/df-run/plans')) do "
+            "if f:find('t%-walls') then print((f:gsub(' ', '_'))) end end")
+    finally:
+        for b in call("build.list", {"type": "Construction"})["data"]["buildings"]:
+            if b["pos"]["x"] == x + 1 and b["pos"]["y"] in (y, y + 1):
+                call("build.remove", {"id": b["id"]})
+        call("plan.drop", {"name": "t-walls"})
+
+
 def test_glass_husbandry_archery():
     """Glass, animal and archery jobs are listed; their orders and zones are set and refused as they should be."""
     stock_materials()
@@ -1799,7 +1831,7 @@ def solid_origin(width, height):
                 rows = ["." * width] * height
                 r = call("plan.check", {"name": "probe", "x": x - 1, "y": y - 1, "z": z - dz,
                                         "rows": ["." * (width + 2)] * (height + 2)})["data"]
-                if not r["problems"] and not r["notes"] and r["to_dig"] == (width + 2) * (height + 2):
+                if not r["problems"] and not [n for n in r["notes"] if "nothing open leads" not in n] and r["to_dig"] == (width + 2) * (height + 2):
                     return x, y, z - dz
     raise AssertionError("no solid rock found")
 
@@ -2640,6 +2672,7 @@ def main() -> int:
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
         ("caged animals", test_caged_animal_release),
+        ("plan walls", test_plan_walls),
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),
         ("agent note", test_agent_note),

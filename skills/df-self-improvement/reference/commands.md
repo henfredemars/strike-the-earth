@@ -277,6 +277,8 @@ gallery, 1 wide             # . . . . . S     S = stair down from inside the for
   `mode=fortification`; in soil, dig it out and `build.construction type=Fortification`.
 - The hall must not lead into the gallery, or attackers walk round to them.
 - Make it as long as the squad is big.
+- Draw it as a plan and turns finish it: `.` for the hall and gallery, `F` for the
+  firing wall between them, `W` to close any gap.
 - Above ground (not yet tried): a tower or walled box of `build.construction` walls
   with fortifications facing out, a floor overhead against fliers, and stairs up from
   inside.
@@ -472,6 +474,8 @@ tile, in a file such as `notes/hall.json`:
 | `1`-`4` | a drawbridge (a filled rectangle); `a`-`d` the lever that pulls it |
 | `L` | a lever not linked yet |
 | `M` | trade depot, a 5x5 block |
+| `W` | a wall: built on open floor; rock already there counts |
+| `F` | a fortification: carved from stone that is there, else built (soil is dug out first) |
 | `B` `D` `A` `C` `N` `O` `K` | bed, door, table, chair, cabinet, chest, coffin |
 
 ```bash
@@ -480,6 +484,11 @@ bin/dfctl --file notes/hall.json plan.apply    # saves the plan, marks the diggi
 bin/dfctl plan.drop name=hall                  # give it up; turns stop carrying it on
 bin/dfctl plan.check name=hall                 # look again: tree roots only show once dug
 ```
+
+`plan.check` faults walls that would close in a space with no way out, and notes digging
+that nothing leads to (this level only). `W` and `F` are started after the drawing's digging, and need logs, blocks or boulders
+where they are built. `walls_left` in `plan.check` counts them. `world.map` draws
+workshops and furnaces as `W` and `F`: blank them out of a copied map.
 
 `turn.py` does not take `--file`: run `bin/dfctl --file notes/hall.json plan.apply` once
 outside `turn.py` to save and start the drawing. After that, `turn.py` carries every
