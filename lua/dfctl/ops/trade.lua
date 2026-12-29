@@ -228,12 +228,23 @@ M["trade.haul"] = function(args, ctx)
     return { marked = marked, value = total, earlier = earlier }
 end
 
+-- The animal in a cage, which the screen names: kind, sex, age and what it is good for.
+local function caged_animal(it)
+    local ref = dfhack.items.getGeneralRef(it, df.general_ref_type.CONTAINS_UNIT)
+    local u = ref and df.unit.find(ref.unit_id)
+    if not u then return nil end
+    local is = dfhack.units
+    return { species = util.utf8(is.getRaceReadableName(u)), adult = is.isAdult(u),
+        sex = is.isFemale(u) and 'female' or is.isMale(u) and 'male' or 'none',
+        uses = util.animal_uses(u) }
+end
+
 local function entries(t, side)
     local rows = {}
     for i, it in ipairs(t.good[side]) do
         local value, text = shown_value(it, t.mer)
         rows[#rows + 1] = { side = side == 0 and 'theirs' or 'ours', id = it.id, name = describe(it),
-            type = util.type_name(it), value = value, shown = text, weight = weight(it),
+            type = util.type_name(it), animal = caged_animal(it), value = value, shown = text, weight = weight(it),
             selected = t.goodflag[side][i].selected }
     end
     return rows
@@ -346,7 +357,7 @@ M._meta = {
     ["trade.status"] = { read = true, description = "Caravan, depot, broker and goods: where a trade stands and the next step", params = {} },
     ["trade.goods"] = { read = true, description = "Our goods that can be sold, dearest first, valued as the broker sees them; all=true for more than crafts", params = { "all", "limit" } },
     ["trade.haul"] = { read = false, description = "Mark goods to be carried to the depot (needs a caravan)", params = { "goods=crafts", "type", "ids", "value" } },
-    ["trade.list"] = { read = true, description = "Both sides of the open trade screen", params = { "side=ours|theirs", "type", "limit" } },
+    ["trade.list"] = { read = true, description = "Both sides of the open trade screen; a cage with an animal has animal: species, sex, adult, uses", params = { "side=ours|theirs", "type", "limit" } },
     ["trade.call_broker"] = { read = false, description = "Ask the broker to come to the depot, as the depot's button does", params = {} },
     ["trade.select_ui"] = { read = false, description = "Tick these items on the open trade screen (trade.offer_ui does this and then presses Trade)", params = { "give", "take" } },
     ["ui.dismiss_popup"] = { read = false, description = "Read and close the full-screen message box (its Okay button)", params = {} },

@@ -247,7 +247,7 @@ Animals:
 ```bash
 bin/dfctl units.animals                              # species, sex, age, pet, uses, pasture; counts by species
 bin/dfctl zone.create type=Pen x=X y=Y z=Z width=10 height=10      # a pasture, on grass
-bin/dfctl zone.assign_animal id=ZONE unit_ids='[1,2,3]'            # without id= it takes them out
+bin/dfctl zone.assign_animal id=ZONE unit_ids='[1,2,3]'            # caged ones are let out; without id= it takes them out
 bin/dfctl units.set_slaughter unit_ids='[4]'                       # enabled=false to unmark
 bin/dfctl units.set_gelding unit_ids='[5]'                         # stops a male breeding; enabled=false
 bin/dfctl units.set_training unit_ids='[6]' train=war              # or hunting, none
@@ -476,10 +476,13 @@ bin/dfctl trade.haul goods=crafts                      # or type=GEM, or ids=[1,
 bin/dfctl trade.call_broker                            # then let a day or two pass
 bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
 bin/dfctl trade.list side=theirs type=ANVIL brief=true # their goods; side=ours for yours
+bin/dfctl trade.list side=theirs type=CAGE             # their animals: species, sex, uses
 bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # ids from trade.list
 bin/dfctl trade.close_ui                                  # when done
 ```
 
+- Buy egg layers (`eggs` in `uses`) if the fort has no hens, and the missing sex of a
+  species you want to breed (`industry.md`, "Egg layers", "Breeding for meat").
 - `trade.offer_ui` answers `accepted`, `refused` or `counter_offer`. Offer goods worth
   about **1.5 times** what you take.
 - After a `counter_offer`: `trade.offer_ui accept=true` takes it (they asked for the ids

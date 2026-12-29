@@ -34,6 +34,12 @@ for stone").
       its inner end (`commands.md`, "A new fort"). Very hostile site only: a temporary
       stair down first, the real entrance straight after
 - [ ] Trade depot inside the entrance
+- [ ] Animals from the embark seen to: grazers pastured on grass (`units.animals`,
+      `industry.md`, "Animals")
+- [ ] Hens or other egg layers, if the fort has them, given nest boxes; if not, buy
+      some from a caravan (`industry.md`, "Egg layers")
+- [ ] A pair of dogs or other meat animals penned together to breed (`industry.md`,
+      "Breeding for meat")
 - [ ] Wagon taken apart (`build.remove`) for wood
 - [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners
 - [ ] Specialise: give each key craft (mining, masonry, carpentry, brewing, farming,
@@ -89,6 +95,8 @@ for stone").
 - [ ] `world.depot_access` says `wagons: true`; broker assigned
 - [ ] First trade when the caravan comes (autumn): crafts for an iron anvil, then
       metal bars, cloth and food. Start with `bin/dfctl trade.status`
+- [ ] Their caged animals checked for egg layers and breeding pairs
+      (`industry.md`, "Egg layers" and "Breeding for meat")
 - [ ] Two miners, two or more Craftsdwarfs workshops, spare picks
 
 **Killers:** migrants arriving to no beds; bridges crushing dwarves.
@@ -120,6 +128,7 @@ for stone").
 - [ ] New clothes: pig tails -> Farmers -> Loom -> Clothiers. Old ones wear out now.
 - [ ] Smelter and forge running, with charcoal or coal
 - [ ] Armor, shields and weapons made at home; extra picks
+- [ ] If there is sand: consider glass (`industry.md`, "Glass")
 - [ ] A full-time squad training constantly, about one soldier per five dwarves. Soldiers do no civilian work, and
       never choose their own weapons.
 - [ ] Recruits are not miners, woodcutters or hunters (their tools clash with the

@@ -60,6 +60,7 @@ def caravan_is_reported_and_message_boxes_are_closed():
 
     t = Caravan("AtDepot")
     assert "9 days" in t.trade_line() and "trade.haul" in t.trade_line(), t.trade_line()
+    assert "type=CAGE" in t.trade_line(), t.trade_line()
     assert Caravan("Leaving").trade_line() is None
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

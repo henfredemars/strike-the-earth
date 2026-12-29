@@ -1004,6 +1004,49 @@ def test_animals():
             call("zone.remove", {"id": pen})
 
 
+def test_caged_animal_release():
+    """A caged animal assigned to a pasture is let out by a dwarf; a cage is never reported as a pasture."""
+    def pulse_until(done):
+        for _ in range(20):
+            if done():
+                return
+            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300"])
+        raise AssertionError("the dwarves did not get to it")
+
+    animals = call("units.animals")["data"]["animals"]
+    beast = next(a for a in animals if a["tame"] and not a.get("pet") and not a.get("caged"))
+
+    def row():
+        return next(a for a in call("units.animals")["data"]["animals"] if a["id"] == beast["id"])
+
+    stock_materials()
+    call("test.create_item", {"item": "CAGE", "material": "PLANT:OAK:WOOD"})
+    x, y = find_spot(3, 3)
+    cage = call("build.furniture", {"type": "Cage", "x": x + 1, "y": y + 1, "z": ov_z()})["data"]["id"]
+    pen = None
+    try:
+        pulse_until(lambda: lua_line(f"local b=df.building.find({cage}); "
+                                     "print(b:getBuildStage()==b:getMaxBuildStage())") == "true")
+        # fixture: what assigning an animal on the built cage's screen records
+        lua_line(f"local u=df.unit.find({beast['id']}); u.general_refs:insert('#', "
+                 f"{{new=df.general_ref_building_civzone_assignedst, building_id={cage}}}); "
+                 f"df.building.find({cage}).assigned_units:insert('#', u.id); print('ok')")
+        pulse_until(lambda: row().get("caged"))
+        assert not row().get("pasture"), row()
+        call("zone.assign_animal", {"unit_id": beast["id"]}, expect_ok=False)
+        x, y = find_spot(3, 3)
+        pen = call("zone.create", {"type": "Pen", "x": x, "y": y, "z": ov_z(), "width": 3,
+                                   "height": 3})["data"]["id"]
+        call("zone.assign_animal", {"unit_id": beast["id"], "id": pen})
+        assert row()["pasture"] == pen
+        pulse_until(lambda: not row().get("caged"))
+    finally:
+        if pen is not None:
+            call("zone.assign_animal", {"unit_id": beast["id"]}, expect_ok=not row().get("caged"))
+            call("zone.remove", {"id": pen})
+        call("build.remove", {"id": cage})
+
+
 def test_glass_husbandry_archery():
     """Glass, animal and archery jobs are listed; their orders and zones are set and refused as they should be."""
     stock_materials()
@@ -1939,6 +1982,9 @@ def test_trade():
     call("trade.open_ui")
     ours, theirs = rows("ours"), rows("theirs")
     assert len(ours) >= 8 and theirs and all(r["value"] > 0 for r in ours), (len(ours), len(theirs))
+    for r in theirs:   # what a caravan cages varies
+        if "animal" in r:
+            assert r["type"] == "CAGE" and r["animal"]["species"] and r["animal"]["sex"], r
     mine = [r["id"] for r in ours]
     cheap = min((r for r in theirs if r["value"] * 2 <= sum(o["value"] for o in ours)), key=lambda r: r["value"])
     picked = call("trade.select_ui", {"give": mine[:1], "take": [cheap["id"]]})["data"]
@@ -2593,6 +2639,7 @@ def main() -> int:
         ("military uniform/equip", test_military_uniform_and_equip),
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
+        ("caged animals", test_caged_animal_release),
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),
         ("agent note", test_agent_note),

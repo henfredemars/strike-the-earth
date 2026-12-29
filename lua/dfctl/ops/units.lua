@@ -734,20 +734,13 @@ end
 
 local function animal_row(u)
     local is = dfhack.units
-    local uses = {}
-    local function use(name, yes) if yes then uses[#uses + 1] = name end end
-    use('grazer', is.isGrazer(u))
-    use('milk', is.isMilkable(u) and is.isAdult(u))
-    use('eggs', is.isEggLayer(u) and is.isAdult(u))
-    use('war', is.isWar(u))
-    use('hunting', is.isHunter(u))
-    use('gelded', is.isGelded(u))
     return {
         id = u.id, species = util.utf8(is.getRaceReadableName(u)),
         sex = is.isFemale(u) and 'female' or is.isMale(u) and 'male' or 'none',
         age = math.floor(is.getAge(u)), adult = is.isAdult(u), tame = is.isTame(u),
         pet = u.relationship_ids.PetOwner ~= -1 or nil,
-        uses = #uses > 0 and uses or nil,
+        caged = u.flags1.caged or nil,
+        uses = util.animal_uses(u),
         slaughter = u.flags2.slaughter or nil,
         geld = u.flags3.marked_for_gelding or nil,
         adoption = u.flags3.available_for_adoption or nil,

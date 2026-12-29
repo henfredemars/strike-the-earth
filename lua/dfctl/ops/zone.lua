@@ -417,9 +417,10 @@ M["zone.assign_animal"] = function(args, ctx)
         local uid, e = util.integer(v, 'unit_id', { min = 0 }); if not uid then return nil, e end
         local u = util.unit_by_id(uid)
         if not u or not util.is_fort_animal(u) then return nil, ('unit %d is not an animal of this fort'):format(uid) end
-        if u.flags1.caged or u.flags1.chained then
-            return nil, ('unit %d is caged or chained: free it first. For a caged animal, build that cage '
-                .. '(build.furniture type=Cage), then remove it'):format(uid)
+        if u.flags1.chained then return nil, ('unit %d is chained: free it first'):format(uid) end
+        -- As on the pasture screen, a caged animal is assigned like any other: a dwarf lets it out.
+        if u.flags1.caged and not zone then
+            return nil, ('unit %d is caged: give the id of a pasture to have it let out'):format(uid)
         end
         units[#units + 1] = u
     end
@@ -964,7 +965,7 @@ M._meta = {
     ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "shoot_from", "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition", "religion", "deity", "class", "configure", "details", "needs_profession" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },
-    ["zone.assign_animal"] = { read = false, description = "Put animals in a Pen/Pasture zone; without id, take them out of theirs", params = { "unit_id or unit_ids", "id (zone)" } },
+    ["zone.assign_animal"] = { read = false, description = "Put animals in a Pen/Pasture zone (a dwarf lets caged ones out); without id, take them out of theirs", params = { "unit_id or unit_ids", "id (zone)" } },
     ["zone.set_active"] = { read = false, description = "Switch a zone on or off, as its button does; all=true for every zone", params = { "id", "all=false", "active=true" } },
     ["zone.remove"] = { read = false, description = "Remove a civzone by id", params = { "id" } },
     ["burrow.create"] = { read = false, description = "Create a named burrow", params = { "name" } },

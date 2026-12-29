@@ -95,7 +95,7 @@ Take the first line that is true, then add work for the lines below it too:
 | 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
 | 2b | Wounded, a petition waiting, or the squad small or without gear | Deal with it this turn: `reference/commands.md` (People, Build) |
 | 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
-| 4 | Food is low | Plant or `designate.gather`. Don't cook seeds or crops. |
+| 4 | Food is low | Plant or `designate.gather`; hens with nest boxes add a steady supply. Don't cook seeds or crops. |
 | 5 | More beds needed | Make and place beds |
 | 6 | Worst mood is unhappy | Check `fort.vitals` and fix the top need |
 | 7 | Dwarves are idle | Queue crafts, digging or hauling |
@@ -215,6 +215,6 @@ keep costing you time. Then follow `reference/tool-building.md`.
 | `reference/troubleshooting.md` | Something isn't happening, or a job was cancelled |
 | `reference/embark.md` | A new fort: where to settle |
 | `reference/curriculum.md` | You need the next goal (read one stage) |
-| `reference/industry.md` | You want to make something and need the chain and job names |
+| `reference/industry.md` | You want to make something (job chains), or to learn animals, glass or archery |
 | `reference/tool-building.md` | You are changing `dfctl` itself |
 | `docs/DFHACK.md` (in the project) | DFHack internals; search it with grep |

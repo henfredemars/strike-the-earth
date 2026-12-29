@@ -29,12 +29,32 @@ time in a fort is walking.
 
 ## Animals
 
+**Why:** meat, leather, bone, milk, wool and eggs that keep coming without mining.
+Start small, once farms and drink are safe.
+
+- **Grazers** eat grass where they stand and starve without enough: horses, mules,
+  donkeys, cattle, water buffalo, yaks, sheep, goats, llamas, alpacas, reindeer,
+  rabbits, cavies. Pasture them on grass, bigger animals on more of it, and move them
+  if it is grazed bare. Dogs, cats, pigs and poultry need no pasture to eat.
+- **Underground pasture:** fungus and moss grow on muddy or soil floors once the
+  caverns have been breached, and grazers can eat that.
+- **Crowding** causes fights, so give a big herd a big pasture or split it.
+- **Useful for:** milk from cattle, goats, pigs and others; wool from sheep, llamas
+  and alpacas; eggs from poultry; war or hunting training for dogs.
+- **Breeding:** an adult male and an uncaged female of one species, in the same pasture
+  so they meet. Pregnancy takes 6 months, young grow up in about a year. It stops at
+  50 adults of a species, or when most of them are young. Keep many females and a
+  male or two (a few males never breed); geld or butcher the rest.
+- **Pets** can't be butchered. Cats pick owners by themselves, so deal with surplus
+  cats early. Offer only animals you won't want to eat for adoption.
+- **War dogs** fight much better than plain ones; pasture some at the entrance as guards.
+
 | You want | Needs |
 | --- | --- |
-| Meat, hide, bone | `units.set_slaughter` -> `Butchers` (by itself) -> `Tanners` `tan a hide` |
-| Cheese | an adult female milker and an empty bucket: `Farmers` `milk creature`, then `make cheese` |
+| Meat, hide, bone | `units.set_slaughter` -> `Butchers` (by itself) -> `Tanners` `tan a hide`. Hides and meat rot: keep the shops and a refuse stockpile for corpses close together |
+| Cheese | an adult female milker and an empty bucket: `Farmers` `milk creature`, then `make cheese` (milk isn't drunk as it is) |
 | Yarn | a shearable animal: `Farmers` `shear creature`, `spin thread` -> `Loom` `weave yarn cloth` |
-| Eggs | `build.furniture type=NestBox` inside the pasture of an egg layer. To hatch eggs, keep a male and forbid them (`items.set_flag`) |
+| Eggs | `build.furniture type=NestBox` in the pasture, one per hen; no male needed. Cook them in a `Kitchen`. For chicks, see "Egg layers" below |
 | Honey, wax | make a hive, then `build.furniture type=Hive` outdoors. A beekeeper (`BEEKEEPING`) fills it from a wild honey bee colony, if the map has one (untested) |
 
 - Nest boxes and hives: `Craftsdwarfs` `make rock nest box`, `make rock hive`.
@@ -42,9 +62,65 @@ time in a fort is walking.
 - Labors: `MILK`, `MAKE_CHEESE`, `SHEARER`, `SPINNER`, `BUTCHER`, `TANNER`, `ANIMALTRAIN`.
 - Milking can be a repeating manager order: `workorder.add job=MilkCreature frequency=Daily`.
 
+### Egg layers
+
+**Worth buying.** Chickens, ducks, geese, guineafowl, peafowl and turkeys feed
+themselves without pasture and keep laying: one egg cooks as well as one piece of
+meat, so over time a hen gives far more food than butchering it. Turkeys lay the
+biggest clutches. A few hens are enough to start; add one male for chicks.
+
+**Getting them:** at embark; from a caravan, caged (see below); or ask the liaison
+with `diplomacy.request category=Pets` (`Eggs` there means eggs as food, not birds).
+
+**Buying from a caravan:** with the trade screen open,
+`trade.list side=theirs type=CAGE`. A cage with `animal` shows its species, sex and
+`uses`; `eggs` in `uses` is a hen. Buy it with `trade.offer_ui`, giving only about
+1.5 times its value (hens are cheap, and a pile of goods can be refused as too heavy).
+It then appears in `units.animals`, `caged`.
+
+**Setting them up:**
+
+1. `zone.create type=Pen`, 3x3 is enough for a few birds, somewhere safe.
+2. Make nest boxes, one per hen (`Craftsdwarfs` `make rock nest box`), and place them
+   inside the pen (`build.furniture type=NestBox`).
+3. `zone.assign_animal id=PEN unit_ids=...`. Caged birds too: a dwarf carries the cage
+   over and lets them out. Building or removing the cage yourself does not free them.
+4. Eggs follow; in testing, within ten days (`items.list type=EGG`).
+5. To eat them: have a food stockpile to haul them to and a `Kitchen` with
+   `prepare fine meal` queued. Hauling can take some days.
+6. Chicks need a male and eggs left alone: put the boxes in a room with a door and
+   `build.lock_door` once they are laid, unlock when they hatch (untested). Forbidding
+   eggs by hand is usually too late, since a turn lasts days.
+
+### Breeding for meat
+
+Any tame species with an adult male and female can be farmed; leather and bone come
+with the meat. **Dogs** are the easy start: they need no pasture to eat.
+
+1. `units.animals`: `by_species` counts males, females and young. No pair? Buy the
+   missing sex (above).
+2. Put one male and the females in one small `Pen` (`zone.assign_animal`).
+3. Wait. Pregnancy takes 6 months. The young appear in `units.animals` with
+   `adult: false`, in the mother's pasture.
+4. When they are grown (about a year), `units.set_slaughter` the surplus; grown ones
+   give far more meat. Keep the breeders, and a spare male.
+5. A `Butchers` workshop does the rest. War training (dogs) is for adults too.
+
 ## Glass
 
-Glass makes furniture, windows, pots and traps from sand, for a fort short of stone or wood.
+**Why:** furniture, windows, large pots (they hold drink like barrels), cages and trap
+parts from sand, which never runs out; also valuable trade goods and rooms. Worth it
+if the site has sand, best with magma for free heat. It can't make beds, barrels or bins.
+
+- Green glass is worth twice most stone, clear five times, crystal ten. Green is the
+  easy one. It can't make querns, millstones or slabs.
+- Only pure sand works (tan, yellow, white, black or red), and one tile never runs out.
+  Sandy loam and loamy sand don't count.
+- `collect sand` is hauling work, not glassmaking, and it ties up the furnace meanwhile.
+- Each green or clear item uses up a bag of sand (and fuel, except with magma).
+  The bag comes back, so a few
+  bags are enough if `collect sand` is queued along with the items.
+- A dwarf in a strange mood may demand raw glass: once the furnace runs, make a few.
 
 1. **Find sand:** `world.scan find=sand x=X y=Y z=Z radius=50`. Not every site has any;
    without it there is no green or clear glass. Look on the soil levels you dig through.
@@ -60,6 +136,26 @@ Clear glass also needs pearlash (made from wood ash, or traded for). Crystal gla
 needs rough rock crystal and pearlash, no sand.
 
 ## Archery
+
+**Why:** marksdwarves hurt enemies before they reach your soldiers, and from behind
+fortifications can fight without being reached. Hunters use the same gear to bring in meat.
+
+- A marksdwarf shoots from about 20 tiles, and clubs with the crossbow once out of
+  bolts or caught in melee. So keep bolts plentiful and don't send them into the open.
+- **Make bolts before forming the squad**: a known bug can stop a squad from ever
+  picking them up if there were none.
+- **Bolts:** wood and bone are cheap, fine for practice and unarmoured animals, and
+  poor against armour. Save metal bolts for real fights. A log or a bone makes a
+  small stack of several bolts.
+- The crossbow's material matters little for shooting.
+- **Defence:** put fortifications along the approach. Station marksdwarves directly
+  behind them: below "accomplished" skill they can't shoot through from further back,
+  and they often don't notice enemies from there. A corridor one tile wide forces this.
+- Enemies touching a fortification can shoot in, so keep them off it with a ditch or
+  by raising it (height costs some range). Elite enemy archers shoot through from afar.
+- Carved fortifications keep a roof; built ones need a floor above to stop fliers.
+- **Hunters** go out alone and may meet something dangerous: turn `HUNT` off when the
+  surface isn't safe.
 
 | You want | Chain |
 | --- | --- |

@@ -482,7 +482,9 @@ class Turn:
             return None
         c = here[0]
         return (f"caravan {c['state']}, {c.get('days_left')} days before it leaves, "
-                f"{t.get('goods_at_depot')} of your goods at the depot. Next: {t.get('next_step')}")
+                f"{t.get('goods_at_depot')} of your goods at the depot. Next: {t.get('next_step')}. "
+                "While trading, check their animals (trade.list side=theirs type=CAGE): egg layers "
+                "and breeding pairs are worth buying")
 
     def attention(self):
         r = self.op("fort.attention")

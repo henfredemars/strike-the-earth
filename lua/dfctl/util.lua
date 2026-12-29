@@ -634,7 +634,22 @@ end
 -- The pasture or pit zone an animal is assigned to, or nil.
 function M.pasture_of(u)
     local ref = dfhack.units.getGeneralRef(u, df.general_ref_type.BUILDING_CIVZONE_ASSIGNED)
-    return ref and ref.building_id or nil
+    -- built cages use the same link, and it can outlive the cage
+    local b = ref and df.building.find(ref.building_id)
+    return b and b:getType() == df.building_type.Civzone and b.id or nil
+end
+
+-- What an animal is good for, as far as its kind, sex and age say.
+function M.animal_uses(u)
+    local is, uses = dfhack.units, {}
+    local function use(name, yes) if yes then uses[#uses + 1] = name end end
+    use('grazer', is.isGrazer(u))
+    use('milk', is.isMilkable(u) and is.isAdult(u))
+    use('eggs', is.isEggLayer(u) and is.isFemale(u))
+    use('war', is.isWar(u))
+    use('hunting', is.isHunter(u))
+    use('gelded', is.isGelded(u))
+    return #uses > 0 and uses or nil
 end
 
 -- Whether a tile is sand, which glassmaking collects.
