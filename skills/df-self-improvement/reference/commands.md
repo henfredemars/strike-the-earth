@@ -217,29 +217,84 @@ bin/dfctl core.standing_orders brief=true                             # every or
 bin/dfctl core.set_standing_order name=auto_collect_webs setting=off  # keep off: it sends civilians into danger
 ```
 
-**Marksdwarves and hunters** need four things: a crossbow, a quiver, bolts and somewhere
-to train. Do it in this order:
+### Marksdwarves
+
+**Never the first squad.** The first is melee (axes or swords; war hammers if the
+metal is poor). Add crossbows as a second squad once that one is armed.
+
+**1. Make the gear** (`industry.md`, "Archery"): per soldier a crossbow, a quiver and
+at least 3 bolt jobs (`make wooden bolts`, 25 a stack). One stack is soon spent.
+
+**2. Form the squad,** in this order:
 
 ```bash
-bin/dfctl military.set_uniform squad_id=SQUAD template_id=2 weapon_subtype=crossbow   # 2 leather, 3 metal armor
-bin/dfctl military.set_ammo squad_id=SQUAD amount=100 material=wood combat=false      # train on wood...
-bin/dfctl military.set_ammo squad_id=SQUAD amount=250 material=metal training=false add=true   # ...fight with metal
-bin/dfctl zone.create type=Barracks x=X y=Y z=Z width=5 height=5                      # training starts here
+bin/dfctl nobles.assign position=MILITIA_CAPTAIN unit_id=UNIT     # its leader; no leader, no bolts
+bin/dfctl military.squad_create name="Bolts"                      # note the squad id
+bin/dfctl military.assign squad_id=SQUAD unit_id=UNIT             # each other member
+bin/dfctl military.set_uniform squad_id=SQUAD template_id=2 weapon_subtype=crossbow   # AFTER the members
+bin/dfctl military.set_ammo squad_id=SQUAD amount=250 material=any   # one line: train and fight with it
+```
+
+- Members must not have `MINE`, `CUTWOOD` or `HUNT`: their tool keeps the crossbow out
+  of their hands.
+- `set_uniform` equips only members already in the squad, with gear that already
+  exists. **Run it again** after adding a member or making more crossbows or quivers.
+- With metal bolts, save them for fighting: `material=wood combat=false`, then
+  `material=metal training=false add=true`. With no metal bolts, don't do this: the
+  squad would have nothing to fight with.
+
+**3. Train:**
+
+```bash
+bin/dfctl zone.create type=Barracks x=X y=Y z=Z width=5 height=5  # training needs this, not just a range
 bin/dfctl build.furniture type=ArcheryTarget x=X+6 y=Y z=Z
-bin/dfctl zone.create type=ArcheryRange x=X y=Y z=Z width=7 height=1 shoot_from=left  # targets on the far side
+bin/dfctl zone.create type=ArcheryRange x=X y=Y z=Z width=7 height=1 shoot_from=left   # targets on the far side
 bin/dfctl military.assign_barracks squad_id=SQUAD building_id=BARRACKS train=true
 bin/dfctl military.assign_barracks squad_id=SQUAD building_id=RANGE train=true
 bin/dfctl military.set_routine squad_id=SQUAD routine=constant_training
 ```
 
-- `military.squads` shows `leader` and, per ammunition line, `assigned` (bolt stacks).
-  A squad with no leader never gets bolts: `nobles.assign` its militia commander or captain.
-- Soldiers must not have the `MINE`, `CUTWOOD` or `HUNT` labors: their tool keeps the
-  crossbow out of their hands.
-- Hunters take bolts first (`hunter_ammo` in `military.squads`). No bolts, no hunting.
-- Bolts and crossbows are workshop jobs (`industry.md`, "Archery"); quivers come from leather.
+**4. Ready?** In `military.squads` every member's `weapon` slot has something `assigned`,
+and the ammo line's `assigned` (stacks) is at least one per member.
 
-**Fortifications** (arrow slits): `designate.rect mode=smooth` on a natural stone wall,
+**5. Put them in a pillbox or tower,** built before you need it, covering the entrance.
+In the open they get caught by melee attackers and die; use them there only if you
+must. A pillbox is closed on every side, with fortifications towards the enemy and its
+only way in from inside the fort. **Fortifications are mandatory:** without
+them it doesn't work, since a plain wall blocks their shots and an opening lets
+attackers in. Underground, a pillbox is a firing gallery:
+
+```text
+hall (enemies walk here)    . . . . . . .
+firing wall                 # F F F F F #     F = fortification
+gallery, 1 wide             # . . . . . S     S = stair down from inside the fort
+                            # # # # # # #     solid ground all round
+```
+
+- Dig it in solid ground. Soldiers stationed at a tile spread a few tiles around it,
+  walls or not; solid ground leaves them nowhere else to stand.
+- The wall: leave it as stone and `designate.rect mode=smooth`, then
+  `mode=fortification`; in soil, dig it out and `build.construction type=Fortification`.
+- The hall must not lead into the gallery, or attackers walk round to them.
+- Make it as long as the squad is big.
+- Above ground (not yet tried): a tower or walled box of `build.construction` walls
+  with fortifications facing out, a floor overhead against fliers, and stairs up from
+  inside.
+
+**6. In a fight:**
+
+- `military.station squad_id=SQUAD x=X y=Y z=Z` on the middle of the gallery, early:
+  they have to walk there. Check where each is (`units.detail`): a new soldier must
+  stand against the fortification to shoot through it, and one may end up elsewhere.
+- Don't use `military.kill` from cover: it sends them after the target.
+- **Watch the bolts.** Out of them, soldiers leave the post, and green ones flee. Have
+  the stock made beforehand; don't count on resupply mid-fight.
+- Afterwards `military.cancel_orders`.
+
+**Hunters** need the same crossbow, quiver and bolts, take bolts first (`hunter_ammo` in
+`military.squads`), and don't hunt without them.
+
+**Fortifications** elsewhere: `designate.rect mode=smooth` on a natural stone wall,
 wait until it is smoothed, then `mode=fortification`. Or `build.construction type=Fortification`.
 
 Animals:

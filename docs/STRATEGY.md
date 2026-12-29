@@ -115,6 +115,11 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Once you can, forge your own gear. One weapon type per squad. Swords and battle
   axes are good all-rounders; use the best metal for edges. War hammers are the
   fallback when no good edge metal exists, since their mass is what counts.
+- The first squad is always melee, never crossbows. Marksdwarves are a later,
+  second squad.
+- Keep marksdwarves inside a pillbox or tower. In the open they can be used, but
+  melee attackers get to them and they are more likely to die. The pillbox or
+  tower must have fortifications to work.
 - Keep exploring by digging for ore and flux before invasions start.
 
 ## Defense and emergencies

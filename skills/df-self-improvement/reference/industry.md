@@ -39,6 +39,11 @@ Start small, once farms and drink are safe.
 - **Underground pasture:** fungus and moss grow on muddy or soil floors once the
   caverns have been breached, and grazers can eat that.
 - **Crowding** causes fights, so give a big herd a big pasture or split it.
+- **A pasture is not a fence.** Animals wander or flee out of it, and each time a
+  dwarf gets a job to bring them back. For the long term, wall the pasture in, and
+  move animals that don't graze (dogs, pigs, poultry) into a room inside the fort.
+  A door cuts down straying but animals can slip through as dwarves use it; a locked
+  door holds them, and keeps dwarves out too (no command sets "keep pets out").
 - **Useful for:** milk from cattle, goats, pigs and others; wool from sheep, llamas
   and alpacas; eggs from poultry; war or hunting training for dogs.
 - **Breeding:** an adult male and an uncaged female of one species, in the same pasture
@@ -142,8 +147,8 @@ fortifications can fight without being reached. Hunters use the same gear to bri
 
 - A marksdwarf shoots from about 20 tiles, and clubs with the crossbow once out of
   bolts or caught in melee. So keep bolts plentiful and don't send them into the open.
-- **Make bolts before forming the squad**: a known bug can stop a squad from ever
-  picking them up if there were none.
+- **Stock bolts before forming the squad**: the wiki reports a bug where a squad formed
+  with none may never pick them up.
 - **Bolts:** wood and bone are cheap, fine for practice and unarmoured animals, and
   poor against armour. Save metal bolts for real fights. A log or a bone makes a
   small stack of several bolts.
@@ -165,7 +170,8 @@ fortifications can fight without being reached. Hunters use the same gear to bri
 | Crossbows | `Bowyers` `make wooden crossbow` or `make bone crossbow`; metal by `workorder.add job=MakeWeapon item_subtype=ITEM_WEAPON_CROSSBOW` |
 | Quivers | `Leatherworks` `construct quiver` |
 
-Arming and training them: `commands.md`, "Marksdwarves and hunters".
+Forming, training and fighting with them: `commands.md`, "Marksdwarves". Never the
+first squad.
 
 **Gaps (no command yet):** fishing areas, putting animals in cages or chains, brewing restrictions,
 stone-use permissions.

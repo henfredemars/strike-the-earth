@@ -116,7 +116,8 @@ section of `commands.md`). Trade through those commands, not by clicking the scr
 
 ## Marksdwarves don't train or carry no bolts
 
-Check `military.squads`: `leader` must be true, `ammo` must have a line, and the squad
+No crossbow or quiver: run `military.set_uniform` again, now that the gear exists.
+Then check `military.squads`: `leader` must be true, `ammo` must have a line, and the squad
 needs a Barracks as well as an ArcheryRange. No soldier may have `MINE`, `CUTWOOD` or
 `HUNT`. Every soldier needs a quiver, and there must be bolts left after the hunters.
 If all that holds, it may be a known game bug hitting squads formed when the fort had

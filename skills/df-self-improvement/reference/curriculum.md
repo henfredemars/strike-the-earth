@@ -38,6 +38,8 @@ for stone").
       `industry.md`, "Animals")
 - [ ] Hens or other egg layers, if the fort has them, given nest boxes; if not, buy
       some from a caravan (`industry.md`, "Egg layers")
+- [ ] Animals that don't graze moved into an enclosed room indoors (a pasture is no
+      fence)
 - [ ] A pair of dogs or other meat animals penned together to breed (`industry.md`,
       "Breeding for meat")
 - [ ] Wagon taken apart (`build.remove`) for wood
@@ -89,7 +91,9 @@ for stone").
       (add new rooms as the fort grows, so work carries on during an alert)
 - [ ] Beds, food and drink for **double** your population before migrants arrive
 - [ ] Check `units.profile` before choosing soldiers or appointing nobles
-- [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules)
+- [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules).
+      This first squad is melee (axes or swords; hammers if the metal is poor), never
+      crossbows
 - [ ] Soldiers kept in their armor, ready to respond: a `constant_training` or `ready`
       routine (`military.set_routine`), not `off_duty`
 - [ ] `world.depot_access` says `wagons: true`; broker assigned
@@ -135,8 +139,7 @@ for stone").
       uniform). Give every soldier at least a helmet
 - [ ] A Barracks zone with the squad assigned (`military.assign_barracks`) and a
       training routine (`military.set_routine`)
-- [ ] A squad of marksdwarves behind fortifications (`commands.md`, "Marksdwarves and
-      hunters"): crossbows, quivers, bolts, an ArcheryRange, and a leader
+- [ ] A second squad, only once the melee squad is armed: marksdwarves behind fortifications (`commands.md`, "Marksdwarves"): crossbows, quivers, bolts, an ArcheryRange, and a leader
 - [ ] Caverns explored only behind something you can seal
 
 **Killers:** rotten clothes ruining everyone's mood; an unsealed cavern.
