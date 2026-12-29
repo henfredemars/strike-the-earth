@@ -167,6 +167,119 @@ local function patch_known_defs(b, defs)
     end
 end
 
+-- Jobs DFHack's table lacks for glass, husbandry and archery. Each job's items are
+-- what the game itself attaches when a manager order creates it.
+local function body_part(flag)
+    return { item_type = -1, quantity = 1, vector_id = df.job_item_vector_id.ANY_REFUSE,
+        flags1 = { unrotten = true }, flags2 = { body_part = true, [flag] = true } }
+end
+
+local function glass_defs(b)
+    if b:getType() ~= df.building_type.Furnace then return {} end
+    local st = b:getSubtype()
+    local magma = st == df.furnace_type.MagmaGlassFurnace
+    if st ~= df.furnace_type.GlassFurnace and not magma then return {} end
+    local sand = { item_type = -1, quantity = 1, vector_id = df.job_item_vector_id.ANY_GLASSABLE,
+        flags1 = { sand_bearing = true } }
+    local pearlash = { item_type = df.item_type.BAR, mat_type = df.builtin_mats.PEARLASH,
+        quantity = 1, vector_id = df.job_item_vector_id.BAR }
+    local crystal = { item_type = df.item_type.ROUGH, quantity = 1,
+        vector_id = df.job_item_vector_id.ROUGH, flags2 = { glass_making = true } }
+    local fuel = { item_type = df.item_type.BAR, mat_type = df.builtin_mats.COAL,
+        quantity = 1, vector_id = df.job_item_vector_id.BAR }
+    local raws = df.global.world.raws.itemdefs
+    local function subtype(list, id)
+        for i = 0, #list - 1 do if list[i].id == id then return i end end
+    end
+    local things = {
+        { 'blocks', 'ConstructBlocks' }, { 'door', 'ConstructDoor' }, { 'table', 'ConstructTable' },
+        { 'throne', 'ConstructThrone' }, { 'chest', 'ConstructChest' }, { 'cabinet', 'ConstructCabinet' },
+        { 'coffin', 'ConstructCoffin' }, { 'statue', 'ConstructStatue' },
+        { 'hatch cover', 'ConstructHatchCover' }, { 'floodgate', 'ConstructFloodgate' },
+        { 'grate', 'ConstructGrate' }, { 'weapon rack', 'ConstructWeaponRack' },
+        { 'armor stand', 'ConstructArmorStand' }, { 'window', 'MakeWindow' }, { 'goblet', 'MakeGoblet' },
+        { 'cage', 'MakeCage' },
+        { 'large pot', 'MakeTool', subtype(raws.tools, 'ITEM_TOOL_LARGE_POT') },
+        { 'nest box', 'MakeTool', subtype(raws.tools, 'ITEM_TOOL_NEST_BOX') },
+        { 'hive', 'MakeTool', subtype(raws.tools, 'ITEM_TOOL_HIVE') },
+        { 'serrated disc', 'MakeTrapComponent', subtype(raws.trapcomps, 'ITEM_TRAPCOMP_LARGESERRATEDDISC') },
+        { 'corkscrew', 'MakeTrapComponent', subtype(raws.trapcomps, 'ITEM_TRAPCOMP_ENORMOUSCORKSCREW') },
+    }
+    local defs = {}
+    for _, glass in ipairs({
+        { 'green', 'GLASS_GREEN', { sand } },
+        { 'clear', 'GLASS_CLEAR', { sand, pearlash } },
+        { 'crystal', 'GLASS_CRYSTAL', { pearlash, crystal } },
+    }) do
+        local color, token, items = glass[1], glass[2], { table.unpack(glass[3]) }
+        if not magma then items[#items + 1] = fuel end
+        local function add(name, job_type, sub)
+            defs[#defs + 1] = { name = ('make %s glass %s'):format(color, name), items = items,
+                job_fields = { job_type = df.job_type[job_type], item_subtype = sub,
+                    mat_type = df.builtin_mats[token] } }
+        end
+        add('raw', 'MakeRawGlass')
+        defs[#defs].name = ('make raw %s glass'):format(color)
+        for _, t in ipairs(things) do
+            if t[2] ~= 'MakeTool' and t[2] ~= 'MakeTrapComponent' or t[3] then add(t[1], t[2], t[3]) end
+        end
+    end
+    return defs
+end
+
+local function husbandry_and_archery_defs(b)
+    if b:getType() ~= df.building_type.Workshop then return {} end
+    local st = b:getSubtype()
+    local defs = {}
+    local function add(name, items, job_fields)
+        defs[#defs + 1] = { name = name, items = items, job_fields = job_fields }
+    end
+    local wood = { item_type = df.item_type.WOOD, quantity = 1, vector_id = df.job_item_vector_id.WOOD }
+    local bone = body_part('bone')
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    local raws = df.global.world.raws.itemdefs
+    if st == df.workshop_type.Farmers then
+        add('milk creature', {}, { job_type = df.job_type.MilkCreature })
+        add('shear creature', {}, { job_type = df.job_type.ShearCreature })
+        add('make cheese', { { item_type = -1, quantity = 1,
+            vector_id = df.job_item_vector_id.ANY_COOKABLE, flags1 = { unrotten = true, milk = true } } },
+            { job_type = df.job_type.MakeCheese })
+        add('spin thread', { body_part('hair_wool') },
+            { job_type = df.job_type.SpinThread, material_category = { yarn = true } })
+    elseif st == df.workshop_type.Craftsdwarfs then
+        for _, sub in ipairs(civ.resources.ammo_type) do
+            local name = raws.ammo[sub].name_plural
+            add('make wooden ' .. name, { wood }, { job_type = df.job_type.MakeAmmo,
+                item_subtype = sub, material_category = { wood = true } })
+            add('make bone ' .. name, { bone }, { job_type = df.job_type.MakeAmmo,
+                item_subtype = sub, material_category = { bone = true } })
+        end
+        add('make bone crafts', { bone }, { job_type = df.job_type.MakeCrafts,
+            material_category = { bone = true } })
+        local stone = { item_type = df.item_type.BOULDER, mat_type = 0, quantity = 1,
+            vector_id = df.job_item_vector_id.BOULDER, flags2 = { non_economic = true },
+            flags3 = { hard = true } }
+        for i = 0, #raws.tools - 1 do
+            local id = raws.tools[i].id
+            if id == 'ITEM_TOOL_NEST_BOX' or id == 'ITEM_TOOL_HIVE' then
+                add('make rock ' .. raws.tools[i].name, { stone },
+                    { job_type = df.job_type.MakeTool, item_subtype = i, mat_type = 0 })
+            end
+        end
+    elseif st == df.workshop_type.Bowyers then
+        for _, sub in ipairs(civ.resources.weapon_type) do
+            local weapon = raws.weapons[sub]
+            if weapon.skill_ranged >= 0 then
+                add('make wooden ' .. weapon.name, { wood }, { job_type = df.job_type.MakeWeapon,
+                    item_subtype = sub, material_category = { wood = true } })
+                add('make bone ' .. weapon.name, { bone }, { job_type = df.job_type.MakeWeapon,
+                    item_subtype = sub, material_category = { bone = true } })
+            end
+        end
+    end
+    return defs
+end
+
 -- The game's "make wooden shield / training axe" tasks. DFHack's table has only
 -- adventure-mode reactions of the same names, which need an edged tool.
 local function carpenter_arms_defs(b)
@@ -226,8 +339,10 @@ local function job_defs_for(b)
     for _, d in ipairs(clothier_defs(b)) do
         defs[#defs + 1] = d
     end
-    for _, d in ipairs(plain_workshop_defs(b)) do
-        defs[#defs + 1] = d
+    for _, extra in ipairs({ plain_workshop_defs, glass_defs, husbandry_and_archery_defs }) do
+        for _, d in ipairs(extra(b)) do
+            defs[#defs + 1] = d
+        end
     end
     return defs
 end
@@ -380,10 +495,36 @@ local function is_container_type(t)
         or t == 'BUCKET' or t == 'CAGE' or t == 'BACKPACK' or t == 'QUIVER' or t == 'FLASK'
 end
 
+local function is_sand_bag(item)
+    for _, inside in ipairs(dfhack.items.getContainedItems(item)) do
+        if inside:getType() == df.item_type.POWDER_MISC then
+            local m = dfhack.matinfo.decode(inside)
+            if m and m.inorganic and m.inorganic.flags.SOIL_SAND then return true end
+        end
+    end
+    return false
+end
+
 local function item_matches_filter(item, f, ji)
     if item.flags.forbid or item.flags.dump or item.flags.in_job then return false end
     local itype = item:getType()
     local tname = tostring(df.item_type[itype])
+    -- What DFHack's matcher can't judge without a job: decide on the item alone.
+    if filter_flag(f, 'sand_bearing') then return tname == 'BAG' and is_sand_bag(item) end
+    if filter_flag(f, 'body_part') then
+        if tname ~= 'CORPSEPIECE' or item.flags.rotten then return false end
+        local part = item.corpse_flags
+        if filter_flag(f, 'bone') then return part.bone end
+        return part.hair_wool or part.yarn
+    end
+    if filter_flag(f, 'milk') or filter_flag(f, 'glass_making') then
+        local m = dfhack.matinfo.decode(item)
+        if not m then return false end
+        if filter_flag(f, 'milk') then
+            return tname == 'LIQUID_MISC' and m.material.id == 'MILK' and not item.flags.rotten
+        end
+        return tname == 'ROUGH' and m.inorganic ~= nil and m.inorganic.id == 'CRYSTAL_ROCK'
+    end
     if f.item_type and f.item_type >= 0 then
         if itype ~= f.item_type then return false end
     elseif f.vector_id and f.vector_id ~= 0 then
@@ -564,6 +705,28 @@ local function material_category_matches(item, job_fields)
     return not recognized or matched
 end
 
+local function any_unit(test)
+    for _, u in ipairs(df.global.world.units.active) do
+        if util.is_fort_animal(u) and test(u) then return true end
+    end
+    return false
+end
+
+-- What a job needs besides items.
+local function missing_setup(def)
+    local jt = def.job_fields.job_type
+    if jt == df.job_type.CollectSand then
+        for _, z in ipairs(df.global.world.buildings.other.ZONE_SAND_COLLECTION) do
+            if z.spec_sub_flag.active then return nil end
+        end
+        return 'there is no sand zone: zone.create type=SandCollection on sand (it also needs an empty bag)'
+    elseif jt == df.job_type.MilkCreature then
+        if not any_unit(function(u) return dfhack.units.isMilkable(u) and dfhack.units.isAdult(u) end) then
+            return 'the fort has no adult animal that gives milk'
+        end
+    end
+end
+
 local function preflight_def(def, opts)
     opts = opts or {}
     local exclude_trader = opts.exclude_trader ~= false
@@ -579,7 +742,7 @@ local function preflight_def(def, opts)
         for i = 0, #all - 1 do
             local item = all[i]
             if item then
-                if material_category_matches(item, def.job_fields) then
+                if filter_flag(f, 'body_part') or material_category_matches(item, def.job_fields) then
                     if exclude_trader and util.is_trader_item(item) then
                         if item_matches_filter(item, f, ji) then trader_excluded = trader_excluded + 1 end
                     elseif item_matches_filter(item, f, ji) then
@@ -602,6 +765,11 @@ local function preflight_def(def, opts)
             warnings[#warnings + 1] = 'no available item matches required filter: ' .. req
                 .. ' (job may wait or auto-cancel until one is available)'
         end
+    end
+    local setup = missing_setup(def)
+    if setup then
+        ready = false
+        warnings[#warnings + 1] = setup
     end
     return {
         ready = ready, filters = filters, warnings = warnings,

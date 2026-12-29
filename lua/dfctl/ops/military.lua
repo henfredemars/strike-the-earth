@@ -196,6 +196,27 @@ local function order_of(s)
     return { type = tostring(o._type):match('squad_order_(%w+)st') or 'other' }
 end
 
+-- What an ammunition line may be made of, as the squad's ammunition screen offers it.
+local AMMO_MATERIALS = { any = -1, wood = df.entity_material_category.Wood,
+    bone = df.entity_material_category.Bone, metal = df.entity_material_category.AmmoMetal }
+
+local function ammo_list(specs)
+    local out = {}
+    for _, a in ipairs(specs) do
+        local material = tostring(a.material_class)
+        for name, class in pairs(AMMO_MATERIALS) do
+            if class == a.material_class then material = name end
+        end
+        local def = a.item_subtype >= 0 and dfhack.items.getSubtypeDef(a.item_type, a.item_subtype)
+        out[#out + 1] = { ammo = def and def.name_plural or tostring(df.item_type[a.item_type]),
+            amount = a.amount, material = material, combat = a.flags.use_combat == true,
+            training = a.flags.use_training == true, assigned = #a.assigned }
+    end
+    return out
+end
+
+local NO_LEADER = 'the squad has no leader, so it gets no ammunition: nobles.assign its commander or captain'
+
 local function squad_brief(s)
     local members = squad_members(s)
     local r = nil
@@ -211,6 +232,8 @@ local function squad_brief(s)
         routine = r and (ROUTINE_NAMES[r] or tostring(r)) or nil,
         barracks = barracks_list(s),
         order = order_of(s),
+        leader = s.positions[0].occupant >= 0,
+        ammo = ammo_list(s.ammo.ammunition),
     }
 end
 
@@ -237,7 +260,8 @@ M["military.squads"] = function(args, ctx)
     local out = {}
     for _, s in ipairs(fort_squads()) do out[#out + 1] = squad_brief(s) end
     table.sort(out, function(a, b) return a.id < b.id end)
-    return { count = #out, squads = out }
+    return { count = #out, squads = out,
+        hunter_ammo = ammo_list(df.global.plotinfo.equipment.hunter_ammunition) }
 end
 
 M["military.squad_create"] = function(args, ctx)
@@ -277,6 +301,7 @@ M["military.squad_create"] = function(args, ctx)
             local ok, s = pcall(dfhack.military.makeSquad, c.id)
             if ok and s then
                 if args.name then pcall(function() s.name.nickname = args.name end) end
+                if not util.seat_leader(s) then ctx.warn(NO_LEADER) end
                 return {
                     created = true,
                     squad = squad_brief(s),
@@ -310,6 +335,10 @@ M["military.assign"] = function(args, ctx)
     if u.military.squad_id ~= -1 and u.military.squad_id ~= sid then
         return nil, ('unit %d is already in squad %d; unassign first'):format(uid, u.military.squad_id)
     end
+    util.seat_leader(s)
+    if u.military.squad_id == sid then
+        return { unit_id = uid, squad_id = sid, squad_pos = u.military.squad_position, added = true }
+    end
     if pos == -1 then
         -- addToSquad(-1) picks the first open slot, but refuses to fill the
         -- leader slot (0). Choose an open non-leader slot explicitly.
@@ -342,8 +371,9 @@ M["military.assign_barracks"] = function(args, ctx)
         if b and b.id == bid then zone = b; break end
     end
     if not zone then return nil, 'no building with id ' .. bid end
-    if zone:getType() ~= df.building_type.Civzone or zone:getSubtype() ~= df.civzone_type.Barracks then
-        return nil, 'building ' .. bid .. ' is not a Barracks zone'
+    if zone:getType() ~= df.building_type.Civzone or (zone:getSubtype() ~= df.civzone_type.Barracks
+            and zone:getSubtype() ~= df.civzone_type.ArcheryRange) then
+        return nil, 'building ' .. bid .. ' is not a Barracks or ArcheryRange zone'
     end
     local function optbool(key, default)
         if args[key] == nil then return default end
@@ -427,6 +457,47 @@ local function request_equip(s)
             flags[k] = true
         end
     end
+end
+
+M["military.set_ammo"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    local s = find_squad(sid)
+    if not s then return nil, 'no fort squad with id ' .. sid end
+    local clear, ce = util.bool_arg(args.clear, 'clear', false); if clear == nil then return nil, ce end
+    local add, ae = util.bool_arg(args.add, 'add', false); if add == nil then return nil, ae end
+    local combat, be = util.bool_arg(args.combat, 'combat', true); if combat == nil then return nil, be end
+    local training, te = util.bool_arg(args.training, 'training', true); if training == nil then return nil, te end
+    local amount, class
+    if not clear then
+        amount, e = util.integer(args.amount or 100, 'amount', { min = 1, max = 5000 })
+        if not amount then return nil, e end
+        class = AMMO_MATERIALS[tostring(args.material or 'any'):lower()]
+        if not class then return nil, 'material must be any, wood, bone or metal' end
+        if not combat and not training then return nil, 'ammunition for neither combat nor training is never used' end
+    end
+    local list = s.ammo.ammunition
+    if not add then
+        for i = #list - 1, 0, -1 do
+            local old = list[i]
+            list:erase(i)
+            old:delete()
+        end
+    end
+    if not clear then
+        local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+        local spec = df.squad_ammo_spec:new()
+        spec.item_type = df.item_type.AMMO
+        spec.item_subtype = civ.resources.ammo_type[0]
+        spec.material_class, spec.mattype, spec.matindex = class, -1, -1
+        spec.amount = amount
+        spec.flags.use_combat, spec.flags.use_training = combat, training
+        list:insert('#', spec)
+    end
+    if not util.seat_leader(s) then ctx.warn(NO_LEADER) end
+    request_equip(s)
+    return { squad_id = sid, ammo = ammo_list(list) }
 end
 
 M["military.set_uniform"] = function(args, ctx)
@@ -707,6 +778,7 @@ M["military.cancel_orders"] = function(args, ctx)
 end
 
 M._meta = {
+    ["military.set_ammo"] = { read = false, description = "Set the ammunition a squad carries, like its ammunition screen: replaces the list (add=true appends a line, clear=true empties it). Marksdwarves need this and a crossbow uniform", params = { "squad_id", "amount=100", "material=any|wood|bone|metal", "combat=true", "training=true", "add=false", "clear=false" } },
     ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z" } },
     ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "force=false (needed for non-hostiles)" } },
     ["military.cancel_orders"] = { read = false, description = "Cancel a squad's station or kill order", params = { "squad_id" } },

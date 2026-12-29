@@ -74,7 +74,8 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "wo
                  "zone.assign_role_ui", "zone.recognize_high_priest_ui", "zone.set_active", "zone.remove",
                  "burrow.", "military.", "nobles.assign", "nobles.vacate",
                  "units.set_labor", "units.assign_work_detail", "units.set_work_detail_mode",
-                 "units.apply_preset", "units.set_slaughter",
+                 "units.apply_preset", "units.set_slaughter", "units.set_gelding", "units.set_adoption",
+                 "units.set_training",
                  "kitchen.set_cooking", "trade.haul", "trade.call_broker", "trade.offer_ui",
                  "petitions.answer_ui", "diplomacy.request", "diplomacy.finish_ui")
 

@@ -217,6 +217,31 @@ bin/dfctl core.standing_orders brief=true                             # every or
 bin/dfctl core.set_standing_order name=auto_collect_webs setting=off  # keep off: it sends civilians into danger
 ```
 
+**Marksdwarves and hunters** need four things: a crossbow, a quiver, bolts and somewhere
+to train. Do it in this order:
+
+```bash
+bin/dfctl military.set_uniform squad_id=SQUAD template_id=2 weapon_subtype=crossbow   # 2 leather, 3 metal armor
+bin/dfctl military.set_ammo squad_id=SQUAD amount=100 material=wood combat=false      # train on wood...
+bin/dfctl military.set_ammo squad_id=SQUAD amount=250 material=metal training=false add=true   # ...fight with metal
+bin/dfctl zone.create type=Barracks x=X y=Y z=Z width=5 height=5                      # training starts here
+bin/dfctl build.furniture type=ArcheryTarget x=X+6 y=Y z=Z
+bin/dfctl zone.create type=ArcheryRange x=X y=Y z=Z width=7 height=1 shoot_from=left  # targets on the far side
+bin/dfctl military.assign_barracks squad_id=SQUAD building_id=BARRACKS train=true
+bin/dfctl military.assign_barracks squad_id=SQUAD building_id=RANGE train=true
+bin/dfctl military.set_routine squad_id=SQUAD routine=constant_training
+```
+
+- `military.squads` shows `leader` and, per ammunition line, `assigned` (bolt stacks).
+  A squad with no leader never gets bolts: `nobles.assign` its militia commander or captain.
+- Soldiers must not have the `MINE`, `CUTWOOD` or `HUNT` labors: their tool keeps the
+  crossbow out of their hands.
+- Hunters take bolts first (`hunter_ammo` in `military.squads`). No bolts, no hunting.
+- Bolts and crossbows are workshop jobs (`industry.md`, "Archery"); quivers come from leather.
+
+**Fortifications** (arrow slits): `designate.rect mode=smooth` on a natural stone wall,
+wait until it is smoothed, then `mode=fortification`. Or `build.construction type=Fortification`.
+
 Animals:
 
 ```bash
@@ -224,11 +249,16 @@ bin/dfctl units.animals                              # species, sex, age, pet, u
 bin/dfctl zone.create type=Pen x=X y=Y z=Z width=10 height=10      # a pasture, on grass
 bin/dfctl zone.assign_animal id=ZONE unit_ids='[1,2,3]'            # without id= it takes them out
 bin/dfctl units.set_slaughter unit_ids='[4]'                       # enabled=false to unmark
+bin/dfctl units.set_gelding unit_ids='[5]'                         # stops a male breeding; enabled=false
+bin/dfctl units.set_training unit_ids='[6]' train=war              # or hunting, none
+bin/dfctl units.set_adoption unit_ids='[7]'                        # let a dwarf adopt it; enabled=false
 ```
 
 A zone that is switched off is not used: `zone.set_active all=true`. Grazers need grass or
 they starve. Keep a breeding pair or two of a species (one male is
 enough for many females) and butcher surplus males; a Butchers workshop does the work.
+`units.animals` shows each one's `uses` (grazer, milk, eggs), marks and `trainable`.
+What to build for milk, wool and eggs: `industry.md`, "Animals".
 
 ```bash
 bin/dfctl fort.attention brief=true              # wounded, petitions, squad size, unarmed soldiers, loose artifacts, open alerts

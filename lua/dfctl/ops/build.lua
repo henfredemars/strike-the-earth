@@ -7,7 +7,7 @@ local FURNITURE = {
     Hatch = true, GrateWall = true, GrateFloor = true, WindowGlass = true, WindowGem = true,
     Cage = true, Chain = true, AnimalTrap = true, NestBox = true, OfferingPlace = true,
     Bookcase = true, DisplayFurniture = true, Instrument = true, Slab = true,
-    TractionBench = true,
+    TractionBench = true, ArcheryTarget = true, Hive = true,
 }
 
 local function eligible_builder_count(required_labors)

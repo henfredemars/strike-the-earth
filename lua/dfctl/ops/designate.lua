@@ -5,7 +5,7 @@ local M = {}
 local MODES = {
     mine = 'dig', channel = 'dig', upstair = 'dig', downstair = 'dig',
     updownstair = 'dig', ramp = 'dig', gather = 'dig',
-    chop = 'chop', smooth = 'smooth', engrave = 'engrave',
+    chop = 'chop', smooth = 'smooth', engrave = 'engrave', fortification = 'smooth',
     clear = 'clear',
 }
 
@@ -158,6 +158,16 @@ local function apply_mode(pos, flags, mode, start_pos, check_reach)
             return false, 'not a wall or floor'
         end
         if flags.smooth == 1 or flags.smooth == 2 then return false, 'already smooth/engraved' end
+        flags.smooth = 1
+        return true
+    end
+    if mode == 'fortification' then
+        -- the game carves slits by "smoothing" a wall that is already smooth
+        if flags.hidden then return false, 'hidden' end
+        if shape ~= df.tiletype_shape.WALL or attrs.special ~= df.tiletype_special.SMOOTH then
+            return false, 'not a smoothed wall (designate mode=smooth first)'
+        end
+        if flags.smooth == 1 then return false, 'already designated' end
         flags.smooth = 1
         return true
     end
@@ -735,7 +745,7 @@ M["designate.progress"] = function(args, ctx)
 end
 
 M._meta = {
-    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
+    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, fortification (arrow slits in a smoothed wall), clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
     ["designate.trees"] = { read = false, description = "Cut down N reachable unmarked trees nearest to x/y/z (or fort center); reports remaining reachable trees and warns when below warn_remaining (rationing); clear warning when area/embark has no trees", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true", "warn_remaining=5" } },
     ["designate.gather"] = { read = false, description = "Designate gathering N nearest reachable unmarked shrubs (fruits/plants) to x/y/z or fort center; reports remaining and handles no shrubs clearly", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true" } },
     ["designate.progress"] = { read = true, description = "How much of a rectangle is still marked or being worked (used by turn.py's wait for=$room)", params = { "x1", "y1", "z1", "x2", "y2", "z2" } },

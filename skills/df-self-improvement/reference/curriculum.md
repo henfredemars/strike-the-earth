@@ -126,10 +126,12 @@ for stone").
       uniform). Give every soldier at least a helmet
 - [ ] A Barracks zone with the squad assigned (`military.assign_barracks`) and a
       training routine (`military.set_routine`)
+- [ ] A squad of marksdwarves behind fortifications (`commands.md`, "Marksdwarves and
+      hunters"): crossbows, quivers, bolts, an ArcheryRange, and a leader
 - [ ] Caverns explored only behind something you can seal
 
 **Killers:** rotten clothes ruining everyone's mood; an unsealed cavern.
-Exact job names for these chains: `industry.md`.
+Exact job names for these chains, and for animals, glass and bolts: `industry.md`.
 
 **Wiki:** Clothing, Metal industry, Military quickstart, Caverns
 

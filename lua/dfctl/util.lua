@@ -637,4 +637,33 @@ function M.pasture_of(u)
     return ref and ref.building_id or nil
 end
 
+-- Whether a tile is sand, which glassmaking collects.
+function M.tile_is_sand(x, y, z)
+    local tt = dfhack.maps.getTileType(x, y, z)
+    if not tt or df.tiletype.attrs[tt].material ~= df.tiletype_material.SOIL then return false end
+    local info = require('tile-material').GetTileMat(x, y, z)
+    return info ~= nil and info.inorganic ~= nil and info.inorganic.flags.SOIL_SAND == true
+end
+
+-- A squad's leader is whoever holds the post that commands it (militia commander
+-- or captain). The game seats them; makeSquad does not, and a squad without one is
+-- never handed ammunition. Returns true when the squad has a leader.
+function M.seat_leader(s)
+    local pos = s.positions[0]
+    if pos.occupant >= 0 then return true end
+    local e = M.fort_entity()
+    for _, a in ipairs(e and e.positions.assignments or {}) do
+        if a.squad_id == s.id and a.histfig >= 0 then
+            local hf = df.historical_figure.find(a.histfig)
+            local u = hf and df.unit.find(hf.unit_id)
+            if not u or not dfhack.units.isAlive(u) or u.military.squad_id >= 0 then return false end
+            pos.occupant = a.histfig
+            u.military.squad_id, u.military.squad_position = s.id, 0
+            u.uniform.pickup_flags.update = true
+            return true
+        end
+    end
+    return false
+end
+
 return M

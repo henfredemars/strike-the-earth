@@ -113,3 +113,9 @@ section of `commands.md`). Trade through those commands, not by clicking the scr
   unhappy") or the broker never reaches the depot.
 - A meeting that is ready waits behind a DIPLOMACY box and does not open by itself:
   `diplomacy.meet_ui` (commands: the outpost liaison).
+
+## Marksdwarves don't train or carry no bolts
+
+Check `military.squads`: `leader` must be true, `ammo` must have a line, and the squad
+needs a Barracks as well as an ArcheryRange. No soldier may have `MINE`, `CUTWOOD` or
+`HUNT`. Every soldier needs a quiver, and there must be bolts left after the hunters.

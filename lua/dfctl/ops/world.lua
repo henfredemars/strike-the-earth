@@ -253,11 +253,11 @@ M["world.scan"] = function(args, ctx)
         tree = true, sapling = true, shrub = true, wall = true, floor = true,
         ramp = true, stairs = true, fortification = true, boulder = true,
         soil = true, stone = true, mineral = true, open = true, other = true,
-        liquid = true, unrevealed = true,
+        liquid = true, unrevealed = true, sand = true,
     }
     if want ~= nil and not findable[want] then
         return nil, 'unknown find category: ' .. tostring(want)
-            .. ' (choices: tree, sapling, shrub, wall, floor, ramp, stairs, fortification, boulder, soil, stone, mineral, open, other, liquid, unrevealed)'
+            .. ' (choices: tree, sapling, shrub, wall, floor, ramp, stairs, fortification, boulder, soil, stone, mineral, open, other, liquid, unrevealed, sand)'
     end
     look_at(args, p1, p2)
     local counts, samples = {}, {}
@@ -283,7 +283,9 @@ M["world.scan"] = function(args, ctx)
                     elseif material == 'MINERAL' then made_of = 'mineral' end
                 end
                 if made_of and made_of ~= cat then counts[made_of] = (counts[made_of] or 0) + 1 end
-                if want and (cat == want or made_of == want) then
+                local sand = not info.hidden and util.tile_is_sand(x, y, z)
+                if sand then counts.sand = (counts.sand or 0) + 1 end
+                if want and (cat == want or made_of == want or (want == 'sand' and sand)) then
                     local list = samples[want] or {}
                     if #list < sample_limit then list[#list + 1] = { x = x, y = y, z = z, type = info.type, shape = info.shape } end
                     samples[want] = list

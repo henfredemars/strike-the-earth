@@ -236,6 +236,9 @@ M["nobles.assign"] = function(args, ctx)
         df.global.plotinfo.manager_timer = 0
     end
 
+    -- a militia commander or captain leads the post's squad
+    local led = a.squad_id >= 0 and df.squad.find(a.squad_id)
+    if led then util.seat_leader(led) end
     pcall(function()
         dfhack.gui.showAnnouncement(
             ('%s has been appointed to the position of %s.'):format(

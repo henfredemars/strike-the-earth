@@ -222,6 +222,9 @@ local function attach_location(zone, loc_type, args)
     return loc.id
 end
 
+-- Which way the shooting goes, by the side the shooters stand on.
+local SHOOT_FROM = { left = { 1, 0 }, right = { -1, 0 }, top = { 0, 1 }, bottom = { 0, -1 } }
+
 local function zone_brief(b)
     local assigned = nil
     if b.assigned_unit_id and b.assigned_unit_id >= 0 then
@@ -278,6 +281,15 @@ M["zone.create"] = function(args, ctx)
             return nil, 'assigned_unit_id ' .. assigned .. ' is not a citizen'
         end
     end
+    local shoot_from = nil
+    if args.shoot_from ~= nil then
+        if type_name ~= 'ArcheryRange' then return nil, 'shoot_from= is for an ArcheryRange zone' end
+        shoot_from = SHOOT_FROM[tostring(args.shoot_from):lower()]
+        if not shoot_from then return nil, 'shoot_from must be left, right, top or bottom' end
+    elseif type_name == 'ArcheryRange' then
+        return nil, 'an ArcheryRange needs shoot_from=left|right|top|bottom: the side soldiers stand on, '
+            .. 'opposite the archery targets'
+    end
     local loc_arg = args.location and tostring(args.location):lower() or nil
     local location_type = loc_arg or AUTO_LOCATION[type_name]
     if args.religion ~= nil or args.deity ~= nil then
@@ -311,6 +323,16 @@ M["zone.create"] = function(args, ctx)
     if not found then return nil, 'zone was not found after creation' end
     -- as a zone painted by hand: left off, nobody uses it (no animal is led to a pasture)
     found.spec_sub_flag.active = true
+    if shoot_from then
+        found.zone_settings.archery.dir_x, found.zone_settings.archery.dir_y = shoot_from[1], shoot_from[2]
+    end
+    if type_name == 'SandCollection' then
+        local sand = false
+        for x = pos.x, pos.x + width - 1 do
+            for y = pos.y, pos.y + height - 1 do sand = sand or util.tile_is_sand(x, y, pos.z) end
+        end
+        if not sand then ctx.warn('no sand in this zone: nothing can be collected here') end
+    end
     if assigned then
         found.assigned_unit_id = assigned
     end
@@ -939,7 +961,7 @@ M._meta = {
     ['zone.religions'] = { read = true, description = 'Religions and gods citizens follow, for zone.create type=Temple religion=ID or deity=ID', params = {} },
     ['zone.high_priest_ui'] = { read = false, description = 'Checks for zone.recognize_high_priest_ui, which presses the temple complex button (location=ID)', params = { 'location', 'select' } },
     ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role_ui, zone.assign_priest); a temple to a religion also shows its priesthood', params = {} },
-    ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition", "religion", "deity", "class", "configure", "details", "needs_profession" } },
+    ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "shoot_from", "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition", "religion", "deity", "class", "configure", "details", "needs_profession" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },
     ["zone.assign_animal"] = { read = false, description = "Put animals in a Pen/Pasture zone; without id, take them out of theirs", params = { "unit_id or unit_ids", "id (zone)" } },

@@ -1004,6 +1004,111 @@ def test_animals():
             call("zone.remove", {"id": pen})
 
 
+def test_glass_husbandry_archery():
+    """Glass, animal and archery jobs are listed; their orders and zones are set and refused as they should be."""
+    stock_materials()
+    stock_materials()
+    built = []
+
+    def shop(op, kind):
+        x, y = find_spot(3, 3)
+        made = call(op, {"type": kind, "x": x, "y": y, "z": ov_z()})["data"]["id"]
+        built.append(made)
+        call("test.finish_building", {"id": made})
+        return made
+
+    def jobs(building):
+        return {j["name"] for j in call("workshop.list_jobs", {"building_id": building})["data"]["jobs"]}
+
+    try:
+        for op, kind, wanted in (
+                ("build.workshop", "GlassFurnace", {"collect sand", "make raw green glass", "make green glass door",
+                                                   "make clear glass window", "make crystal glass table"}),
+                ("build.workshop", "Farmers", {"milk creature", "shear creature", "make cheese", "spin thread"}),
+                ("build.workshop", "Craftsdwarfs", {"make wooden bolts", "make bone bolts", "make rock nest box",
+                                                    "make rock hive", "make bone crafts"}),
+                ("build.workshop", "Bowyers", {"make wooden crossbow", "make bone crossbow"})):
+            made = shop(op, kind)
+            assert wanted <= jobs(made), (kind, wanted - jobs(made))
+            if kind == "GlassFurnace":
+                call("test.create_item", {"item": "BAR", "material": "COAL:CHARCOAL", "count": 2})
+                lua_line("local u=dfhack.units.getCitizens()[1]; local s=dfhack.matinfo.find('INORGANIC:SAND_TAN'); "
+                         "local c=dfhack.matinfo.find('PLANT:GRASS_TAIL_PIG:THREAD'); "
+                         "local bag=dfhack.items.createItem(u,df.item_type.BAG,-1,c.type,c.index)[1]; "
+                         "local sand=dfhack.items.createItem(u,df.item_type.POWDER_MISC,-1,s.type,s.index)[1]; "
+                         "print(dfhack.items.moveToContainer(sand,bag))")
+                ready = call("workshop.preflight", {"building_id": made, "job": "make green glass door"})["data"]
+                assert ready["ready"], ready
+    finally:
+        for made in built:
+            call("build.remove", {"id": made})
+
+    animals = call("units.animals")["data"]["animals"]
+    beast = next(a for a in animals if a["tame"] and not a.get("pet"))
+    female = next(a for a in animals if a["sex"] == "female")
+
+    def row(unit):
+        return next(a for a in call("units.animals")["data"]["animals"] if a["id"] == unit)
+
+    call("units.set_gelding", {"unit_id": female["id"]}, expect_ok=False)
+    call("units.set_gelding", {"unit_id": female["id"], "enabled": False})
+    call("units.set_adoption", {"unit_id": beast["id"]})
+    assert row(beast["id"])["adoption"] is True
+    call("units.set_adoption", {"unit_id": beast["id"], "enabled": False})
+    assert not row(beast["id"]).get("adoption")
+    dog = next((a for a in animals if "war" in (a.get("trainable") or [])), None)
+    assert dog, "no animal of the embark can be war trained"
+    call("units.set_training", {"unit_id": dog["id"], "train": "war"})
+    assert row(dog["id"])["training"] == "war"
+    call("units.set_training", {"unit_id": dog["id"], "train": "hunting"})
+    assert row(dog["id"])["training"] == "hunting"
+    call("units.set_training", {"unit_id": dog["id"], "train": "none"})
+    assert not row(dog["id"]).get("training")
+    call("units.set_training", {"unit_id": dog["id"], "train": "dance"}, expect_ok=False)
+
+    squads = call("military.squads")["data"]["squads"]
+    assert squads, "needs the squad from the military tests"
+    sid = squads[0]["id"]
+    # whoever takes the commanding post leads the squad; without a leader it gets no ammunition
+    if not squads[0]["leader"]:
+        free = next(u["id"] for u in call("units.list", {"limit": 100})["data"]["units"]
+                    if u["id"] not in {m["unit_id"] for s in squads for m in s["members"]})
+        call("nobles.assign", {"position": "MILITIA_COMMANDER", "unit_id": free})
+        squads = call("military.squads")["data"]["squads"]
+    sid = next(s["id"] for s in squads if s["leader"])
+    one = call("military.set_ammo", {"squad_id": sid, "amount": 50, "material": "wood", "training": False})["data"]
+    [line] = one["ammo"]
+    assert (line["ammo"], line["amount"], line["material"], line["training"]) == ("bolts", 50, "wood", False), one
+    two = call("military.set_ammo", {"squad_id": sid, "add": True})["data"]["ammo"]
+    assert [a["material"] for a in two] == ["wood", "any"], two
+    call("military.set_ammo", {"squad_id": sid, "material": "cheese"}, expect_ok=False)
+    assert not call("military.set_ammo", {"squad_id": sid, "clear": True})["data"]["ammo"]
+
+    x, y = find_spot(5, 3)
+    z = ov_z()
+    call("zone.create", {"type": "ArcheryRange", "x": x, "y": y, "z": z, "width": 5, "height": 1},
+         expect_ok=False)
+    call("test.create_item", {"item": "TOOL:ITEM_TOOL_HIVE", "material": "INORGANIC:GRANITE", "count": 1})
+    hive = call("build.furniture", {"type": "Hive", "x": x + 4, "y": y + 1, "z": z})["data"]["id"]
+    call("build.remove", {"id": hive})
+    target = call("build.furniture", {"type": "ArcheryTarget", "x": x + 4, "y": y, "z": z})["data"]["id"]
+    ranged = call("zone.create", {"type": "ArcheryRange", "x": x, "y": y, "z": z, "width": 5, "height": 1,
+                                  "shoot_from": "left"})["data"]["id"]
+    sand = call("zone.create", {"type": "SandCollection", "x": x, "y": y + 2, "z": z, "width": 2,
+                                "height": 1})
+    try:
+        assert call("military.assign_barracks", {"squad_id": sid, "building_id": ranged})["data"]["assigned"]
+        call("military.assign_barracks", {"squad_id": sid, "building_id": ranged, "train": False})
+        call("world.scan", {"x": x, "y": y, "z": z, "radius": 5, "find": "sand"})
+        refused = call("designate.rect", {"mode": "fortification", "x": x, "y": y + 1, "z": z,
+                                          "width": 1, "height": 1})["data"]
+        assert not refused["changed"], refused
+    finally:
+        for zone in (ranged, sand["data"]["id"]):
+            call("zone.remove", {"id": zone})
+        call("build.remove", {"id": target})
+
+
 def test_standing_orders():
     """Each standing order reads and sets as its button's setting."""
     def all_orders():
@@ -2488,6 +2593,7 @@ def main() -> int:
         ("military uniform/equip", test_military_uniform_and_equip),
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
+        ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),
         ("agent note", test_agent_note),
         ("standing orders", test_standing_orders),

@@ -1,4 +1,5 @@
 local util = require('dfctl.util')
+local utils = require('utils')
 local M = {}
 
 local function labor_list()
@@ -679,6 +680,58 @@ end
 
 ---------------------------------------------------------------- animals
 
+local trainable
+
+local function training_of(id)
+    for _, a in ipairs(df.global.plotinfo.training.training_assignments) do
+        if a.animal_id == id then
+            return a.flags.train_war and 'war' or a.flags.train_hunt and 'hunting' or 'taming'
+        end
+    end
+end
+
+local function can_train(u, kind)
+    local caste = dfhack.units.getCasteRaw(u)
+    local flag = kind == 'war' and 'TRAINABLE_WAR' or 'TRAINABLE_HUNTING'
+    return caste ~= nil and caste.flags[flag] == true and dfhack.units.isAdult(u)
+        and not dfhack.units.isWar(u) and not dfhack.units.isHunter(u)
+end
+
+function trainable(u)
+    local out = {}
+    for _, kind in ipairs({ 'war', 'hunting' }) do
+        if can_train(u, kind) then out[#out + 1] = kind end
+    end
+    return #out > 0 and out or nil
+end
+
+local function can_geld(u)
+    return dfhack.units.isMale(u) and not dfhack.units.isGelded(u) and dfhack.units.isGeldable(u)
+end
+
+-- Tame fort animals named by unit_id or unit_ids, all checked before any is touched.
+local function named_animals(args, check)
+    local ids = args.unit_ids or { args.unit_id }
+    if type(ids) ~= 'table' or #ids == 0 then return nil, 'give unit_id, or unit_ids as a list' end
+    local out = {}
+    for _, v in ipairs(ids) do
+        local id, e = util.integer(v, 'unit_id', { min = 0 }); if not id then return nil, e end
+        local u = util.unit_by_id(id)
+        if not u or not util.is_fort_animal(u) then return nil, ('unit %d is not an animal of this fort'):format(id) end
+        if not dfhack.units.isTame(u) then return nil, ('unit %d is not tame'):format(id) end
+        local why = check and check(u)
+        if why then return nil, ('unit %d %s'):format(id, why) end
+        out[#out + 1] = u
+    end
+    return out
+end
+
+local function ids_of(units)
+    local out = {}
+    for _, u in ipairs(units) do out[#out + 1] = u.id end
+    return out
+end
+
 local function animal_row(u)
     local is = dfhack.units
     local uses = {}
@@ -696,6 +749,10 @@ local function animal_row(u)
         pet = u.relationship_ids.PetOwner ~= -1 or nil,
         uses = #uses > 0 and uses or nil,
         slaughter = u.flags2.slaughter or nil,
+        geld = u.flags3.marked_for_gelding or nil,
+        adoption = u.flags3.available_for_adoption or nil,
+        training = training_of(u.id),
+        trainable = trainable(u),
         pasture = util.pasture_of(u),
         pos = { x = u.pos.x, y = u.pos.y, z = u.pos.z },
     }
@@ -751,7 +808,73 @@ M["units.set_slaughter"] = function(args, ctx)
     return { unit_ids = marked, slaughter = enabled }
 end
 
+M["units.set_gelding"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local enabled, ee = util.bool_arg(args.enabled, 'enabled', true)
+    if enabled == nil then return nil, ee end
+    local units, e = named_animals(args, function(u)
+        if enabled and not can_geld(u) then return 'cannot be gelded (female, already gelded, or nothing to geld)' end
+    end)
+    if not units then return nil, e end
+    for _, u in ipairs(units) do u.flags3.marked_for_gelding = enabled end
+    return { unit_ids = ids_of(units), geld = enabled }
+end
+
+M["units.set_adoption"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local enabled, ee = util.bool_arg(args.enabled, 'enabled', true)
+    if enabled == nil then return nil, ee end
+    local units, e = named_animals(args, function(u)
+        if enabled and u.relationship_ids.PetOwner ~= -1 then return 'is already someone\'s pet' end
+    end)
+    if not units then return nil, e end
+    for _, u in ipairs(units) do u.flags3.available_for_adoption = enabled end
+    return { unit_ids = ids_of(units), adoption = enabled }
+end
+
+M["units.set_training"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local kind = tostring(args.train or ''):lower()
+    if kind ~= 'war' and kind ~= 'hunting' and kind ~= 'none' then return nil, 'train must be war, hunting or none' end
+    local units, e = named_animals(args, function(u)
+        if kind ~= 'none' and not can_train(u, kind) then
+            return 'cannot be trained for ' .. kind .. ' (species, too young, or already war or hunting trained)'
+        end
+    end)
+    if not units then return nil, e end
+    local list = df.global.plotinfo.training.training_assignments
+    for _, u in ipairs(units) do
+        local found
+        for i = 0, #list - 1 do
+            if list[i].animal_id == u.id then found = i end
+        end
+        if kind == 'none' then
+            local a = found and list[found]
+            if a and (a.flags.train_war or a.flags.train_hunt) then
+                list:erase(found)
+                a:delete()
+            end
+        else
+            local a = found and list[found]
+            if not a then
+                a = df.training_assignment:new()
+                a.animal_id, a.trainer_id = u.id, -1
+                a.flags.any_trainer = true
+                utils.insert_sorted(list, a, 'animal_id')
+            end
+            a.flags.train_war, a.flags.train_hunt = kind == 'war', kind == 'hunting'
+        end
+    end
+    return { unit_ids = ids_of(units), train = kind }
+end
+
 M._meta = {
+    ["units.set_gelding"] = { read = false, description = "Mark male animals to be gelded (or unmark): gelded animals do not breed", params = { "unit_id or unit_ids", "enabled=true" } },
+    ["units.set_adoption"] = { read = false, description = "Offer tame animals for dwarves to adopt as pets (pets can never be slaughtered)", params = { "unit_id or unit_ids", "enabled=true" } },
+    ["units.set_training"] = { read = false, description = "Assign animals to war or hunting training (any trainer); train=none cancels. Needs a dwarf with the Animal Training labor", params = { "unit_id or unit_ids", "train=war|hunting|none" } },
     ["units.animals"] = { read = true, description = "The fort's animals: species, sex, age, pet, uses (grazer, milk, eggs, war), slaughter mark and pasture, with counts by species", params = {} },
     ["units.set_slaughter"] = { read = false, description = "Mark tame animals for slaughter, or unmark them (pets cannot be)", params = { "unit_id or unit_ids", "enabled=true" } },
     ["units.roster"] = { read = true, description = "One row per adult citizen: top skills and levels, enabled labors (labors_off instead when most are on; hauling only counted), squad, noble posts, idle. skill= takes a skill or labor name and lists only those who have it, best first", params = { "skill", "idle" } },

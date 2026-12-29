@@ -35,6 +35,8 @@ over the seven-dwarf outpost it was building.*
 
 **Manage the fort**
 
+- Animals (pasture, slaughter, geld, war and hunting training, adoption), glass
+  making, and archery (ranges, squad ammunition, fortifications).
 - Dig, fell trees and gather plants; place workshops, furniture, constructions,
   bridges, traps and levers; lay out farms, stockpiles, zones and burrows.
 - Queue workshop jobs and manager orders, including standing orders.
