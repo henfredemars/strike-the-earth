@@ -38,7 +38,7 @@ CHUNK = 1200          # look at the fort at least once a day
 MAX_DAYS = 6.0        # per ordinary call
 LONG_DAYS = 28.0      # per long turn
 BUDGET = 95.0         # wall seconds; most agent shells stop a command at 120
-SQUAD_FROM, PER_SOLDIER = 10, 5   # one soldier per five dwarves, once there are ten
+SQUAD_FROM, SQUAD_PERCENT = 10, (15, 20)   # share of dwarves under arms, once there are ten
 LOW_DRINK = 5         # per citizen
 LOW_FOOD = 10
 # Notices that do not stop the clock. Everything else does, at once. dfctl's own
@@ -75,7 +75,7 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "wo
                  "zone.create", "zone.assign_unit", "zone.assign_animal", "zone.assign_priest",
                  "zone.assign_role_ui", "zone.recognize_high_priest_ui", "zone.set_active", "zone.remove",
                  "burrow.", "military.", "nobles.assign", "nobles.vacate",
-                 "units.set_labor", "units.assign_work_detail", "units.set_work_detail_mode",
+                 "units.set_labor", "units.assign_work_detail", "units.set_dedicated", "units.set_work_detail_mode",
                  "units.apply_preset", "units.set_slaughter", "units.set_gelding", "units.set_adoption",
                  "units.set_training",
                  "kitchen.set_cooking", "trade.haul", "trade.call_broker", "trade.offer_ui",
@@ -490,6 +490,9 @@ class Turn:
 
     def attention(self):
         r = self.op("fort.attention")
+        saved = (r.get("data") or {}).get("fixture_saved")
+        if saved:
+            print(f"  (collected a test fort: {saved})")
         if not r.get("ok"):
             print(f"  (could not check what needs attention: {r.get('error')})")
         return r.get("data") or {}
@@ -667,9 +670,11 @@ def attention_lines(before, now):
         todo.append(f"{count(len(raw), 'soldier')} without full gear: "
                     + some(raw, lambda u: f"{u['name']} ({', '.join(u['missing'])})"))
     pop, soldiers = now.get("population", 0), now.get("soldiers")
-    if soldiers is not None and pop >= SQUAD_FROM and soldiers < pop // PER_SOLDIER:
-        todo.append(f"the squad is behind: {count(soldiers, 'soldier')} for {pop} dwarves, want about "
-                    f"{pop // PER_SOLDIER}: military.squad_create, military.assign")
+    low, high = (-(-pop * percent // 100) for percent in SQUAD_PERCENT)   # rounded up
+    if soldiers is not None and pop >= SQUAD_FROM and soldiers < low:
+        todo.append(f"the squad is behind: {count(soldiers, 'soldier')} for {pop} dwarves, want at least "
+                    f"{low if low == high else f'{low}-{high}'} (15-20%), more in a dangerous place or a rich fort: "
+                    "military.squad_create, military.assign")
     if now.get("zones_off"):
         todo.append(f"{count(now['zones_off'], 'zone')} switched off, so unused: zone.set_active all=true")
     grazers = now.get("unpastured_grazers") or []

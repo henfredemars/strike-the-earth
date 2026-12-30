@@ -552,6 +552,60 @@ M["units.set_work_detail_mode"] = function(args, ctx)
              labors_disabled = disabled }
 end
 
+-- The game's "specialized" lock: the dwarf does only the jobs of the work details
+-- they are in, so a skilled one is not pulled off to haul.
+M["units.set_dedicated"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local u = util.unit_by_id(uid)
+    if not u then return nil, 'no unit with id ' .. uid end
+    if not dfhack.units.isCitizen(u) then return nil, 'unit ' .. uid .. ' is not a citizen' end
+    local enable, ene = util.bool_arg(args.enabled, 'enabled', true)
+    if enable == nil then return nil, ene end
+    local vec = work_details_vec()
+    if not vec then return nil, 'work details unavailable' end
+    local mine, names, everybody = {}, {}, {}
+    for i = 0, #vec - 1 do
+        local wd, assigned = vec[i], false
+        for j = 0, #wd.assigned_units - 1 do assigned = assigned or wd.assigned_units[j] == uid end
+        local mode = tostring(df.work_detail_mode[wd.flags.mode])
+        if assigned and mode ~= 'NobodyDoesThis' then names[#names + 1] = util.utf8(tostring(wd.name)) end
+        for labor, v in pairs(wd.allowed_labors) do
+            if v == true then
+                if assigned and mode ~= 'NobodyDoesThis' then mine[labor] = true end
+                if mode == 'EverybodyDoesThis' then everybody[labor] = true end
+            end
+        end
+    end
+    if enable and #names == 0 then
+        return nil, 'unit ' .. uid .. ' is in no work detail, so dedicated they would do nothing: '
+            .. 'units.assign_work_detail first'
+    end
+    u.flags4.only_do_assigned_jobs = enable
+    local on, off = {}, {}
+    for i = 0, #u.status.labors - 1 do
+        local name = df.unit_labor[i]
+        if name then
+            -- dedicated: only the details' labors; released: what everybody does comes back
+            local want = u.status.labors[i]
+            if enable then want = mine[name] == true or mine[i] == true
+            elseif everybody[name] or everybody[i] then want = true end
+            if want ~= u.status.labors[i] then
+                u.status.labors[i] = want
+                local list = want and on or off
+                list[#list + 1] = name
+                if name == 'MINE' or name == 'CUTWOOD' or name == 'HUNT' then
+                    df.global.plotinfo.equipment.update.weapon = true
+                    u.uniform.pickup_flags.update = true
+                end
+            end
+        end
+    end
+    return { unit_id = uid, name = util.unit_name(u), dedicated = enable, work_details = names,
+             labors_enabled = on, labors_disabled = off }
+end
+
 local function work_detail_brief(wd)
     local allowed = {}
     pcall(function()
@@ -907,6 +961,7 @@ M._meta = {
     ["units.detail"] = { read = true, description = "Unit details, enabled labors, position, mood, squad", params = { "id" } },
     ["units.set_labor"] = { read = false, description = "Enable/disable labors on one unit; pass labors=\"all\" or all=true to toggle every labor (e.g. clear a manager's labors). NOTE: labors governed by work details with mode OnlySelectedDoesThis (e.g. Mining/Miners) also require membership in that work detail.", params = { "id", "labors", "enabled", "all" } },
     ["units.work_details"] = { read = true, description = "List work details (e.g. Miners, Woodcutters, Haulers) with mode, assigned unit ids, and allowed labors", params = {} },
+    ["units.set_dedicated"] = { read = false, description = "Lock a dwarf to the work details they are in (the game's 'specialized' setting), so a skilled one is not pulled off to haul; enabled=false releases", params = { "unit_id", "enabled" } },
     ["units.assign_work_detail"] = { read = false, description = "Add/remove a citizen to/from a work detail (e.g. add a miner to Miners), enabling its labors when adding. For Miners, Woodcutters and Hunters the dwarf then claims or gives back the tool", params = { "detail", "work_detail", "unit_id", "enabled", "name" } },
     ["units.labor_snapshot"] = { read = true, description = "Return every living citizen's enabled labors as a snapshot for units.restore_labors", params = {} },
     ["units.restore_labors"] = { read = false, description = "Restore enabled labors from a units.labor_snapshot result (used after game UI actions that reset all labor matrices)", params = { "snapshot", "units" } },

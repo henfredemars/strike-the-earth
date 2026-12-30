@@ -368,8 +368,8 @@ def attention_is_put_into_words():
 def a_squad_behind_the_population_is_said():
     def lines(soldiers, pop):
         return "\n".join(turn.attention_lines({}, {"soldiers": soldiers, "population": pop})[0])
-    assert "1 soldier for 33 dwarves, want about 6" in lines(1, 33)
-    assert "0 soldiers for 10 dwarves, want about 2" in lines(0, 10)
+    assert "1 soldier for 33 dwarves, want at least 5-7" in lines(1, 33)
+    assert "0 soldiers for 10 dwarves, want at least 2 (15-20%)" in lines(0, 10)
     assert lines(6, 33) == "" and lines(0, 9) == ""
     assert lines(0, 100).endswith("military.squad_create, military.assign")
 

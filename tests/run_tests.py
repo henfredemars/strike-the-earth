@@ -6,6 +6,9 @@ Name groups to run only those, e.g. `python3 tests/run_tests.py supply brew`
 (any part of a group name). Some groups rely on earlier ones, and only a run of
 everything checks op coverage, so finish with the full suite.
 
+It prints every call as it happens and keeps the whole replies in logs/tests/
+(see testlog.py); -q prints only the results and failures.
+
 The test world is disposable; these tests freely use player actions and may
 leave harmless fixtures behind. They never target the main profile.
 """
@@ -22,6 +25,8 @@ import subprocess
 import sys
 import time
 import uuid
+
+import testlog
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DFCTL = str(ROOT / "bin" / "dfctl")
@@ -51,11 +56,17 @@ dfctl = load_dfctl()
 
 def cli(cmd: list, check: bool = False, **_) -> subprocess.CompletedProcess:
     """subprocess.run() for a dfctl command line, without the subprocess."""
+    began = time.monotonic()
     try:
         response, rc, _brief = dfctl.invoke([str(a) for a in cmd[1:]])
         out = dfctl.render(response)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         rc, out = 1, f"{type(e).__name__}: {e}"
+    asked = [str(a) for a in cmd[1:]]
+    for flag in ("--profile", "--timeout"):
+        if flag in asked:
+            del asked[asked.index(flag):asked.index(flag) + 2]
+    testlog.step("dfctl " + " ".join(asked), rc, out, began)
     if check and rc:
         raise AssertionError(f"dfctl {cmd[1:]} failed (rc={rc}): {out[-500:]}")
     return subprocess.CompletedProcess(cmd, rc, out, "")
@@ -81,14 +92,17 @@ def call(op: str, args: dict | None = None, expect_ok: bool = True, timeout: flo
 
 def check(name: str, fn):
     global passed, failed
+    testlog.result(f"=== {name}")
+    began = time.monotonic()
     try:
         fn()
         passed += 1
-        print(f"PASS  {name}")
+        testlog.result(f"PASS  {name} ({time.monotonic() - began:.1f}s)")
     except Exception as e:  # noqa: BLE001
         failed += 1
         failures.append(f"{name}: {e}")
-        print(f"FAIL  {name}: {e}")
+        testlog.failure()
+        testlog.result(f"FAIL  {name} ({time.monotonic() - began:.1f}s): {e}")
 
 
 def test_core_status():
@@ -149,7 +163,9 @@ def test_world():
     scan = call("world.scan", {"x": 20, "y": 20, "z": ov_z(), "radius": 5})["data"]
     assert scan["scanned"] == 121 and scan["counts"], scan
     # soil counts whatever its shape: the surface is soil floor and grass
-    soil = call("world.scan", {"x": 96, "y": 96, "z": ov_z(), "radius": 40, "find": "soil"})["data"]
+    # every sample: on a hilly site the first ones are all walls
+    soil = call("world.scan", {"x": 96, "y": 96, "z": ov_z(), "radius": 40, "find": "soil",
+                               "sample_limit": 100000})["data"]
     assert soil["counts"].get("soil") and soil["samples"]["soil"], soil["counts"]
     assert any(s["shape"] == "FLOOR" for s in soil["samples"]["soil"]), soil["samples"]
     t = call("world.tile", call("units.list", {"limit": 1})["data"]["units"][0]["position"])["data"]
@@ -935,6 +951,7 @@ def lua_line(code):
     """One line printed by Lua in the test container: for what no operation shows."""
     out = subprocess.run(["podman", "exec", "-w", "/opt/df", "df-" + PROFILE, "./dfhack-run", "lua", code],
                          capture_output=True, text=True, check=True).stdout
+    testlog.step(f"lua {code}", 0, out)
     return re.sub(r"\x1b\[[0-9;]*m", "", out).split()[-1]
 
 
@@ -1262,6 +1279,37 @@ def test_tool_work_detail():
         call("units.assign_work_detail", {"detail": "Miners", "unit_id": who, "enabled": False})
         call("units.set_labor", {"id": who, "labors": "MINE", "enabled": False})
     run_until(lambda: who not in claimed())
+
+
+def test_dedicate():
+    """A dedicated dwarf does only their work details' jobs, and can be released."""
+    taken = {i for d in call("units.work_details")["data"]["work_details"] for i in d["assigned_units"] or []}
+    who = next(u["id"] for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] not in taken)
+
+    def labors():
+        return lua_line(f"local u=df.unit.find({who}) local t={{}} for i=0,#u.status.labors-1 do "
+                        "if u.status.labors[i] then t[#t+1]=df.unit_labor[i] end end print(','..table.concat(t,','))")
+
+    def detail(on):
+        call("units.assign_work_detail", {"detail": "Planters", "unit_id": who, "enabled": on})
+
+    r = call("units.set_dedicated", {"unit_id": who}, expect_ok=False)
+    assert "no work detail" in r["error"], r
+    detail(True)
+    try:
+        r = call("units.set_dedicated", {"unit_id": who})["data"]
+        assert r["dedicated"] and r["work_details"] == ["Planters"], r
+        assert labors() == ",PLANT", labors()
+        call("core.pulse", {"ticks": 100, "bail_on_notice": False})
+        time.sleep(3)
+        call("core.pause")
+        assert labors() == ",PLANT", "the game gave labors back: " + labors()
+        assert call("units.detail", {"id": who})["data"]["dedicated"] is True
+    finally:
+        r = call("units.set_dedicated", {"unit_id": who, "enabled": False})["data"]
+        detail(False)
+    assert "HAUL_STONE" in r["labors_enabled"], r
+    assert "dedicated" not in call("units.detail", {"id": who})["data"]
 
 
 def test_agent_note():
@@ -2561,7 +2609,11 @@ def test_strange_mood():
     """A forced mood is listed with what it wants, then taken away again."""
     leave_menus()
     assert not call("fort.attention")["data"]["moods"], "the test world already has a mood"
-    lua_line("dfhack.run_command('strangemood', '--force', '--type', 'fey', '--skill', 'stonecrafter') print('done')")
+    # strangemood does nothing, silently, if the dwarf it picks is busy
+    lua_line("for _,u in ipairs(dfhack.units.getCitizens()) do if not u.flags1.had_mood then "
+             "if u.job.current_job then dfhack.job.removeJob(u.job.current_job) end "
+             "dfhack.run_command('strangemood', '--force', '--type', 'fey', '--skill', 'stonecrafter', "
+             "'--id', tostring(u.id)) break end end print('done')")
     try:
         moods = call("fort.attention")["data"]["moods"]
         assert len(moods) == 1 and moods[0]["mood"] == "Fey" and moods[0]["days"] == 0, moods
@@ -2569,7 +2621,9 @@ def test_strange_mood():
         assert call("fort.status")["data"]["moods"][0]["unit_id"] == moods[0]["unit_id"]
         assert call("units.detail", {"id": moods[0]["unit_id"]})["data"]["mood"] == "Fey"
     finally:
+        # all of it: left with the flag and countdown, the dwarf goes insane days later
         lua_line("for _,u in ipairs(dfhack.units.getCitizens()) do if u.mood >= 0 then u.mood = -1 "
+                 "u.flags1.has_mood = false u.job.mood_timeout = 0 u.job.mood_skill = -1 "
                  "if u.job.current_job then dfhack.job.removeJob(u.job.current_job) end end end print('done')")
     assert not call("fort.attention")["data"]["moods"]
 
@@ -2598,10 +2652,7 @@ def test_petitions():
         row = {p["id"]: p for p in call("petitions.list")["data"]["petitions"]}[pid]
         assert row["wants"] == kind.upper() and row["needs_value"] == 2000, row
         answered = call("petitions.answer_ui", {"id": pid, "answer": "approve"})["data"]
-        if kind == "guildhall":   # a copy is kept, to develop from a real one
-            copy = ROOT / answered["snapshot"]
-            assert copy.stat().st_size > 1_000_000, answered
-            copy.unlink()
+        assert "fixture_saved" not in answered, "the test world must not become a fixture"
         promised = {p["id"]: p for p in call("petitions.list")["data"]["promised"]}
         assert pid in promised and not {first, second} & set(promised), promised
         # an earlier run may have left a matching place in this world
@@ -2681,9 +2732,10 @@ def test_long_turn():
         return subprocess.run(turn + list(args), input="", capture_output=True, text=True, timeout=200)
 
     def finish(first):
-        out = first.stdout
-        while "STILL RUNNING" in out:
-            out = run("--wait").stdout
+        out = latest = first.stdout
+        while "STILL RUNNING" in latest:
+            latest = run("--wait").stdout
+            out += latest
         return out
 
     def paused():
@@ -2691,6 +2743,9 @@ def test_long_turn():
 
     leave_menus()
     heal_citizens()   # a long turn refuses to start with anyone hurt
+    # and with a broker asked for and nobody going, which the trade tests can leave behind
+    lua_line("for _,d in ipairs(df.global.world.buildings.other.TRADE_DEPOT) do "
+             "d.trade_flags.trader_requested = false end print('done')")
     out = finish(run("--days", "8"))
     stocked = "not stable enough" not in out
     pop = len(call("units.list", {"limit": 2000})["data"]["units"])
@@ -2773,6 +2828,7 @@ def speed_up() -> None:
 
 
 def main() -> int:
+    wanted = testlog.begin("run_tests", sys.argv[1:])
     speed_up()
     leave_menus()  # an open menu blocks core.pulse and core.save
     call("core.pause")
@@ -2797,6 +2853,7 @@ def main() -> int:
         ("plan walls", test_plan_walls),
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),
+        ("dedicate", test_dedicate),
         ("agent note", test_agent_note),
         ("standing orders", test_standing_orders),
         ("fort vitals", test_fort_vitals),
@@ -2834,7 +2891,6 @@ def main() -> int:
         ("diplomacy", test_diplomacy),
         ("op coverage", test_every_op_has_a_passing_call),  # keep last
     ]
-    wanted = sys.argv[1:]
     if wanted:
         unknown = [w for w in wanted if not any(w in name for name, _ in tests)]
         if unknown:

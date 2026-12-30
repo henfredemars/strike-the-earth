@@ -244,6 +244,7 @@ function M.unit_brief(unit)
         dead = dfhack.units.isDead(unit),
         position = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
         squad_id = squad_id,
+        dedicated = unit.flags4.only_do_assigned_jobs or nil,
         mood = unit.mood >= 0 and df.mood_type[unit.mood] or nil,
     }
 end
