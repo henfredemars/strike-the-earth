@@ -606,6 +606,20 @@ def attention_lines(before, now):
         return f"{n} {word}{'' if n == 1 else 's'}"
 
     todo = []
+    for m in now.get("moods") or []:
+        who = f"{m['name']} is in a {m['mood'].lower()} mood"
+        if m.get("days"):
+            who += f" ({m['days']} days so far)"
+        if m.get("working"):
+            todo.append(f"{who} and is at work: leave them be")
+            continue
+        if not m.get("building_id"):
+            todo.append(f"{who} and has no workshop yet: build the kind they want (troubleshooting.md)")
+            continue
+        wants = ", ".join(f"{w['count']} {w['item']}" for w in m.get("waiting_for") or [])
+        todo.append(f"{who} at {m.get('workshop') or 'a workshop'} (building {m['building_id']})"
+                    + (f", waiting for: {wants}. Supply it now or they will die or go mad" if wants
+                       else ", gathering materials"))
     hurt = now.get("wounded") or []
     if hurt:
         def state(u):
@@ -671,9 +685,12 @@ def attention_lines(before, now):
         todo.append(f"squad {o['squad_id']} {what}; it stays so until military.cancel_orders "
                     f"squad_id={o['squad_id']}")
     loose = now.get("loose_artifacts") or []
-    if loose:
-        todo.append(f"{count(len(loose), 'artifact')} lying loose, open to theft: "
-                    + some(loose, lambda i: i["name"] + (" (outside)" if i.get("outside") else "")))
+    waiting = [i for i in loose if i.get("display_id") is None]
+    if waiting:
+        todo.append(f"{count(len(waiting), 'artifact')} unplaced, open to theft: "
+                    + some(waiting, lambda i: f"{i['name']} (item {i.get('id')}{', outside' if i.get('outside') else ''})")
+                    + ". Put it on a pedestal (build.display id=BUILDING item_id=ITEM), "
+                      "or build it with build.furniture if it is furniture")
     todo += stone_lines(now.get("stone") or {})
     brew = now.get("brewing") or {}
     if brew.get("order_limit") is not None and brew.get("manager") is False:

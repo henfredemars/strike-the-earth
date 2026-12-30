@@ -829,7 +829,79 @@ M["build.remove"] = function(args, ctx)
     }
 end
 
+-- The item box of a pedestal or display case, with what the game checks there.
+M["build.display"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.id, 'id', { min = 0 }); if not id then return nil, e end
+    local b = find_building(id)
+    if not b or not df.building_display_furniturest:is_instance(b) then
+        return nil, 'building ' .. id .. ' is not a pedestal or display case (build.list type=DisplayFurniture)'
+    end
+    if b:getBuildStage() < b:getMaxBuildStage() then return nil, 'building ' .. id .. ' is not built yet' end
+    local item_id; item_id, e = util.integer(args.item_id, 'item_id', { min = 0 })
+    if not item_id then return nil, e end
+    local item = df.item.find(item_id)
+    if not item then return nil, 'no item with id ' .. item_id end
+    local on, eo = util.bool_arg(args.assigned, 'assigned', true)
+    if on == nil then return nil, eo end
+    local f = item.flags
+    local current = dfhack.items.getGeneralRef(item, df.general_ref_type.BUILDING_DISPLAY_FURNITURE)
+    current = current and current.building_id
+    if on then
+        if f.removed or f.trader or f.owned or f.construction or f.hostile or f.garbage_collect then
+            return nil, 'item ' .. item_id .. ' cannot be displayed: it is owned, a trader\'s, built in or gone'
+        end
+        -- loose in the fort or in a bin; a built-in or worn item is not offered
+        if (f.in_building and current == nil) or (f.in_inventory and not dfhack.items.getContainer(item)) then
+            return nil, 'item ' .. item_id .. ' is in use (built into something, carried or worn)'
+        end
+        local x, y, z = dfhack.items.getPosition(item)
+        if not x or not dfhack.maps.isTileVisible(x, y, z) then return nil, 'item ' .. item_id .. ' is not in sight' end
+    elseif current ~= id then
+        return nil, 'item ' .. item_id .. ' is not assigned to building ' .. id
+    end
+    if current == id and on then return { id = id, item_id = item_id, assigned = true, changed = false } end
+    -- take it off wherever it is now, as the game's own list does
+    if f.in_job then
+        local ref = dfhack.items.getSpecificRef(item, df.specific_ref_type.JOB)
+        if ref then
+            if ref.data.job.job_type ~= df.job_type.PutItemOnDisplay then
+                return nil, 'item ' .. item_id .. ' is being used by a job; try again later'
+            end
+            dfhack.job.removeJob(ref.data.job)
+        end
+    end
+    for i = #item.general_refs - 1, 0, -1 do
+        local ref = item.general_refs[i]
+        if df.general_ref_building_display_furniturest:is_instance(ref) then
+            local old = df.building.find(ref.building_id)
+            if old then
+                for j = #old.displayed_items - 1, 0, -1 do
+                    if old.displayed_items[j] == item_id then
+                        old.displayed_items:erase(j)
+                        f.in_building = false
+                    end
+                end
+            end
+            item.general_refs:erase(i)
+            ref:delete()
+        end
+    end
+    if on then
+        local ref = df.new(df.general_ref_building_display_furniturest)
+        ref.building_id = id
+        item.general_refs:insert('#', ref)
+        b.displayed_items:insert('#', item_id)
+        f.forbid = false
+        f.in_building = false
+    end
+    return { id = id, item_id = item_id, assigned = on, changed = true,
+             next_step = on and 'a dwarf carries it over as time passes' or nil }
+end
+
 M._meta = {
+    ["build.display"] = { read = false, description = "Assign an item (e.g. an artifact) to a built pedestal or display case (DisplayFurniture), or take it off with assigned=false; a dwarf hauls it", params = { "id", "item_id", "assigned=true" } },
     ["build.workshop"] = { read = false, description = "Place a workshop or furnace (WoodFurnace, Smelter, Kiln...; furnaces are 3x3 and need fire-safe material); player construction job needing a builder. Like every build placement, refused unless its materials are free", params = { "type", "x", "y", "z", "width=3", "height=3", "allow_unreachable" } },
     ["build.farm_plot"] = { read = false, description = "Place a farm plot rectangle; optional crop sets all seasons (e.g. \"plump helmet\")", params = { "x", "y", "z", "width=3", "height=3", "crop", "allow_unreachable" } },
     ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5", "allow_unreachable" } },

@@ -125,3 +125,12 @@ needs a Barracks as well as an ArcheryRange. No soldier may have `MINE`, `CUTWOO
 `HUNT`. Every soldier needs a quiver, and there must be bolts left after the hunters.
 If all that holds, it may be a known game bug hitting squads formed when the fort had
 no bolts: keep bolts in stock before `military.squad_create`.
+
+## Strange moods
+
+`fort.attention`, `fort.status` and the turn report name the moody dwarf, the
+workshop they claimed and what they still wait for. Supply it at once: waiting
+too long kills them. With no workshop yet, build the kind their craft uses
+(mason, carpenter, craftsdwarf, mechanic, jeweler, forge, glass furnace,
+tanner, loom, clothier, leather, bowyer). Once at work, leave them alone.
+Glass, silk, shell and leather are the ones a fort most often lacks.

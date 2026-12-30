@@ -413,6 +413,18 @@ cannot build.
 `zone.assign_role_ui` fills a location's post (TAVERN_KEEPER, PERFORMER and the others its
 screen lists).
 
+**Artifacts on display:** an unplaced artifact can be stolen. Artifact furniture is
+built like any other. Anything else goes on a pedestal, which takes one stone, wood or
+metal (a display case also needs a glass or gem window):
+
+```bash
+bin/dfctl workorder.add job=MakeTool item_subtype=ITEM_TOOL_PEDESTAL material=INORGANIC
+bin/dfctl build.furniture type=DisplayFurniture x=X y=Y z=Z
+bin/dfctl build.display id=PEDESTAL item_id=ITEM    # ids: fort.attention, build.list
+```
+
+Time passes while a dwarf carries it over. `assigned=false` takes it off again.
+
 **Priests:** `zone.assign_priest location=ID unit_id=UNIT` recognizes the priesthood and
 appoints an adult follower of the temple's religion. It needs a temple dedicated to a religion, worth 2,000 (a
 shrine is not enough), with 10 worshippers; `zone.locations` shows the religion, members

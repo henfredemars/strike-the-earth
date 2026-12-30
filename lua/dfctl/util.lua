@@ -244,11 +244,7 @@ function M.unit_brief(unit)
         dead = dfhack.units.isDead(unit),
         position = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
         squad_id = squad_id,
-        mood = (function()
-            local ok, mood = pcall(function() return df.unit_mood_type[unit.mood] end)
-            if ok and type(mood) == 'string' and unit.mood ~= 0 then return mood end
-            return nil
-        end)(),
+        mood = unit.mood >= 0 and df.mood_type[unit.mood] or nil,
     }
 end
 
@@ -679,6 +675,70 @@ function M.seat_leader(s)
         end
     end
     return false
+end
+
+-- What one of a mood's demands reads as, e.g. "rough green glass" or "bone".
+local function demand_name(d)
+    local words = {}
+    for _, field in ipairs({ 'flags1', 'flags2', 'flags3' }) do
+        for name, set in pairs(d[field]) do
+            if set == true and name ~= 'allow_artifact' then words[#words + 1] = name end
+        end
+    end
+    table.sort(words)
+    if d.mat_type >= 0 then
+        local info = dfhack.matinfo.decode(d.mat_type, d.mat_index)
+        if info then words[#words + 1] = info:toString() end
+    end
+    if d.item_type >= 0 then words[#words + 1] = tostring(df.item_type[d.item_type]):lower() end
+    return #words > 0 and table.concat(words, ' ') or 'any item'
+end
+
+--- Citizens in a strange mood: who, which workshop they claimed, whether they
+--- are at work, and what they still wait for.
+function M.strange_moods()
+    local out = {}
+    -- The game keeps no readable start date, so remember when each was first seen.
+    local path = '/opt/df-run/strange-moods.json'
+    local ok, seen = pcall(M.read_json, path)
+    seen = ok and type(seen) == 'table' and seen or {}
+    local still = {}
+    local now = df.global.cur_year * 403200 + df.global.cur_year_tick
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if u.mood >= df.mood_type.Fey and u.mood <= df.mood_type.Fell then
+            local row = { unit_id = u.id, name = M.unit_name(u), mood = df.mood_type[u.mood],
+                          working = false, waiting_for = {} }
+            local job = u.job.current_job
+            if job and df.job_type[job.job_type]:match('^StrangeMood') then
+                local shop = dfhack.job.getHolder(job)
+                if shop then
+                    row.building_id = shop.id
+                    row.workshop = M.utf8(dfhack.buildings.getName(shop))
+                end
+                row.working = job.flags.working
+                local have = {}
+                for _, ref in ipairs(job.items) do
+                    have[ref.job_item_idx] = (have[ref.job_item_idx] or 0) + 1
+                end
+                for i, d in ipairs(job.job_items.elements) do
+                    -- bars and cloth are counted by size, so any one of them will do
+                    local want = (d.item_type == df.item_type.BAR or d.item_type == df.item_type.CLOTH)
+                        and 1 or d.quantity
+                    local got = have[i] or 0
+                    if got < want and not row.working then
+                        row.waiting_for[#row.waiting_for + 1] = { item = demand_name(d), count = want - got }
+                    end
+                end
+            end
+            local key = M.world_name() .. '|' .. u.id
+            -- a first sighting later than now is from a save since set aside
+            still[key] = seen[key] and seen[key] <= now and seen[key] or now
+            row.days = math.floor((now - still[key]) / 1200)
+            out[#out + 1] = row
+        end
+    end
+    if next(seen) or next(still) then pcall(M.write_file, path, M.json.encode(still)) end
+    return out
 end
 
 return M

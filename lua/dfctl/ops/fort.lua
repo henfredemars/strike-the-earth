@@ -883,6 +883,7 @@ M["fort.status"] = function(args, ctx)
     local v, ve = M["fort.vitals"]({}, ctx)
     if v == nil then return nil, ve end
     out.vitals = v
+    out.moods = util.strange_moods()
     local limit, le = util.integer(args.limit or 20, 'limit', { min = 0, max = 1000 })
     if not limit then return nil, le end
     local reports_limit, rle = util.integer(args.reports_limit ~= nil and args.reports_limit or limit, 'reports_limit', { min = 0, max = 1000 })

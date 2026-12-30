@@ -2468,6 +2468,65 @@ def test_attention():
         call("test.set_artifact", {"id": item, "artifact": False})
 
 
+def test_display():
+    """An artifact goes onto a built pedestal and leaves the unplaced list."""
+    leave_menus()
+    stock_materials()
+    made = call("test.create_item", {"item": "TOOL:ITEM_TOOL_PEDESTAL", "material": "INORGANIC:GRANITE"})["data"]
+    assert made["created"] == 1, made
+    item = call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE"})["data"]["ids"][0]
+    call("test.set_artifact", {"id": item})
+
+    def pulse_until(done):
+        for _ in range(30):
+            if done():
+                return True
+            call("ui.dismiss_popup")
+            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=600",
+                 "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
+        return done()
+
+    def listed():
+        return [a for a in call("fort.attention")["data"]["loose_artifacts"] or [] if a["id"] == item]
+
+    x, y = find_spot(1, 1)
+    stand = call("build.furniture", {"type": "DisplayFurniture", "x": x, "y": y, "z": ov_z()})["data"]
+    try:
+        assert listed() and listed()[0]["type"] == "GOBLET", ("not listed at first", listed())
+        call("build.display", {"id": stand["id"], "item_id": 99999999}, expect_ok=False)
+
+        def built():
+            return any(b["id"] == stand["id"] and b["build_stage"] == b["max_build_stage"]
+                       for b in call("build.list", {"type": "DisplayFurniture"})["data"]["buildings"])
+        assert pulse_until(built), "pedestal never built"
+        r = call("build.display", {"id": stand["id"], "item_id": item})["data"]
+        assert r["assigned"] and r["changed"], r
+        assert listed()[0]["display_id"] == stand["id"], listed()
+        assert pulse_until(lambda: not listed()), ("never placed", listed())
+        assert call("build.display", {"id": stand["id"], "item_id": item, "assigned": False})["data"]["changed"]
+        assert listed() and "display_id" not in listed()[0], ("after taking it off", listed(), lua_line(f"local i=df.item.find({item}) local f=i.flags print(('building=%s,job=%s,inv=%s,refs=%d'):format(f.in_building, f.in_job, f.in_inventory, #i.general_refs))"))
+    finally:
+        call("test.set_artifact", {"id": item, "artifact": False})
+        call("build.remove", {"id": stand["id"]})
+
+
+def test_strange_mood():
+    """A forced mood is listed with what it wants, then taken away again."""
+    leave_menus()
+    assert not call("fort.attention")["data"]["moods"], "the test world already has a mood"
+    lua_line("dfhack.run_command('strangemood', '--force', '--type', 'fey', '--skill', 'stonecrafter') print('done')")
+    try:
+        moods = call("fort.attention")["data"]["moods"]
+        assert len(moods) == 1 and moods[0]["mood"] == "Fey" and moods[0]["days"] == 0, moods
+        assert moods[0]["waiting_for"] and not moods[0]["working"], moods
+        assert call("fort.status")["data"]["moods"][0]["unit_id"] == moods[0]["unit_id"]
+        assert call("units.detail", {"id": moods[0]["unit_id"]})["data"]["mood"] == "Fey"
+    finally:
+        lua_line("for _,u in ipairs(dfhack.units.getCitizens()) do if u.mood >= 0 then u.mood = -1 "
+                 "if u.job.current_job then dfhack.job.removeJob(u.job.current_job) end end end print('done')")
+    assert not call("fort.attention")["data"]["moods"]
+
+
 def test_petitions():
     leave_menus()
     first = call("test.create_petition")["data"]["id"]
@@ -2712,6 +2771,8 @@ def main() -> int:
         ("migrants/history", test_migrants_and_history),
         ("trade", test_trade),
         ("attention", test_attention),
+        ("strange mood", test_strange_mood),
+        ("display", test_display),
         ("petitions", test_petitions),
         ("stone/export orders", test_stone_and_export_orders),
         ("basic orders", test_basic_orders),

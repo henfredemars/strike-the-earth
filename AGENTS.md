@@ -23,6 +23,10 @@
 
 ## Cheating boundary
 
+These rules apply only to the agent actively playing the game. An agent doing
+other work, such as answering the player's questions, reviewing a run or building
+tools, is not bound by them.
+
 **Player-equivalence for the real fortress.** Do not intentionally use DFHack
 to give yourself access or abilities a normal player would not have.
 
@@ -73,6 +77,8 @@ escape hatch); each operation is tagged `player_equivalent`; unapproved
 operations stay out of the real-fortress catalog. Cheat tools are not wrapped.
 
 ## Play rules
+
+These too apply only to the agent actively playing the game.
 
 - **Pause is sacred.** Inspect state before and after every action; verify
   pause state rather than assuming it.

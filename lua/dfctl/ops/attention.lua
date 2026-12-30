@@ -55,14 +55,19 @@ local function loose_artifacts()
     local out = {}
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
         local f = it.flags
-        if f.artifact and not (f.in_building or f.in_job or f.trader or f.removed or f.construction) then
+        local display = f.artifact and dfhack.items.getGeneralRef(it, df.general_ref_type.BUILDING_DISPLAY_FURNITURE)
+        -- one on its pedestal or built as furniture is in_building; one being
+        -- carried there is still unplaced
+        if f.artifact and not (f.in_building or f.trader or f.removed or f.construction)
+                and (display or not f.in_job) then
             -- carried or worn is fine; lying on the floor or in a bin is not on show
-            if not f.in_inventory or dfhack.items.getContainer(it) then
+            if display or not f.in_inventory or dfhack.items.getContainer(it) then
                 local x, y, z = dfhack.items.getPosition(it)
                 if x and dfhack.maps.isTileVisible(x, y, z) then
                     local des = dfhack.maps.getTileFlags(x, y, z)
                     out[#out + 1] = { id = it.id, name = util.utf8(dfhack.items.getDescription(it, 0, true)),
-                        pos = { x = x, y = y, z = z }, outside = des.outside }
+                        pos = { x = x, y = y, z = z }, outside = des.outside,
+                        type = df.item_type[it:getType()], display_id = display and display.building_id or nil }
                 end
             end
         end
@@ -273,7 +278,7 @@ M["fort.attention"] = function(args, ctx)
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
-        wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
+        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending,
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         unpastured_grazers = unpastured(), zones_off = zones_off(),
@@ -286,7 +291,7 @@ M["fort.attention"] = function(args, ctx)
 end
 
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
+    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
 }
 
 return M

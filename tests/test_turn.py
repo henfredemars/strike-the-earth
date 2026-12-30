@@ -149,6 +149,19 @@ def a_bookkeeper_without_an_office_is_routine():
     assert any(r in "Urist, Bookkeeper cancels Update stockpile records: Need office." for r in turn.ROUTINE)
 
 
+def a_strange_mood_says_what_it_waits_for():
+    def line(**mood):
+        base = {"name": "Lor", "mood": "Fey", "days": 12, "building_id": 7, "workshop": "Mason's Workshop",
+                "working": False, "waiting_for": []}
+        return turn.attention_lines({}, {"moods": [{**base, **mood}]})[0][0]
+
+    short = line(waiting_for=[{"count": 3, "item": "rock boulder"}])
+    assert "12 days" in short and "waiting for: 3 rock boulder" in short and "building 7" in short, short
+    assert "gathering" in line()
+    assert "leave them be" in line(working=True)
+    assert "no workshop" in line(building_id=None)
+
+
 def unfinished_rooms_and_extra_hospitals_are_listed():
     def room(i, x, owner=None):
         return {"id": i, "type": "Bedroom", "pos": {"x": x, "y": 0, "z": 1}, "width": 1, "height": 3,
@@ -476,7 +489,7 @@ TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, animals_growing_up_is_routine, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,
          ordinary_warning_does_not_hold_time, unfinished_wait_goes_on_but_skips_defence,
-         notice_stops_everything, a_dwarf_who_is_gone_is_said, a_bookkeeper_without_an_office_is_routine]
+         notice_stops_everything, a_dwarf_who_is_gone_is_said, a_bookkeeper_without_an_office_is_routine, a_strange_mood_says_what_it_waits_for]
 
 if __name__ == "__main__":
     failed = 0
