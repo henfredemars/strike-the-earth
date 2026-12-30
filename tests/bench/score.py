@@ -19,8 +19,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-STATE = ROOT / "run" / "fort-vitals-state.json"
-ACTIVE = ROOT / "run" / "active-profile"
+STATE = ROOT / "test-state" / "run" / "fort-vitals-state.json"
 OUT = ROOT / "backups" / "bench" / "scores.jsonl"
 
 
@@ -60,15 +59,16 @@ def main():
     args = ap.parse_args()
     if not (args.save / "world.sav").is_file():
         raise SystemExit(f"no world.sav in {args.save}")
-    if sh(["podman", "ps", "--format", "{{.Names}}"]).split():
-        raise SystemExit("a container is running; stop it first (bin/df-down)")
+    if "df-test" in sh(["podman", "ps", "--format", "{{.Names}}"]).split():
+        raise SystemExit("the test game is running; stop it first (bin/df-down --test)")
 
-    keep = {p: p.read_bytes() if p.exists() else None for p in (STATE, ACTIVE)}
+    keep = {p: p.read_bytes() if p.exists() else None for p in (STATE,)}
     work = pathlib.Path(tempfile.mkdtemp(prefix="score-", dir=ROOT / "backups" / "bench"))
     env = dict(os.environ, DF_SAVE_DIR=str(work), DF_PROFILE="test")
     try:
         shutil.copytree(args.save, work / "autosave 1")
         if args.state:
+            STATE.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(args.state, STATE)
         sh([str(ROOT / "bin" / "df-up"), "--test"], env)
         sh([str(ROOT / "bin" / "df-open"), "--test"], env)

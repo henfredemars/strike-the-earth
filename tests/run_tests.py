@@ -2514,7 +2514,7 @@ def test_wealth_and_exports():
 
 
 def test_migrants_and_history():
-    state_path = ROOT / "run" / "fort-vitals-state.json"
+    state_path = ROOT / "test-state" / "run" / "fort-vitals-state.json"
     v = call("fort.vitals")["data"]
     state = json.loads(state_path.read_text())
     key = next(k for k in state if k.startswith(v["fort"] + "|"))

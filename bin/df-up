@@ -21,17 +21,7 @@ export DF_PROFILE=$PROFILE
 # shellcheck source=bin/df-common.sh
 . "$ROOT/bin/df-common.sh"
 
-OTHER=df
-[ "$CONTAINER" = df ] && OTHER=df-test
-
-for d in config config/init config/home lua run logs saves test-saves backups; do
-    mkdir -p "$ROOT/$d"
-done
-
-if podman container exists "$OTHER" 2>/dev/null && [ "$(podman inspect -f '{{.State.Running}}' "$OTHER" 2>/dev/null || echo false)" = true ]; then
-    echo "profile '$OTHER' is already running; stop it first with: bin/df-down --profile $OTHER" >&2
-    exit 1
-fi
+mkdir -p "$CONFIG_DIR/init" "$CONFIG_DIR/home" "$RUN_DIR" "$LOG_DIR" "$SAVE_DIR" "$ROOT/lua" "$ROOT/backups"
 
 if podman container exists "$CONTAINER" 2>/dev/null; then
     if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = true ]; then
@@ -43,7 +33,7 @@ if podman container exists "$CONTAINER" 2>/dev/null; then
     # with the container, so keep them.
     code=$(podman inspect -f '{{.State.ExitCode}}' "$CONTAINER" 2>/dev/null || echo unknown)
     if [ "$code" != 143 ]; then
-        crash="$ROOT/logs/crash-$(date +%Y%m%d-%H%M%S)"
+        crash="$LOG_DIR/crash-$(date +%Y%m%d-%H%M%S)"
         mkdir -p "$crash"
         printf '%s\n' "$code" > "$crash/exit-code"
         for f in stderr.log errorlog.txt gamelog.txt; do
@@ -67,20 +57,17 @@ podman run -d --name "$CONTAINER" \
     --security-opt seccomp=unconfined \
     -e TERM=xterm "${EXTRA_ENV[@]}" \
     -p "127.0.0.1:${PORT}:6080" \
-    -v "$ROOT/config:/opt/df/dfhack-config:Z" \
-    -v "$ROOT/config/init:/opt/df/data/init:Z" \
-    -v "$ROOT/config/home:/opt/df-home:Z" \
-    -v "$ROOT/lua:/opt/df/dfhack-config/scripts:Z" \
+    -v "$CONFIG_DIR:/opt/df/dfhack-config:Z" \
+    -v "$CONFIG_DIR/init:/opt/df/data/init:Z" \
+    -v "$CONFIG_DIR/home:/opt/df-home:Z" \
+    -v "$ROOT/lua:/opt/df/dfhack-config/scripts:z" \
     -v "$SAVE_DIR:/opt/df-home/.local/share/Bay 12 Games/Dwarf Fortress/save:Z" \
-    -v "$ROOT/run:/opt/df-run:Z" \
-    -v "$ROOT/logs:/opt/df-logs:Z" \
+    -v "$RUN_DIR:/opt/df-run:Z" \
+    -v "$LOG_DIR:/opt/df-logs:Z" \
     "$IMAGE" >/dev/null
 
 # dfctl removes its request and reply files; sweep any that a killed call left.
-find "$ROOT/run" -maxdepth 1 \( -name 'req-*' -o -name 'res-*' \) -mmin +60 -delete
-printf '%s\n' "$PROFILE" > "$ROOT/run/active-profile"
-chmod 644 "$ROOT/run/active-profile" 2>/dev/null || true
-
+find "$RUN_DIR" -maxdepth 1 \( -name 'req-*' -o -name 'res-*' \) -mmin +60 -delete
 # Wait for noVNC HTTP and the DFHack RPC server.
 ready=0
 for _ in $(seq 1 60); do

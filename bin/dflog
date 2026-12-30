@@ -14,7 +14,11 @@ import sys
 
 WIDTH = 200
 root = pathlib.Path(__file__).resolve().parent.parent
-log = pathlib.Path(os.environ.get("DF_LOG") or root / "logs" / "actions.jsonl")
+
+def log_path(profile) -> pathlib.Path:
+    """DF_LOG, else the log of the profile asked for (the real fort's if none)."""
+    folder = root / "test-state" if (profile or os.environ.get("DF_PROFILE")) == "test" else root
+    return pathlib.Path(os.environ.get("DF_LOG") or folder / "logs" / "actions.jsonl")
 
 
 def short(value) -> str:
@@ -35,6 +39,7 @@ def main(argv) -> int:
         return 2
     found = collections.deque(maxlen=int(opts["last"]))
     total = 0
+    log = log_path(opts["profile"])
     if log.exists():
         with log.open(encoding="utf-8", errors="replace") as f:
             for line in f:

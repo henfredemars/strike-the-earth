@@ -102,9 +102,20 @@ These too apply only to the agent actively playing the game.
 
 ## Operations and logs
 
+- Never assume how long something takes: a container cannot know the host's load.
+  Check for the state you need, wait a little and check again, for a number of
+  tries that covers any realistic timing; only then treat it as broken. A fixed
+  sleep followed by "it must be done" is a bug. For example, the host may even
+  sleep during a run, so don't make assumptions based on load or wall clock time.
+- Never assume the screen resolution or grid size. Read the current size, or find
+  things by their labels (`bin/df-click-label`); don't hard-code pixel or tile
+  positions on the screen.
 - Keep `lua/` scripts and `bin/` wrappers in the project; do not hand-edit the
   installed game inside the image for fixes that belong in scripts/config.
-- Test worlds are `test-saves/`; create/use them via test scripts only.
+- Test worlds are `test-saves/`; create/use them via test scripts only. The test
+  game can run beside the real one (`--test` or `--profile test`; without it every
+  command means the real fort). Both share `bin/` and `lua/`, so an unfinished edit
+  can reach a real game in progress: host scripts at once, Lua when it is loaded.
   Run the suite with `bin/df-up --test && bin/df-open --test && python3
   tests/run_tests.py` (dfctl operations) and `python3 tests/test_bin.py`
   (`bin/` commands; starts and stops `df-test` itself). Both fail when an

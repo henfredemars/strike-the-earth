@@ -37,9 +37,9 @@ def main():
             (stub / name).write_text(text)
             (stub / name).chmod(0o755)
         (stub / "running").write_text("true\n")
-        dfctl.RUN_DIR = stub / "run"
-        dfctl.RUN_DIR.mkdir()
-        os.environ.update(PATH=f"{d}:{os.environ['PATH']}", STUB=d, RUN=str(dfctl.RUN_DIR))
+        run_dir = dfctl.RUN_DIRS["df-test"] = stub / "run"
+        run_dir.mkdir()
+        os.environ.update(PATH=f"{d}:{os.environ['PATH']}", STUB=d, RUN=str(run_dir))
         starts = lambda: len((stub / "starts").read_text().split())
         ask = lambda op, **kw: dfctl.exchange("df-test", op, {}, **kw)
 
@@ -60,7 +60,7 @@ def main():
             raise AssertionError("no error with the container stopped")
         except dfctl.NotRunning:
             pass
-        left = list(dfctl.RUN_DIR.iterdir())
+        left = list(run_dir.iterdir())
         assert not left, f"files left behind: {left}"
     dfctl.close_sessions()
     print("dfctl session: all passed")

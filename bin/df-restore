@@ -16,10 +16,6 @@ die() { echo "df-restore: $*" >&2; exit 1; }
 [ $# -eq 1 ] || die "usage: bin/df-restore [--test] SNAPSHOT.tar.gz"
 archive=$1
 [ -f "$archive" ] || die "no such snapshot: $archive"
-if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = true ]; then
-    die "$CONTAINER is running: stop it first (podman stop $CONTAINER), after saving anything you want to keep"
-fi
-
 names=$(tar -tzf "$archive") || die "cannot read $archive"
 top=$(printf '%s\n' "$names" | cut -d/ -f1 | sort -u)
 case "$top" in
@@ -29,6 +25,9 @@ case "$top" in
 esac
 if printf '%s\n' "$names" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then die "unsafe paths in $archive"; fi
 if tar -tvzf "$archive" | grep -q '^[lh]'; then die "links in $archive"; fi
+if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = true ]; then
+    die "$CONTAINER is running: stop it first (podman stop $CONTAINER), after saving anything you want to keep"
+fi
 
 mkdir -p "$ROOT/backups"
 work=$(mktemp -d "$ROOT/backups/.restore-XXXXXX")

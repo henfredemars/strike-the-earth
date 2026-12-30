@@ -167,7 +167,10 @@ def df_status():
 
 def df_url():
     out = run("df-url")
-    assert "vnc.html" in out and "df-test" in out, out
+    assert "vnc.html" in out and "df-test" in out and ":6090/" in out, out
+    # unasked, every wrapper means the real fort, and --test the test one
+    unset = {"DF_PROFILE": ""}
+    assert ":6080/" in run("df-url", env=unset) and ":6090/" in run("df-url", "--test", env=unset)
 
 
 def df_logs():
@@ -202,7 +205,9 @@ def df_click_label():
 
 def df_click():
     map_view()
-    run("df-click", 20, 774)  # pixel position of the citizens toolbar button
+    size = subprocess.run(["podman", "exec", "--env", "DISPLAY=:99", "df-test", "xdotool", "getdisplaygeometry"],
+                          capture_output=True, text=True, check=True).stdout.split()
+    run("df-click", 20, int(size[1]) - 26)  # the citizens button, in the bottom left corner
     assert focus_becomes("dwarfmode/Info"), status()["focus"]
     map_view()
 
@@ -247,7 +252,7 @@ def df_down():
 
 def crash_logs_are_kept():
     """A game that dies on its own leaves its logs behind when it is started again."""
-    logs = ROOT / "logs"
+    logs = ROOT / "test-state" / "logs"
     run("df-up", "--test")
     subprocess.run(["podman", "kill", "df-test"], capture_output=True, check=True)
     before = set(logs.glob("crash-*"))
@@ -344,13 +349,8 @@ TESTS = [df_fixtures, liaison_window_is_read_at_any_size, df_build, df_fetch, df
 
 def main() -> int:
     testlog.begin("test_bin", sys.argv[1:])
-    if running("df"):
-        print("the real fortress container 'df' is running; not touching anything", file=sys.stderr)
-        return 2
     if running("df-test"):
         run("df-down", "--profile", "test")
-    marker = ROOT / "run" / "active-profile"
-    previous = marker.read_text() if marker.exists() else None
     failed, reasons = [], {}
     commands = {p.name for p in BIN.iterdir() if p.is_file() and p.name != "df-common.sh"}
     untested = commands - {t.__name__.replace("_", "-") for t in TESTS}
@@ -374,8 +374,6 @@ def main() -> int:
     finally:
         if running("df-test"):
             run("df-down", "--profile", "test")
-        if previous is not None:
-            marker.write_text(previous)
     print(f"\n{len(TESTS) - len([f for f in failed if f != 'coverage'])} passed, {len(failed)} failed")
     for name in failed:   # again at the end, where a shortened log still shows them
         first = (reasons[name].splitlines() or [""])[0]

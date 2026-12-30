@@ -1,6 +1,7 @@
 # Saves and snapshots
 /saves/
 /test-saves/
+/test-state/
 /backups/
 /test-fixture-saves/
 

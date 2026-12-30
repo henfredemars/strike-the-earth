@@ -21,8 +21,10 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
 
 ## Steps
 
-1. **Swap to the test fort** (only one runs at a time; this saves `main`):
-   `bin/df-down --profile main && bin/df-up --test && bin/df-open --test`
+1. **Start the test fort** beside the real one, which can stay up:
+   `bin/df-up --test && bin/df-open --test`. Name it in every command
+   (`bin/dfctl --profile test ...`). Both games use this checkout's `bin/` and
+   `lua/`, so do not play the real fort on half-finished code.
 2. **Look up the real DFHack names.** Don't guess fields. Inside the container:
    `podman exec df-test ls /opt/df/hack` (`docs/`, `lua/`, `scripts/`).
    Also grep `docs/DFHACK.md`.
@@ -37,8 +39,9 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
    for `bin/` changes, and `python3 tests/test_turn.py` / `python3 tests/test_notes.py`
    for skill script changes (no container needed). Fix the cause of any failure.
    Never weaken a test to make it pass.
-6. **Swap back:** `bin/df-down --profile test && bin/df-up && bin/df-open`.
-   Try the new operation on the real fort, as a player would.
+6. **Finish:** `bin/df-down --test`. Restart the real game so it loads the new
+   Lua (`bin/df-down && bin/df-up && bin/df-open`), and try the new operation
+   there, as a player would.
 7. **Record it:** remove the queue item, add the command to `reference/commands.md`,
    note which calls it replaces. Commit only if the user asked you to.
 

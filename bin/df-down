@@ -2,9 +2,6 @@
 # Stop the Dwarf Fortress container, saving first when a fort is loaded.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-if [ "${1:-}" = "--profile" ] && [ -n "${2:-}" ]; then
-    export DF_PROFILE=$2
-fi
 # shellcheck source=bin/df-common.sh
 . "$ROOT/bin/df-common.sh"
 

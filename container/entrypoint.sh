@@ -14,18 +14,19 @@ INIT_DEFAULTS=/opt/df/data/init.defaults
 
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$CFG_DIR/scripts" "$HOME" /opt/df/save
 
-# Seed persistent config/init directories on first run.
+# Seed persistent config/init directories on first run. Copy contents only:
+# keeping permissions fails where the host folder carries access lists.
 if [ -d "$INIT_DEFAULTS" ]; then
     for f in "$INIT_DEFAULTS"/*; do
         [ -e "$f" ] || continue
         base=$(basename "$f")
         if [ ! -e "$INIT_DIR/$base" ]; then
-            cp -a "$f" "$INIT_DIR/$base"
+            cp -r "$f" "$INIT_DIR/$base"
         fi
     done
 fi
 if [ ! -e "$INIT_DIR/init.txt" ] && [ -e "$INIT_DIR/init_default.txt" ]; then
-    cp -a "$INIT_DIR/init_default.txt" "$INIT_DIR/init.txt"
+    cp -r "$INIT_DIR/init_default.txt" "$INIT_DIR/init.txt"
     sed -i \
         -e 's/^\[SOUND:.*/[SOUND:NO]/' \
         -e 's/^\[WINDOWED:.*/[WINDOWED:NO]/' \
@@ -44,7 +45,7 @@ printf '%s\n' ':lua df.global.init.fps_cap=50; df.global.enabler.fps=50' \
 # DFHack config defaults are normally seeded by DFHack itself; make sure the
 # critical files exist even if the mounted config directory is empty.
 if [ ! -e "$CFG_DIR/script-paths.txt" ] && [ -d /opt/df/hack/data/dfhack-config-defaults ]; then
-    cp -an /opt/df/hack/data/dfhack-config-defaults/. "$CFG_DIR/" 2>/dev/null || true
+    cp -rn /opt/df/hack/data/dfhack-config-defaults/. "$CFG_DIR/" 2>/dev/null || true
 fi
 if [ ! -e "$CFG_DIR/remote-server.json" ]; then
     printf '%s\n' '{"allow_remote": false, "port": 5000}' > "$CFG_DIR/remote-server.json"

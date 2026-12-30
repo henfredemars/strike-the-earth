@@ -191,12 +191,12 @@ Exact job names for these chains, and for animals, glass and bolts: `industry.md
 ## Practice on the test fort first
 
 For something dangerous and new (bridges, squads, caverns), spend a few minutes on the
-throwaway fort. Only one fort runs at a time, so save and stop `main` first:
+throwaway fort. It runs beside the real one; name it in every command:
 
 ```bash
-bin/df-down --profile main && bin/df-up --test && bin/df-open --test
+bin/df-up --test && bin/df-open --test
 # ...try it, using: bin/dfctl --profile test ...
-bin/df-down --profile test && bin/df-up && bin/df-open
+bin/df-down --test
 ```
 
 Write what you learned in `docs/PLAYBOOK.md`. Never copy test saves to `saves/`.

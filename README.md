@@ -42,11 +42,18 @@ over the seven-dwarf outpost it was building.*
 - Queue workshop jobs and manager orders, including standing orders.
 - Draw rooms as a grid of characters: `plan.check` finds faults, and
   `plan.apply` digs and builds them, ordering furniture and zoning bedrooms.
-- Set labors and work details, and appoint positions.
+- Set labors and work details, dedicate a dwarf to theirs, and appoint positions.
 - Form, equip and train squads, give them move and kill orders, and raise a
   civilian alert.
 - Pasture animals and mark them for slaughter.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
+
+**Develop while you play**
+
+- A real fort and a disposable test fort run at the same time, each with its own
+  saves, settings, logs and browser view, so new commands can be built and tested
+  during a long game.
+- Situations that cannot be staged are saved from real play as test fixtures.
 
 **Adapted to LLMs**
 
@@ -122,14 +129,15 @@ with `bin/df-up && bin/df-open`. Copy the note templates once with
 ## Browser view
 
 The game screen is served to your browser while a container is running. Start
-one (`bin/df-up`, or `bin/df-up --test`), then on the same machine open:
+one (`bin/df-up`, or `bin/df-up --test`), then on the same machine open the real
+fort at <http://localhost:6080/vnc.html?autoconnect=1&resize=scale>, or the test
+fort at the same address with port `6090`.
 
-<http://localhost:6080/vnc.html?autoconnect=1&resize=scale>
-
-`bin/df-url` prints this address. There is nothing to install and no password,
+`bin/df-url` (`bin/df-url --test`) prints the address. There is nothing to install and no password,
 and you can click and type in the game as usual. It only listens on
 `127.0.0.1`. To watch from another computer, open an SSH tunnel from that
-computer, keep it running, and use the same address there:
+computer, keep it running, and use the same address there (`6090` for the test
+fort):
 
 ```bash
 ssh -N -L 6080:127.0.0.1:6080 user@game-machine
@@ -202,8 +210,18 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 
 ## How it works
 
-- Two profiles, one at a time: `main` (`saves/`, container `df`) and `test`
-  (`test-saves/`, container `df-test`, cheats allowed). Both use port 6080.
+- Two profiles, which can run at the same time:
+
+  | | `main` (the real fort) | `test` (disposable, cheats allowed) |
+  | --- | --- | --- |
+  | Container | `df` | `df-test` |
+  | Saves | `saves/` | `test-saves/` |
+  | Settings, run files, logs | `config/`, `run/`, `logs/` | the same under `test-state/` |
+  | Browser port | 6080 | 6090 |
+
+  Commands mean the real fort unless told otherwise: `--test` as the first word of
+  a `df-*` wrapper, `--profile test` for `dfctl` and `turn.py`, or
+  `DF_PROFILE=test`. Both games run the same `lua/` and `bin/`.
 - `bin/dfctl` writes a request into `run/`, `dfhack-run` executes it, and the
   reply comes back as JSON; both files are then deleted. Lua is loaded once, so
   restart the game after changing it or pulling changes. Actions are logged to

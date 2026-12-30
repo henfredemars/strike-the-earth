@@ -3,7 +3,6 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=bin/df-common.sh
 . "$ROOT/bin/df-common.sh"
-LOG_DIR="$ROOT/logs"
 for f in dfhack.out websockify.log x11vnc.log xvfb.log; do
     if [ -s "$LOG_DIR/$f" ]; then
         echo "===== $f ====="

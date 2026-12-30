@@ -889,11 +889,7 @@ def checkpoint_due(root, profile, date, now):
 
 
 def turn_files(root, profile):
-    if not profile:
-        try:
-            profile = os.environ.get("DF_PROFILE") or (root / "run/active-profile").read_text().strip()
-        except OSError:
-            pass
+    profile = profile or os.environ.get("DF_PROFILE")
     stem = root / "run" / f"turn-{profile or 'main'}"
     return stem.with_suffix(".lock"), stem.with_suffix(".log")
 

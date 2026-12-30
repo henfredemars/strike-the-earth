@@ -39,7 +39,8 @@ Before there is a fort, `bin/dfctl embark.info` reads the selected site's panel 
 
 On menus with no command of their own, click by label instead of reading the whole screen:
 `bin/df-click-label "Okay"` (`--last` for the lowest match, `--timeout SECONDS`), and
-`bin/df-wait "Play now"` to wait for text. Both take `--profile test`.
+`bin/df-wait "Play now"` to wait for text. Both take `--profile test`; without it,
+this and every other command means the real fort.
 
 ## Ask less, get less back
 
