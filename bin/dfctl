@@ -561,6 +561,21 @@ def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
     return str(kept.relative_to(ROOT))
 
 
+def dialogue_text(screen: list) -> str:
+    """The words in the liaison's window, found from its Okay button and borders
+    so that the screen's size does not matter."""
+    button = next((y for y, line in enumerate(screen) if "\u2502 Okay" in line), None)
+    if button is None:
+        return ""
+    # the window's left border is two columns left of the button's box
+    left = screen[button].index("\u2502 Okay") - 2
+    # the nearest corner above: smaller boxes higher up can share the column
+    top = next(y for y in reversed(range(button)) if screen[y][left:left + 1] == "\u250c")
+    right = screen[top].index("\u2510", left)
+    return " ".join(" ".join(line[left + 1:right].strip(" \u250c\u2510\u2514\u2518\u2500")
+                             for line in screen[top + 1:button - 1]).split())
+
+
 def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
     """Open the DIPLOMACY box and page through the liaison's dialogue."""
     data = ui.data
@@ -569,16 +584,7 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
     kept: dict = {}
 
     def read_page() -> None:
-        # the window's left border is two columns left of the Okay button's box
-        screen = ui.lines()
-        button = next((y for y, line in enumerate(screen) if "\u2502 Okay" in line), None)
-        if button is None:
-            return
-        left = screen[button].index("\u2502 Okay") - 2
-        top = next(y for y in range(button) if screen[y][left:left + 1] == "\u250c")
-        right = screen[top].index("\u2510", left)
-        page = " ".join(" ".join(line[left + 1:right].strip(" \u250c\u2510\u2514\u2518\u2500")
-                                 for line in screen[top + 1:button - 1]).split())
+        page = dialogue_text(ui.lines())
         if page and page not in said:
             said.append(page)
 

@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import pathlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -256,6 +257,24 @@ def crash_logs_are_kept():
         run("df-down", "--profile", "test")
 
 
+def liaison_window_is_read_at_any_size():
+    tool = runpy.run_path(str(BIN / "dfctl"), run_name="dfctl_lib")
+    said = "Liaison: a long line that reaches well past the small box above the window."
+
+    def screen(width: int, left: int, above: int) -> list:
+        pad, wide = " " * left, max(width, len(said) + 4)
+        inner = wide - 2
+        rows = [pad + "\u250c" + "\u2500" * 9 + "\u2510"] * above   # another box, same column
+        rows += [pad + "\u250c" + "\u2500" * inner + "\u2510"]
+        for text in ("", " " + said, "", " \u250c" + "\u2500" * 8 + "\u2510", " \u2502 Okay   \u2502"):
+            rows.append(pad + "\u2502" + text.ljust(inner) + "\u2502")
+        return rows
+
+    for width, left, above in ((80, 0, 0), (120, 4, 1), (250, 37, 6)):
+        assert tool["dialogue_text"](screen(width, left, above)) == said, (width, left, above)
+    assert tool["dialogue_text"](["no window here"]) == ""
+
+
 def df_restore():
     backups, saves = ROOT / "backups", ROOT / "test-saves"
     with tempfile.TemporaryDirectory() as d:
@@ -282,7 +301,7 @@ def df_restore():
             aside.rename(saves)
 
 
-TESTS = [df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
+TESTS = [liaison_window_is_read_at_any_size, df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
          df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down,
          crash_logs_are_kept, df_restore]   # these two need the game stopped
 

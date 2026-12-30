@@ -283,7 +283,9 @@ local function shortage(bld)
         local got = take(pool, part.filter, part.count)
         if got < part.count then
             local kind = df.item_type[part.filter.item_type]
-            local what = kind and kind ~= 'NONE' and kind:lower() or
+            local use = part.filter.has_tool_use
+            local what = use >= 0 and df.tool_uses[use]:lower():gsub('_', ' ')
+                or kind and kind ~= 'NONE' and kind:lower() or
                 ((part.filter.flags2.fire_safe and 'fire-safe ' or '')
                     .. 'building material (logs, blocks, bars or ordinary boulders)')
             return ('needs %d %s, %d unclaimed (%d item(s) already promised to unfinished buildings). '

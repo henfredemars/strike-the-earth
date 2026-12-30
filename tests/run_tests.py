@@ -632,6 +632,8 @@ def test_build_and_jobs():
     assert any(f"farm plot {fp['id']}: no crop set" in w for w in warnings), warnings
     call("build.farm_set_crop", {"id": fp["id"], "crop": "turnip"})
     x, y = find_spot(1, 1)
+    nest = call("build.furniture", {"type": "NestBox", "x": x, "y": y, "z": z}, expect_ok=False)
+    assert "nest box" in nest["error"], nest
     call("test.create_item", {"item": "BED", "material": "PLANT:OAK:WOOD"})
     bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
     assert bed["type"] == "Bed" and bed["jobs"] >= 1, bed
@@ -1921,6 +1923,13 @@ def test_plan():
     assert first["marked"] == 6 and not first["done"] and first["waiting"], first
     again = call("plan.apply", {"name": "t-room"})["data"]
     assert again["marked"] == 0, again
+    # a miner taking the job clears the mark: that tile is not marked a second time
+    job = lua_line(f"local j=df.job:new() j.job_type=df.job_type.Dig j.pos:assign{{x={x},y={y},z={z}}} "
+                   f"dfhack.job.linkIntoWorld(j,true) dfhack.maps.getTileFlags({x},{y},{z}).dig=0 print(j.id)")
+    assert call("plan.apply", {"name": "t-room"})["data"]["marked"] == 0, job
+    lua_line(f"for _,j in require('utils').listpairs(df.global.world.jobs.list) do "
+             f"if j.id=={job} then dfhack.job.removeJob(j) break end end print(1)")
+    assert call("plan.apply", {"name": "t-room"})["data"]["marked"] == 1, job
     call("designate.rect", {"x": x, "y": y, "z": z, "width": 3, "height": 2, "mode": "clear"})
     # an automatic pass never marks digging again: the game may have cancelled it for damp
     auto = call("plan.apply", {"name": "t-room", "auto": True})["data"]

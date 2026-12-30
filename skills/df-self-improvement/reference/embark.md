@@ -13,6 +13,7 @@ bin/dfctl ui.click x=COL y=ROW                           # column and row in tha
    water, soil, aquifer, metals, flux stone and the neighbours with their distance.
 2. Compare several sites. "Find embark location" on the screen can search for you.
 3. Click the site, then "Embark", then the map, then "Confirm" if a warning box appears.
+   If the first map click only places the 4x4 rectangle, click the map again.
 4. `python3 tests/create_test_fort.py --main --finish` arrives and saves, paused.
 
 Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without

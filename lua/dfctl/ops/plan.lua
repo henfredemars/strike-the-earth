@@ -701,10 +701,19 @@ M["plan.apply"] = function(args, ctx)
         if err then wait(err) else marked = marked + run.n end
         run = nil
     end
+    -- a miner who takes a job clears the mark, so a queued dig counts as marked
+    local digs = {}
+    for _, job in utils.listpairs(df.global.world.jobs.list) do
+        local kind = df.job_type[job.job_type]
+        if job.pos.z == z and (kind:find('^Dig') or kind:find('^Carve.*[Ss]tair') or kind == 'CarveRamp') then
+            digs[key(job.pos.x, job.pos.y)] = true
+        end
+    end
     for _, t in ipairs(order) do
         if t.dig then
             wait('tiles still to be dug')
             local unmarked = dfhack.maps.getTileFlags(t.x, t.y, z).dig == df.tile_dig_designation.No
+                and not digs[key(t.x, t.y)]
             if unmarked and auto then
                 wait(('tiles no longer marked for digging (damp? see the notices); plan.apply name=%s marks them again'):format(plan.name))
             elseif unmarked then
