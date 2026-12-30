@@ -348,7 +348,7 @@ Why bother: it is the one chance to shape **next year's** caravan.
 
 - **Requests** encourage future caravans to prioritize items the fort needs, in
   exchange for a high markup on what you asked for. Ask for what the fort cannot
-  make or gather itself (bars or anvils with no ore, wood with no trees, cloth,
+  make or gather itself (bars with no ore, an anvil if you have none, wood with no trees, cloth,
   leather, drink, pets and livestock), not for things you already have.
 - Requests are by category and cover every kind in it. `Wood` is every log,
   `Bars` every metal, `Fuel` wood, charcoal, coke and coal stone, `Food` meat,
@@ -553,7 +553,7 @@ bin/dfctl trade.goods brief=true                       # what you can sell, dear
 bin/dfctl trade.haul goods=crafts                      # or type=GEM, or ids=[1,2]; value=2000 stops there
 bin/dfctl trade.call_broker                            # then let a day or two pass
 bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
-bin/dfctl trade.list side=theirs type=ANVIL brief=true # their goods; side=ours for yours
+bin/dfctl trade.list side=theirs brief=true limit=500  # their goods; side=ours for yours; type=BAR narrows
 bin/dfctl trade.list side=theirs type=CAGE             # their animals: species, sex, uses
 bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # ids from trade.list
 bin/dfctl trade.close_ui                                  # when done

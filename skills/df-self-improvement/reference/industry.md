@@ -21,7 +21,7 @@ time in a fort is walking.
 | Metal bars | ore + fuel -> `Smelter` `smelt hematite` (and other `smelt ...` jobs) |
 | Weapons, armour | bars + fuel -> `MetalsmithsForge`. Job names depend on your bars: read `workshop.list_jobs` once you have some. |
 
-**Buy what you can't make** (an anvil first, if you have none): see the Trade section of `commands.md`.
+**Buy what the fort needs and can't make**, checking stocks first (an anvil only if you have none): see the Trade section of `commands.md`.
 
 **Butchering & kitchen controls:** mark surplus animals with `units.set_slaughter`
 (needs a `Butchers` workshop), and keep seeds out of meals with `kitchen.set_cooking`

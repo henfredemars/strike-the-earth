@@ -98,6 +98,9 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 ## Trade
 
 - Ask for what you need and tell the liaison, so later caravans bring more.
+- Buy what the fort needs now, not from a fixed list. Nothing is a must-buy, an
+  anvil included: check what you have first. One working anvil is enough until
+  you need a second forge.
 - Good early buys: meat, metal bars, logs, basic clothing, instruments and toys.
   Skip early weapons and armor (cheaper from bars), jewelry and decorations.
 

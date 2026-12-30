@@ -97,8 +97,9 @@ for stone").
 - [ ] Soldiers kept in their armor, ready to respond: a `constant_training` or `ready`
       routine (`military.set_routine`), not `off_duty`
 - [ ] `world.depot_access` says `wagons: true`; broker assigned
-- [ ] First trade when the caravan comes (autumn): crafts for an anvil if you have
-      none, then priority goods according to the fort's need. Good examples: metal
+- [ ] First trade when the caravan comes (autumn): crafts for what the fort needs.
+      No purchase is automatic: check stocks first (an anvil only if
+      `items.list type=ANVIL` shows none). Good examples: metal
       bars and weapons or armor for the squad; cloth and leather for clothes; food,
       drink and seeds if stocks are low; wood if trees are scarce. Start with
       `bin/dfctl trade.status`
