@@ -42,7 +42,8 @@ M["units.list"] = function(args, ctx)
     local out = {}
     local source = only_citizens and dfhack.units.getCitizens() or util.all_units()
     for _, u in ipairs(source) do
-        if not only_alive or dfhack.units.isAlive(u) then
+        -- others the player cannot see (unexplored caverns, ambushers) stay unlisted
+        if (not only_alive or dfhack.units.isAlive(u)) and (only_citizens or not dfhack.units.isHidden(u)) then
             local b = util.unit_brief(u)
             local keep = true
             if labor and not (u.status.labors[labor] == true) then keep = false end

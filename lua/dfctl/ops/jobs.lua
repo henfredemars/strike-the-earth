@@ -605,7 +605,6 @@ local SETS = {
     end,
     basics = function(pop, shops)
         local stone = when('AtLeast', SPARE_STONE, { item_type = 'BOULDER', flags = { 'non_economic', 'hard' } })
-        local cloth = when('AtLeast', 3, { item_type = 'CLOTH' })
         local spare = math.max(2, math.ceil(pop / 10))
         local rows = {}
         local function add(label, shop, order) rows[#rows + 1] = { label = label, shop = shop, order = order } end
@@ -633,10 +632,14 @@ local SETS = {
                 when('AtLeast', 20, { item_type = 'WOOD' }) } })
         add('soap', 'SOAP_MAKER', { job = 'CustomReaction', reaction = 'MAKE_SOAP_FROM_TALLOW', amount_total = 1,
             item_conditions = { when('AtMost', spare, { item_type = 'BAR', flags = { 'soap' } }) } })
+        -- plant cloth, silk and yarn (wool) are separate orders, each waiting for its own
         for _, c in ipairs({ { 'shirts', 'MakeArmor', 'ITEM_ARMOR_SHIRT', 'ARMOR' },
             { 'trousers', 'MakePants', 'ITEM_PANTS_PANTS', 'PANTS' }, { 'shoes', 'MakeShoes', 'ITEM_SHOES_SHOES', 'SHOES' } }) do
-            add(c[1], 'Clothiers', { job = c[2], item_subtype = c[3], material_category = { 'cloth' }, amount_total = 2,
-                item_conditions = { when('AtMost', spare, { item_type = c[4], item_subtype = c[3] }), cloth } })
+            for _, m in ipairs({ { '', 'cloth', 'plant' }, { 'silk ', 'silk', 'silk' }, { 'yarn ', 'yarn', 'yarn' } }) do
+                add(m[1] .. c[1], 'Clothiers', { job = c[2], item_subtype = c[3], material_category = { m[2] },
+                    amount_total = 2, item_conditions = { when('AtMost', spare, { item_type = c[4], item_subtype = c[3] }),
+                        when('AtLeast', 3, { item_type = 'CLOTH', flags = { m[3] } }) } })
+            end
         end
         return rows
     end,

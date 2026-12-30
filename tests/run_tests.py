@@ -215,6 +215,11 @@ def test_units():
     uid = units[0]["id"]
     d = call("units.detail", {"id": uid})["data"]
     assert d["name"] and isinstance(d["labors"], list)
+    # nothing the player cannot see is listed
+    others = call("units.list", {"citizens": False, "limit": 2000})["data"]["units"]
+    ids = ",".join(str(u["id"]) for u in others)
+    assert others and lua_line(f"local n=0 for _,i in ipairs({{{ids}}}) do if dfhack.units.isHidden(df.unit.find(i)) "
+                               "then n=n+1 end end print(n)") == "0"
     was_on = "MINE" in labors(uid)
     call("units.set_labor", {"id": uid, "labors": ["MINE"], "enabled": not was_on})
     assert ("MINE" in labors(uid)) == (not was_on), "labor toggle did not take effect"
@@ -620,6 +625,12 @@ def test_build_and_jobs():
     fp_list = call("build.list", {"type": "FarmPlot"})["data"]["buildings"]
     fp_b = next(b for b in fp_list if b["id"] == fp["id"])
     assert fp_b.get("crops") and fp_b["crops"][1] and fp_b["crops"][3], fp_b
+    # a built plot with nothing set for this season is warned about
+    call("test.finish_building", {"id": fp["id"]})
+    call("build.farm_set_crop", {"id": fp["id"], "crop": "none"})
+    warnings = call("fort.vitals")["data"]["warnings"]
+    assert any(f"farm plot {fp['id']}: no crop set" in w for w in warnings), warnings
+    call("build.farm_set_crop", {"id": fp["id"], "crop": "turnip"})
     x, y = find_spot(1, 1)
     call("test.create_item", {"item": "BED", "material": "PLANT:OAK:WOOD"})
     bed = call("build.furniture", {"type": "Bed", "x": x, "y": y, "z": z})["data"]
@@ -788,6 +799,19 @@ def test_build_and_jobs():
 
 
 def test_workshop_brew_and_nobles():
+    # a new chief medical dwarf gets the doctor's labors, which the game leaves off
+    doctor = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
+    was = labors(doctor)
+    medical = ["DIAGNOSE", "SURGERY", "BONE_SETTING", "SUTURING", "DRESSING_WOUNDS"]
+    call("units.set_labor", {"id": doctor, "labors": medical, "enabled": False})
+    try:
+        call("nobles.assign", {"position": "CHIEF_MEDICAL_DWARF", "unit_id": doctor})
+        assert set(medical) <= labors(doctor), labors(doctor)
+    finally:
+        call("nobles.vacate", {"position": "CHIEF_MEDICAL_DWARF"})
+        call("units.set_labor", {"id": doctor, "labors": medical, "enabled": False})
+        if was & set(medical):
+            call("units.set_labor", {"id": doctor, "labors": sorted(was & set(medical)), "enabled": True})
     stock_materials()
     z = ov_z()
     x, y = find_spot(3, 3)
@@ -2609,7 +2633,7 @@ def test_basic_orders():
     call("workorder.apply_set", {"name": "basics", "population": 0}, expect_ok=False)
     first = call("workorder.apply_set", {"name": "basics", "population": 20})["data"]
     made = {o["job"]: o["id"] for o in first["orders"]}
-    assert {"shirts", "trousers", "shoes"} <= set(made), first
+    assert {"shirts", "trousers", "shoes", "silk shirts", "yarn shirts", "yarn shoes"} <= set(made), first
     assert any(line.startswith("meals:") for line in first["skipped"]), first
     again = call("workorder.apply_set", {"name": "basics", "population": 20})["data"]["orders"]
     assert {o["id"] for o in again} == set(made.values()), (first, again)

@@ -47,6 +47,7 @@ LOW_FOOD = 10
 ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
            "has been appointed to the position", "has become a ",
            " has grown to become ",                    # young animals and children
+           " has given birth to ",
            "there is nothing to catch in the", "eeds ", "tem inaccessible",
            "nappropriate dig square", "ob item misplaced", "etting something to eat",
            "etting something to drink", "oing to sleep",

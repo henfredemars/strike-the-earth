@@ -236,6 +236,13 @@ M["nobles.assign"] = function(args, ctx)
         df.global.plotinfo.manager_timer = 0
     end
 
+    -- the game leaves the doctor's labors off, and patients then wait
+    local enabled
+    if code == 'CHIEF_MEDICAL_DWARF' then
+        enabled = { 'DIAGNOSE', 'SURGERY', 'BONE_SETTING', 'SUTURING', 'DRESSING_WOUNDS' }
+        for _, labor in ipairs(enabled) do u.status.labors[df.unit_labor[labor]] = true end
+    end
+
     -- a militia commander or captain leads the post's squad
     local led = a.squad_id >= 0 and df.squad.find(a.squad_id)
     if led then util.seat_leader(led) end

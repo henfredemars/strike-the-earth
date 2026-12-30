@@ -490,6 +490,17 @@ M["fort.vitals"] = function(args, ctx)
                             table.insert(bad[index], util.SEASONS[season + 1]:lower())
                         end
                     end
+                    -- a plot nobody set for this season lies idle without a word
+                    local now = df.global.cur_season
+                    if b:getBuildStage() == b:getMaxBuildStage() and b.plant_id[now] < 0 then
+                        for _, p in ipairs(plants) do
+                            if util.crop_grows(p, site, now) then
+                                dead_farms[#dead_farms + 1] = ('farm plot %d: no crop set for %s: build.farm_set_crop')
+                                    :format(b.id, util.SEASONS[now + 1]:lower())
+                                break
+                            end
+                        end
+                    end
                     for _, index in ipairs(order) do
                         local plant = plants[index]
                         local why = util.crop_grows(plant, site) and 'out of season' or util.farm_advice(site)
