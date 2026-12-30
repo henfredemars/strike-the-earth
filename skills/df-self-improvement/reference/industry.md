@@ -127,7 +127,8 @@ if the site has sand, best with magma for free heat. It can't make beds, barrels
   bags are enough if `collect sand` is queued along with the items.
 - A dwarf in a strange mood may demand raw glass: once the furnace runs, make a few.
 
-1. **Find sand:** `world.scan find=sand x=X y=Y z=Z radius=50`. Not every site has any;
+1. **Find sand:** search whole levels, not patches: `world.scan find=sand x1=0 y1=0 z1=Z x2=191 y2=191 z2=Z`
+   (a 4x4 embark; `core.status` gives the map size). Not every site has any;
    without it there is no green or clear glass. Look on the soil levels you dig through.
 2. `zone.create type=SandCollection` on it.
 3. **Bags**, empty: `Clothiers` `Make cloth bag`, or `Leatherworks` `construct leather bag`.
@@ -135,7 +136,8 @@ if the site has sand, best with magma for free heat. It can't make beds, barrels
    `MagmaGlassFurnace` needs none.
 5. At the furnace: `collect sand`, then `make green glass door` (also `blocks`, `table`,
    `throne`, `chest`, `cabinet`, `statue`, `window`, `goblet`, `large pot`, `cage`,
-   `corkscrew`, `serrated disc`..., see `workshop.list_jobs`). `make raw green glass` is for gem cutting.
+   `corkscrew`, `serrated disc`..., see `workshop.list_jobs`). `make raw green glass` is for gem cutting,
+   and is what a moody dwarf means by "green glass rough".
 
 Clear glass also needs pearlash (made from wood ash, or traded for). Crystal glass
 needs rough rock crystal and pearlash, no sand.

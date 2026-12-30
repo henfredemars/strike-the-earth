@@ -109,6 +109,10 @@ bin/df-down --profile test
 python3 tests/test_bin.py         # starts and stops the test container itself
 ```
 
+The slower runners print every command as it happens and each failure's
+traceback, and keep the whole replies in `logs/tests/`; `-q` prints only the
+results and failures.
+
 For a real fort, run `bin/df-up`, then either create the world and embark
 yourself in the browser view (`bin/df-url`) and save, or let
 `python3 tests/create_test_fort.py --main` do it for you. From then on, load it
@@ -157,6 +161,7 @@ step aside before making changes.
 | `bin/df-down [--profile main\|test]` | Save and stop |
 | `bin/df-save` | Snapshot the save folder into `backups/` |
 | `bin/df-restore [--test] SNAPSHOT` | Restore a snapshot (while stopped); replaced saves are kept |
+| `bin/df-fixtures [on\|off]` | Collect saved forts for tests while playing (off by default); list them |
 | `bin/df-status`, `bin/df-logs`, `bin/df-url` | State, logs, browser address |
 | `bin/dfctl <op> [key=value…]` | Run one operation; `bin/dfctl catalog` lists them |
 | `bin/dflog [op=…] [last=N]` | Search the action log, one line per call |
@@ -248,22 +253,59 @@ container suites, `run_tests.py` and `test_bin.py`, fail if an operation or
 command has no test. Run the operation suite on a freshly created world after a
 version change: `military.squad_create` can only succeed once per world.
 
+## Test fixtures
+
+Some situations cannot be staged in the test world: a liaison's meeting, a
+request for a land holder, a real guild petition. With `bin/df-fixtures on`,
+playing saves it to `test-fixture-saves/` when it happens (up to three of a kind), and
+`python3 tests/test_fixtures.py` tries the harness on those that exist. The
+saves stay out of git; a missing one is reported as skipped.
+
+The first test fort `tests/create_test_fort.py` embarks is kept there too, as
+`test-start.tar.gz`. To reset a used test world, stop the game and run
+`bin/df-restore --test test-fixture-saves/test-start.tar.gz`. Running
+`create_test_fort.py` again loads it instead of generating a world (`--new` to
+make another).
+
 ## Known gaps
 
 - Trading and petitions still depend on clicking the screen in places.
 - The liaison's meeting has commands (`diplomacy.*`), but none can choose a land
   holder (baron and up) in the rare meetings that ask for one, and that case is
-  untested. When reviewing this list, check `backups/meetings/` (a copy of the
-  fort is saved there before each meeting): a saved one-time meeting is needed
-  to implement and test this on a copy. `tests/test_liaison.py` also relies on a
-  saved meeting kept outside git.
+  untested. A meeting that asks is saved as the `land-holder` test fixture
+  (see below) to implement and test it on.
 - The automated tests cannot reach the ten worshippers and temple values
   required to recognize a priest or high priest; both were verified by hand on
   the test fort with cheats.
-- Guildhall promises have not been seen fulfilled yet. A faked guild's hall
-  worth 2,259 still showed "No established guild"; a real guild petition is
-  needed to learn what else counts. When reviewing this list, check
-  `backups/petitions/`: the fort is copied there when a guildhall is approved,
-  and again if it stalls. Temple promises do work—recognizing the priesthood
-  (`zone.assign_priest`) fulfills them, verified by hand on a copy of a real
-  fort.
+- Guildhall promises have been fulfilled in play: two real guild petitions were
+  satisfied once their halls were worth over 2,000 (platinum statues did most of
+  it). A faked guild's hall worth 2,259 still showed "No established guild", so
+  the test fort cannot stage this; the `guildhall-asked` and
+  `guildhall-uncounted` test fixtures remain for checking it. Temple promises
+  work too: recognizing the priesthood (`zone.assign_priest`) fulfills them,
+  verified by hand on a copy of a real fort.
+- Wanted, not supported yet: weapon traps (`build.trap` refuses them), setting
+  what triggers a pressure plate, wells, screw pumps, minecart tracks and siege
+  engines. Levers, bridges, stone-fall and cage traps are supported.
+- Also wanted:
+  - `fort.secure`: with the chosen bridges raised, can anything walk from
+    outside to the stairs (show the way in), and is each lever safe and quick to
+    reach. Nothing checks this now: a real fort's second bridge can be walked
+    around through the depot hall.
+  - `build.pull_lever` raising a bridge: name who would be shut out or is on or
+    beside it and ask for `confirm=true`; say who will pull and how far they walk.
+  - `fort.attention`: visible thieving creatures, which take goods left outside.
+  - For all three: report only what the player can see. No ambushing or hidden
+    units, nothing on unrevealed tiles, and no answer that hints at them.
+- `units.set_dedicated` locks a dwarf to their work details. Crafts that are in no
+  default work detail (smithing, brewing and so on) cannot be dedicated to yet:
+  that needs commands to make custom work details.
+- Nothing warns when a crop set on a plot is out of seed: a fort with 187 plot
+  tiles had one plump helmet spawn left and its food fell behind.
+- The turn report should name unhonored dead, and say when there is no tomb
+  after the first year.
+- Theft and justice, found when a citizen walked off with an artifact in play:
+  nothing reads crime cases or witness reports, interrogates, convicts, or gets a
+  stolen item back (`nobles.assign` may already appoint a sheriff; untested).
+  The skill's docs say nothing about theft either (prevention, response,
+  recovery).

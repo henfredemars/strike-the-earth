@@ -126,6 +126,51 @@ needs a Barracks as well as an ArcheryRange. No soldier may have `MINE`, `CUTWOO
 If all that holds, it may be a known game bug hitting squads formed when the fort had
 no bolts: keep bolts in stock before `military.squad_create`.
 
+## Theft and crime
+
+**Outsiders and animals** (kobolds, snatchers, keas, raccoons, macaques) take one
+item, or a child, and run for the map edge; what leaves the map is gone. A squad is
+usually too slow: keep goods indoors, put a guard animal at the entrance, and use
+traps. A kobold sneaks past traps and locked doors, but not a closed door linked to
+a lever.
+
+**A citizen taking an artifact** (`CRIME` alert) has usually been talked into it by
+a visitor. Act while they are still on the map:
+
+- Close **every** way out, and check that it really is closed: a raised bridge that
+  can be walked around holds nobody.
+- Appoint a sheriff if there is none (`nobles.assign position=SHERIFF`); without one
+  nobody is investigated or punished. At 50 dwarves with a mayor the post becomes
+  captain of the guard.
+- On the justice screen (`j`) the case offers **interrogate** and **convict**.
+  **Convict only when you are confident who did it**: interrogate first, and leave
+  the case open rather than guess. Interrogating does no harm beyond lost time, so
+  question the carrier, the suspect visitor and, with any case open, other new
+  arrivals: that is how a plot and its leader come out. A visitor may flee before
+  punishment.
+- Punishment can kill: a jail (a Dungeon zone with cages or chains) avoids a
+  beating, and a weak sheriff hits less hard. Put a metal helm on anyone to be beaten.
+
+There are no `dfctl` commands for the justice screen yet: it has to be driven
+through the screen (`ui.text`, `bin/df-click-label`), which is untested.
+
+### A jail
+
+Without one, every sentence becomes a beating. A few places are enough (the guard
+asks for about one per ten dwarves).
+
+1. **Make the restraints:** ropes (`Make cloth rope` at a Clothiers, or a silk or
+   yarn one), metal chains, or cages (`workshop.list_jobs` shows what a workshop
+   makes).
+2. `zone.create type=Dungeon` over the room.
+3. Build them inside it: `build.furniture type=Chain x=X y=Y z=Z` (or `type=Cage`).
+4. A chained prisoner can use what is beside them: put a bed, table and chair within
+   reach, with food and drink close by. A caged one must be fed and watered by others,
+   and a chained one can break loose in a tantrum.
+
+The sheriff also wants a modest office, bedroom and dining room, and a chest,
+cabinet, weapon rack and armor stand.
+
 ## Strange moods
 
 `fort.attention`, `fort.status` and the turn report name the moody dwarf, the
@@ -134,3 +179,12 @@ too long kills them. With no workshop yet, build the kind their craft uses
 (mason, carpenter, craftsdwarf, mechanic, jeweler, forge, glass furnace,
 tanner, loom, clothier, leather, bowyer). Once at work, leave them alone.
 Glass, silk, shell and leather are the ones a fort most often lacks.
+
+If nothing can get it in time, the dwarf will go mad, and some turn violent.
+Consider stationing a squad beside them beforehand
+(`military.station squad_id=SQUAD x=X y=Y z=Z`), so a berserk one is put down
+before they hurt others. Send them back after (`military.cancel_orders`).
+**Do not order an attack on a moody dwarf** (`military.kill`) before they turn
+violent on their own: they are still a citizen, and killing one deliberately can
+cause serious loyalty and retaliation trouble. A stationed squad deals with them
+by itself once they are a threat.

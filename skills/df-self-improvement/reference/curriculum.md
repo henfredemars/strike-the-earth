@@ -42,11 +42,27 @@ for stone").
       fence)
 - [ ] A pair of dogs or other meat animals penned together to breed (`industry.md`,
       "Breeding for meat")
+- [ ] Decide what the outdoor pasture is for when an invader comes. A pasture keeps animals
+      in but keeps nothing out. Either put it inside the raised bridge line, walled, with
+      its own way in from the fort, so the animals are safe and can still be tended; or,
+      while other priorities are more pressing, accept that they will die if attacked
 - [ ] Wagon taken apart (`build.remove`) for wood
 - [ ] Hunters and Fisherdwarves set to `NobodyDoesThis`; two miners
 - [ ] Specialise: give each key craft (mining, masonry, carpentry, brewing, farming,
       stonecraft) to one or two dwarves who have the skill or a liking for it
       (`units.roster skill=`, `units.profile`), so skill builds up
+- [ ] Early on, give each dwarf many labors: there are no hands to spare. As the fort
+      grows, trim them and dedicate dwarves to a job whenever you can spare them: skilled
+      workers are faster and better. A dwarf who sticks to one duty does much higher
+      quality work, and specialising is one of the best things about a larger fort: finer
+      goods, worth more. Dedicated planters are the usual case and raise farm
+      output a lot: `units.set_work_detail_mode detail=Planters mode=OnlySelectedDoesThis`,
+      then `units.assign_work_detail detail=Planters unit_id=N` for at least two (one
+      lost or busy dwarf must not stop the farms). Then lock each to that work with
+      `units.set_dedicated unit_id=N`, so they are not pulled off to haul. Locking in takes
+      dwarves to spare: starting out it is usually practical only for a miner and maybe a
+      planter. Extend it to the other critical roles (a skilled stonecutter or engraver)
+      as the fort can afford it
 - [ ] Refuse stockpile outside, 5x5, away from the door
       (`stockpile.create ... categories='["refuse"]'`): rot indoors makes miasma
 - [ ] Underground room with an `all` stockpile, away from the entrance
@@ -91,7 +107,7 @@ for stone").
       (add new rooms as the fort grows, so work carries on during an alert)
 - [ ] Beds, food and drink for **double** your population before migrants arrive
 - [ ] Check `units.profile` before choosing soldiers or appointing nobles
-- [ ] One recruit; from 10 dwarves, about one soldier per five (see Stage 4 for the rules).
+- [ ] One recruit; from 10 dwarves, 15-20% of the fort under arms (see Stage 4 for the rules).
       This first squad is melee (axes or swords; hammers if the metal is poor), never
       crossbows
 - [ ] Soldiers kept in their armor, ready to respond: a `constant_training` or `ready`
@@ -115,11 +131,19 @@ for stone").
 - [ ] Bedrooms at least 8 tiles from digging and tree cutting (noise)
 - [ ] No gold crafting, engraving or other fast wealth until there is an army:
       wealth draws attacks
-- [ ] Coffins placed in a Tomb zone **before** anyone dies
-- [ ] Temple and tavern in use; one general temple with no set god
+- [ ] Tombs ready **before** anyone dies. A Tomb zone is for **one** dead dwarf, so make a
+      room of many small tombs: like tiny bedrooms with no bed, say a chest with the coffin
+      behind it, a door if you like
+- [ ] Consider a small jail, deep underground in a throwaway, low-value part of the fort, and
+      a sheriff, before there is a crime (`troubleshooting.md`, "A jail")
+- [ ] Temple and tavern in use; one general temple with no set god. Dig temples and
+      guildhalls far larger than needed now: they will have to be worth much more later,
+      and that takes room for furniture
 - [ ] A private bedroom for every adult, plus a spare, added as dwarves arrive. A
       bedroom needs to be one dwarf's own, with a bed and a door, away from noise.
       Shape and layout are yours (ideas in `commands.md`, "Bedrooms")
+- [ ] Consider smoothing bedroom stone before the furniture goes in, and engraving it once
+      there is a skilled engraver and an army to guard the added wealth (same section)
 - [ ] Hospital: beds, table, traction bench, thread, cloth, soap, clean water, chief
       medical dwarf
 - [ ] One of each core workshop, plus some cloth, leather, gems, bone, bars and wood,
@@ -137,8 +161,11 @@ for stone").
 - [ ] Smelter and forge running, with charcoal or coal
 - [ ] Armor, shields and weapons made at home; extra picks
 - [ ] If there is sand: consider glass (`industry.md`, "Glass")
-- [ ] A full-time squad training constantly, about one soldier per five dwarves. Soldiers do no civilian work, and
+- [ ] Full-time squads training constantly, 15-20% of the fort. Soldiers do no civilian work, and
       never choose their own weapons.
+- [ ] Judge the number by the threat: more for a dangerous neighbourhood and more as wealth grows
+      (riches draw attackers), fewer only if the site is quiet and the fort poor. Armed and trained
+      soldiers count for more than extra bare recruits
 - [ ] Recruits are not miners, woodcutters or hunters (their tools clash with the
       uniform). Give every soldier at least a helmet
 - [ ] A Barracks zone with the squad assigned (`military.assign_barracks`) and a

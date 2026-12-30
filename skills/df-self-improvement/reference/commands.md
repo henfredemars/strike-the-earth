@@ -118,10 +118,26 @@ narrow ones such as `seeds`, `booze`, `flux`, `ironbars` or `preparedmeals`;
 `stockpile.presets` lists them. `stockpile.set_categories ... mode=set` keeps only what you
 name. New food piles allow a barrel per tile and goods piles a bin per tile;
 `stockpile.configure id=ID barrels= bins= wheelbarrows=` changes that (a stone pile hauls
-faster with `wheelbarrows=1`), and older piles may still allow none.
+faster with wheelbarrows), and older piles may still allow none.
 `stockpile.link from=ID to=ID` feeds a pile or workshop from another (`remove=true` undoes
 it); with `links_only=true` a pile is used only through its links. For example, a `booze`
 pile beside the dining hall with `from=STILL to=PILE`.
+
+**Make containers for your stockpiles.** Bins and barrels hold far more in the same space,
+and wheelbarrows move heavy things (stone, wood) much faster. Order a number of bins and
+wheelbarrows for the piles you have, more as you add piles, and check that each pile is
+set to use them. Wheelbarrows help only when there are enough:
+a pile that uses them only hauls with as many dwarves at once as
+it is allowed wheelbarrows, so allow more than one on a busy stone pile.
+
+**Low food with plenty of plots? Count the spawn.** A tile is planted only if there is a
+seed of its crop (`items.list type=SEEDS`), and seeds come back only when a plant is brewed,
+processed or eaten raw, never when cooked. A big stock of uneaten plants holds its seeds
+locked up: brew some, past the drink order's usual limit, to get the seed back. Then turn
+surplus drink back into food: let the kitchen cook it (`kitchen.set_cooking what=drinks
+cook=true`, with seeds and crops still excluded) and order meals; a meal needs at least one
+solid ingredient besides the drink. Add plots only as fast as the seed supply grows, grow
+more than one crop, and have other food sources.
 
 **A new farm plot has no crop**, even with `crop=` on `build.farm_plot`. Wait until
 it is built, then `build.farm_set_crop`.
@@ -320,7 +336,8 @@ bin/dfctl units.set_adoption unit_ids='[7]'                        # let a dwarf
 ```
 
 A zone that is switched off is not used: `zone.set_active all=true`. Grazers need grass or
-they starve. Keep a breeding pair or two of a species (one male is
+they starve, so always make a pasture bigger than they seem to need: they must not eat it
+faster than it grows back. Enlarge it as the herd grows. Keep a breeding pair or two of a species (one male is
 enough for many females) and butcher surplus males; a Butchers workshop does the work.
 `units.animals` shows each one's `uses` (grazer, milk, eggs), marks and `trainable`.
 What to build for milk, wool and eggs: `industry.md`, "Animals".
@@ -374,10 +391,9 @@ bin/dfctl diplomacy.items category=Cloth                # what a category covers
 bin/dfctl diplomacy.finish_ui                   # done: what was requested and what they want
 ```
 
-Before opening the box, `meet_ui` saves the game and keeps a copy in
-`backups/meetings/`, so a meeting can be studied later on a test copy. Never
-load one over the real fort. A copy is also kept when the turn report first sees
-a meeting waiting, in case the box is opened some other way.
+With `bin/df-fixtures on`, a waiting meeting or a guildhall request is saved to
+`test-fixture-saves/` for the tests (a few at most); expect a short pause.
+Never load one over the real fort.
 
 Requests can only be set while the request page is open. There is no command
 for the rare meetings where you choose a land holder (a baron and up);
@@ -398,6 +414,11 @@ furniture (statues, cabinets, chests, extra tables and chairs), use better mater
 better craftsdwarves, smooth and engrave walls and floor, or make the room larger. Room
 levels run from "Meager" up; `nobles.rooms_ui` says what each has and needs.
 
+**Give temples, guildhalls, taverns and the like far more space than they need now.** The
+value asked of them rises a lot as they grow, and it takes floor space to hold the furniture
+that provides it. Room to expand costs little to dig early and is hard to add once the
+neighbouring rooms are built.
+
 **Nobles.** A position may require an office, bedroom, dining room or tomb of a given
 level. A **mandate** orders items made, or forbids exporting them, within a time limit;
 a **demand** is for an item in their rooms. Ignoring them makes the noble unhappy and a
@@ -408,7 +429,7 @@ failed mandate can get dwarves punished. Make the items early (`workorder.add`).
 | Petition | Approving means | Done when |
 | --- | --- | --- |
 | Residency | A visitor joins the fort | At once |
-| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`). Guildhalls have not been seen counted: copies of the fort are kept in `backups/petitions/` | `petitions.list` gives `missing` for each promise |
+| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`). Guildhalls have not been seen counted (with `bin/df-fixtures on`, such a fort is saved) | `petitions.list` gives `missing` for each promise |
 | Priest or other post | Appoint a member to that position | The post is filled |
 
 For a temple or guildhall: dig a room, `zone.create type=MeetingHall location=temple petition=ID`
@@ -525,6 +546,18 @@ to adapt or ignore:** rows off a corridor; small clusters around a stairwell; a 
 around a dining hall on the level above or below; a few larger rooms for nobles.
 Dwarves have favourite materials, a distant second concern that is rarely worth
 following except for nobles.
+
+**Smooth the stone first** (a choice, not a rule). Once a room is dug, and before its
+furniture goes in, `designate.rect mode=smooth` its floor and walls: the room is worth
+more and pleasanter, but takes longer to be ready. Only natural stone can be smoothed,
+not soil or built walls, so dig bedrooms in a stone layer if you mean to. Worth it when
+beds are not short.
+
+**Engraving** (`mode=engrave`, on smoothed stone) adds more, and its quality follows the
+engraver's skill, so give it to a skilled one, trained or arrived with the migrants. To
+train one, have them smooth and then engrave walls and floor you have no other use for,
+such as mined-out stone galleries. Engravings add to fort wealth wherever they are, and
+wealth draws attackers: keep the army in step.
 
 One worked example, ten rooms along a corridor, each bed, chest, door. Dig stairs down
 to the corridor's level first, next to one end of it:
