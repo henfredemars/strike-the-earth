@@ -69,6 +69,51 @@ def status():
     return resp.get("data", {}) if resp.get("ok") else {}
 
 
+def screen_text():
+    rc, out, _ = run([DFCTL, "--profile", PROFILE, "--no-log", "--timeout", "8", "ui.text"])
+    return json.loads(out)["data"]["text"] if rc == 0 else ""
+
+
+def site_panel():
+    rc, out, _ = run([DFCTL, "--profile", PROFILE, "--no-log", "--timeout", "8", "embark.info"])
+    return json.loads(out)["data"]["site"] if rc == 0 else []
+
+
+def suitable(site):
+    """Open, farmable ground: the tests need clear floor for rooms and crops."""
+    biome = next((site[i - 1] for i, line in enumerate(site) if line.startswith("Temperature:") and i), "")
+    text = "\n".join(site)
+    return (any(k in biome for k in ("Grassland", "Savanna", "Shrubland"))
+            and ("Surroundings: Calm" in text or "Surroundings: Wilderness" in text)
+            and "deep soil" in text.lower()
+            and not any(k in text for k in ("Heavy aquifer", "River:", "Brook:", "Nearest site: Here")))
+
+
+def zoom_out():
+    for _ in range(3):
+        if "Click the map to zoom in" in screen_text():
+            return
+        run([DFCTL, "--profile", PROFILE, "--timeout", "8", "ui.click", "x=60", "y=28", "button=right"])
+        time.sleep(0.5)
+    raise SystemExit("could not zoom back out on the embark map")
+
+
+def find_site():
+    """Look over the map for a suitable site; returns the spot clicked for it."""
+    for wy in (28, 14, 42):
+        for wx in (60, 35, 85, 20, 100):
+            zoom_out()
+            click_grid(wx, wy)   # zoom into this region
+            for y in (28, 14, 42):
+                for x in (55, 30, 80):
+                    click_grid(x, y)
+                    time.sleep(0.3)
+                    if suitable(site_panel()):
+                        print(f"  chosen: {' | '.join(site_panel())}")
+                        return x, y
+    raise SystemExit("no open, farmable site found; run with --choose-site, or make another world")
+
+
 def main() -> int:
     if "--finish" in sys.argv[1:]:
         return finish()
@@ -101,18 +146,14 @@ def main() -> int:
         return 0
 
     print("2. choose embark site")
-    click_label("Find embark location")
-    wait_label("Begin", timeout=20)
-    click_label("Begin")
-    wait_label("Searching", timeout=30)
-    click_label("Stop")
-    wait_label("Begin", timeout=20)
-    # Close the search panel and pick the currently highlighted site.
-    click_grid(75, 33)
-    wait_label('Click "Embark" to place your fortress', timeout=20)
+    x, y = find_site()
     click_label("Embark", last=True)
     wait_label("Click on the map to embark!", timeout=20)
-    click_grid(60, 28)
+    click_grid(x, y)
+    time.sleep(1)
+    # The first click may only place the 4x4 rectangle.
+    if "Click on the map to embark!" in screen_text():
+        click_grid(x, y)
     # A "Confirm" box appears only for sites with warnings; safe sites skip it.
     if wait_label("Confirm", "Play now", timeout=20).startswith("found 'Confirm'"):
         click_label("Confirm", last=True)

@@ -23,7 +23,7 @@ For buttons, use `df-click-label` rather than searching `ui.text` for them (`--l
 the lowest match, e.g. "Embark" or "Confirm"). `bin/df-wait "Play now"` waits for text to appear.
 
 Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without
-`--choose-site` the script takes whatever is highlighted.
+`--choose-site` the script picks open, farmable ground itself, which suits the test fort.
 
 **What to prefer** (guidelines; say in `notes/EXPANSION_PLAN.md` what you chose and why):
 

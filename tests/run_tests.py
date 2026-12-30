@@ -2260,6 +2260,8 @@ def test_kitchen_nobles_locations():
          expect_ok=False)
     call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
     assert any(s["unit_id"] == dwarf["id"] for s in taverns()[0]["staff"])
+    again = call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
+    assert again["data"]["already"] is True, again
 
     # a priest: only a temple to a religion, a follower, and only once it has the value
     temples = lambda: [l for l in call("zone.locations")["data"]["locations"] if l["type"] == "TEMPLE"]
@@ -2272,11 +2274,19 @@ def test_kitchen_nobles_locations():
                          "width": 3, "height": 3})
     tid = next(l for l in temples() if l["id"] not in had)["id"]
     # test-only edits: dedicate it to a religion, and make the dwarf follow that religion
+    # one no citizen follows and with no post here yet, so an earlier run on this fort does not matter
     religion = lua_line(
-        "for _,e in ipairs(df.global.world.entities.all) do if e.type==df.historical_entity_type.Religion "
-        "and #e.positions.own>0 then for _,l in ipairs(df.global.world.world_data.active_site[0].buildings) do "
+        "local used={} for _,u in ipairs(dfhack.units.getCitizens()) do "
+        "local hf=df.historical_figure.find(u.hist_figure_id) "
+        "for _,k in ipairs(hf and hf.entity_links or {}) do used[k.entity_id]=true end end "
+        "for _,e in ipairs(df.global.world.entities.all) do local priestly=false "
+        "for _,p in ipairs(e.positions.own) do priestly = priestly or p.code=='PRIEST' end "
+        "for _,a in ipairs(e.positions.assignments) do if a.st_id==df.global.plotinfo.site_id then used[e.id]=true end end "
+        "if e.type==df.historical_entity_type.Religion and priestly and not used[e.id] then "
+        "for _,l in ipairs(df.global.world.world_data.active_site[0].buildings) do "
         f"if l.id=={tid} then l.deity_type=df.religious_practice_type.RELIGION_ENID l.deity_data.Religion=e.id "
         "end end print(e.id) break end end")
+    assert religion.strip().isdigit(), f"no religion with a priest post in this world: {religion!r}"
     r = call("zone.assign_priest", {"location": tid, **priest}, expect_ok=False)
     assert "follows" in r["error"], r
     lua_line(f"local u=df.unit.find({dwarf['id']}) df.historical_figure.find(u.hist_figure_id).entity_links:insert('#',"
@@ -2286,7 +2296,8 @@ def test_kitchen_nobles_locations():
     # ten worshippers are more than the test fort has: put the empty post there directly
     lua_line(f"local r=df.historical_entity.find({religion}) local a=df.entity_position_assignment:new() "
              "a.id=r.positions.next_assignment_id r.positions.next_assignment_id=a.id+1 "
-             "a.position_id=r.positions.own[0].id a.st_id=df.global.plotinfo.site_id a.histfig=-1 a.histfig2=-1 "
+             "for _,p in ipairs(r.positions.own) do if p.code=='PRIEST' then a.position_id=p.id end end "
+             "a.st_id=df.global.plotinfo.site_id a.histfig=-1 a.histfig2=-1 "
              "r.positions.assignments:insert('#',a) print('ok')")
     assert call("zone.assign_priest", {"location": tid, **priest})["data"]["recognized_now"] is False
     holy = next(l for l in temples() if l["id"] == tid)["priesthood"]

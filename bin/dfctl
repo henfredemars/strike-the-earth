@@ -723,6 +723,10 @@ def run_role_macro(ui: Ui, op: str, args: dict) -> dict:
     if not unit:
         return {"ok": False, "error": f"no citizen with id {args.get('unit_id')!r}"}
     name = re.split(r' "|,', unit["name"])[0]
+    done = {"location": place["name"], "role": role, "unit_id": unit["id"], "name": unit["name"]}
+    # the picker leaves out whoever holds the post, so their button is never there
+    if any(s["role"] == role and s["unit_id"] == unit["id"] for s in place.get("staff") or []):
+        return {"ok": True, "data": {**done, "already": True}}
     ui.require_map()
     label = role.replace("_", " ").title()
     try:
@@ -744,8 +748,7 @@ def run_role_macro(ui: Ui, op: str, args: dict) -> dict:
     now = next(p for p in data("zone.locations")["locations"] if p["id"] == place["id"])
     if not any(s["role"] == role and s["unit_id"] == unit["id"] for s in now.get("staff") or []):
         raise RuntimeError(f"pressed the buttons, but {name} does not hold {role} at {place['name']}")
-    return {"ok": True, "data": {"location": place["name"], "role": role, "unit_id": unit["id"],
-                                 "name": unit["name"]}}
+    return {"ok": True, "data": done}
 
 
 def run_rooms_macro(ui: Ui, op: str, args: dict) -> dict:
