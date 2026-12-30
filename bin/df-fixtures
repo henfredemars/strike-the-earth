@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Saved forts for tests whose situation cannot be staged in the test world.
+
+usage: bin/df-fixtures [on|off|status]
+
+While collecting is on, dfctl saves a copy of the real fort when it sees one of
+these situations, as test-fixture-saves/<name>--<occasion>.tar.gz: one for each
+occasion (a year, a petition), and no more than LIMIT of a kind.
+tests/test_fixtures.py tries the harness on whichever copies exist. Collecting is
+off until turned on; DF_FIXTURES=1 or 0 overrides the setting for one command.
+
+test-start.tar.gz is the test world as first embarked, kept by
+tests/create_test_fort.py whatever the setting; reset to it with
+bin/df-restore --test.
+The folder is not in git, and deleting it loses nothing but these copies.
+"""
+import os
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DIR = ROOT / "test-fixture-saves"
+FLAG = ROOT / "run" / "collect-fixtures"
+START = DIR / "test-start.tar.gz"
+LIMIT = 3
+
+# name: the situation that gets it saved
+FIXTURES = {
+    "liaison-meeting": "an outpost liaison's meeting is waiting to be opened",
+    "land-holder": "a meeting asked for a land holder (saved from just before it)",
+    "guildhall-asked": "a guildhall request is about to be approved",
+    "guildhall-uncounted": "a promised guildhall has everything we know of and is still not counted",
+}
+
+
+def enabled() -> bool:
+    override = os.environ.get("DF_FIXTURES")
+    return override == "1" if override in ("0", "1") else FLAG.exists()
+
+
+def path(name: str, occasion: str) -> pathlib.Path:
+    if name not in FIXTURES:
+        raise ValueError(f"unknown fixture {name!r}")
+    return DIR / f"{name}--{occasion}.tar.gz"
+
+
+def copies(name: str) -> list:
+    return sorted(DIR.glob(f"{name}--*.tar.gz"))
+
+
+def wanted(name: str, profile: str, occasion: str) -> bool:
+    """Only the real fort counts: the test world holds staged states."""
+    return (profile == "main" and enabled() and not path(name, occasion).exists()
+            and len(copies(name)) < LIMIT)
+
+
+def main(argv: list) -> int:
+    action = argv[0] if argv else "status"
+    if action not in ("on", "off", "status") or len(argv) > 1:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if action == "on":
+        FLAG.parent.mkdir(exist_ok=True)
+        FLAG.touch()
+    elif action == "off":
+        FLAG.unlink(missing_ok=True)
+    print(f"collecting test fixtures: {'on' if enabled() else 'off'}")
+    print(f"  {'saved  ' if START.exists() else 'missing'}  test-start: a test fort is first embarked")
+    for name, when in FIXTURES.items():
+        have = len(copies(name))
+        print(f"  {f'{have} saved' if have else 'missing'}  {name}: {when}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

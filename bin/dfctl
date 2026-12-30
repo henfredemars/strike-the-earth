@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import atexit
 import datetime as dt
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
@@ -31,6 +33,17 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RUN_DIR = ROOT / "run"
 LOG_DIR = ROOT / "logs"
+
+
+def load_script(name: str):
+    """A bin/ script as a module (they have no .py ending)."""
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(ROOT / "bin" / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+fixtures = load_script("df-fixtures")
 
 
 def profile_name(explicit: str | None) -> str:
@@ -534,9 +547,8 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
     return {"ok": True, "data": picked}
 
 
-def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
-    """Archive the fort as it is now, under backups/<folder>/. For things the
-    harness cannot do yet, or that happen once: a copy is what lets them be studied."""
+def snapshot_fort(container: str, kept: pathlib.Path) -> str:
+    """Save and archive the fort as it is now, as the file named."""
     r = rpc_call(container, "core.save", {})
     if not r.get("ok"):
         raise RuntimeError(r.get("error") or "core.save failed")
@@ -554,8 +566,6 @@ def snapshot_fort(container: str, folder: str, tag: str = "") -> str:
     made = re.search(r"(/\S+\.tar\.gz)", done.stdout)
     if done.returncode or not made:
         raise RuntimeError(done.stderr.strip() or "bin/df-save made no archive")
-    name = pathlib.Path(made.group(1)).name
-    kept = ROOT / "backups" / folder / (f"{tag}-{name}" if tag else name)
     kept.parent.mkdir(parents=True, exist_ok=True)
     pathlib.Path(made.group(1)).rename(kept)
     return str(kept.relative_to(ROOT))
@@ -582,6 +592,7 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
 
     said: list = []
     kept: dict = {}
+    pending = fixtures.DIR / ".pending-meeting.tar.gz"
 
     def read_page() -> None:
         page = dialogue_text(ui.lines())
@@ -595,17 +606,22 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
                 if not status.get("waiting"):
                     raise RuntimeError("no meeting is waiting to be opened")
                 ui.require_map()
-                try:
-                    kept["snapshot"] = snapshot_fort(ui.container, "meetings")
-                except (RuntimeError, OSError) as exc:
-                    kept["snapshot_error"] = str(exc)   # the meeting matters more
+                # whether it asks for a land holder shows only once open, so copy first
+                profile, year = profile_of(ui.container), this_year(ui.container)
+                if any(fixtures.wanted(n, profile, year) for n in ("liaison-meeting", "land-holder")):
+                    try:
+                        snapshot_fort(ui.container, pending)
+                    except (RuntimeError, OSError) as exc:
+                        kept["fixture_error"] = str(exc)   # the meeting matters more
                 ui.press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
             for _ in range(8):
                 status = data("diplomacy.status")
                 if status.get("choosing_land_holder"):
+                    copy = keep_meeting(ui.container, pending, "land-holder")
                     raise RuntimeError(status["next_step"] + ". A copy of the fort from before this "
-                                       f"meeting: {kept.get('snapshot') or 'not made'}")
+                                       f"meeting: {copy.get('fixture_saved') or 'not made'}")
                 if status.get("taking_requests"):
+                    kept.update(keep_meeting(ui.container, pending, "liaison-meeting"))
                     return {"ok": True, "data": {"said": said, "categories": status["categories"],
                                                  "next_step": status["next_step"], **kept}}
                 if not status.get("screen_open"):
@@ -626,17 +642,38 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
         raise RuntimeError("the meeting did not end; finish it in the browser view")
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc), "data": {"said": said, **kept}}
+    finally:
+        pending.unlink(missing_ok=True)
 
 
-def keep_once(container: str, folder: str, tag: str) -> dict:
-    """One copy per situation the harness may need to study later."""
-    have = sorted((ROOT / "backups" / folder).glob(f"{tag}-*.tar.gz"))
-    if have:
+def keep_meeting(container: str, pending: pathlib.Path, name: str) -> dict:
+    """Make the copy taken before a meeting into that fixture, if we have none."""
+    year = this_year(container)
+    if not (pending.exists() and fixtures.wanted(name, profile_of(container), year)):
         return {}
+    kept = fixtures.path(name, year)
+    pending.rename(kept)
+    return {"fixture_saved": str(kept.relative_to(ROOT))}
+
+
+def profile_of(container: str) -> str:
+    return "test" if container.endswith("-test") else "main"
+
+
+def this_year(container: str) -> str:
+    date = (rpc_call(container, "core.status", {}).get("data") or {}).get("date") or {}
+    return f"y{date.get('year')}"
+
+
+def collect(container: str, name: str, occasion: str) -> dict:
+    """Save the fort as a test fixture, if collecting is on and it is wanted."""
+    if not fixtures.wanted(name, profile_of(container), occasion):
+        return {}
+    print(f"No {name} test fort yet: saving one for the tests, please wait...", file=sys.stderr, flush=True)
     try:
-        return {"snapshot": snapshot_fort(container, folder, tag)}
+        return {"fixture_saved": snapshot_fort(container, fixtures.path(name, occasion))}
     except (RuntimeError, OSError) as exc:
-        return {"snapshot_error": str(exc)}
+        return {"fixture_error": str(exc)}
 
 
 def stalled_guildhalls(data: dict) -> list:
@@ -690,7 +727,7 @@ def run_petition_macro(ui: Ui, op: str, args: dict) -> dict:
         return {"ok": False, "error": f"no pending petition with id {args.get('id')!r} (pending: {ids})"}
     kept = {}
     if answer == "approve" and row.get("wants") == "GUILDHALL":
-        kept = keep_once(ui.container, "petitions", f"guildhall-{row['id']}-asked")
+        kept = collect(ui.container, "guildhall-asked", str(row["id"]))
     if not before.get("screen_open"):
         ui.require_map()
         press("PETITIONS", "PETI")
@@ -851,13 +888,10 @@ def invoke(argv: list | None = None) -> tuple:
     if op == "fort.attention" and response.get("ok"):
         # the turn report asks this every turn, so a stall is caught when it happens
         for a in stalled_guildhalls(response.get("data") or {}):
-            response["data"].update(keep_once(container, "petitions", f"guildhall-{a['id']}-uncounted"))
+            response["data"].update(collect(container, "guildhall-uncounted", str(a["id"])))
         # a waiting meeting may be opened by hand, past diplomacy.meet_ui and its copy
-        dip = (response.get("data") or {}).get("diplomat") or {}
-        if dip.get("ready"):
-            year = (rpc_call(container, "core.status", {}).get("data") or {}).get("date", {}).get("year")
-            who = re.sub(r"\W+", "-", str(dip.get("visitor"))).strip("-")[:40]
-            response["data"].update(keep_once(container, "meetings", f"waiting-y{year}-{who}"))
+        if ((response.get("data") or {}).get("diplomat") or {}).get("ready"):
+            response["data"].update(collect(container, "liaison-meeting", this_year(container)))
 
     def rpc_quiet(opname: str, opargs: dict):
         try:

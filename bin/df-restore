@@ -1,7 +1,7 @@
 #!/bin/bash
 # Put a snapshot made by bin/df-save back as a profile's save folder.
 #   bin/df-restore backups/main-saves-....tar.gz          into the real fort
-#   bin/df-restore --test backups/meetings/....tar.gz     into the test profile
+#   bin/df-restore --test test-fixture-saves/....tar.gz   into the test profile
 # The saves it replaces are moved into backups/, not deleted. The game must be
 # stopped. A snapshot of test saves is never restored into the real fort.
 set -euo pipefail

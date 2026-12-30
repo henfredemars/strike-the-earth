@@ -8,6 +8,8 @@ Refuses to run while the real fortress container is up.
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
@@ -19,14 +21,18 @@ import tarfile
 import tempfile
 import time
 
+import testlog
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
 ENV = {**os.environ, "DF_PROFILE": "test"}
 
 
 def run(cmd: str, *args, rc: int = 0, env: dict | None = None, stdin: str | None = None, timeout=180) -> str:
+    began = time.monotonic()
     p = subprocess.run([str(BIN / cmd), *map(str, args)], capture_output=True, text=True,
                        errors="replace", env={**ENV, **(env or {})}, input=stdin, timeout=timeout)
+    testlog.step(" ".join([cmd, *map(str, args)]), p.returncode, p.stdout + p.stderr, began)
     assert p.returncode == rc, f"{cmd} {args}: rc={p.returncode} want {rc}\n{p.stdout[-600:]}{p.stderr[-600:]}"
     return p.stdout + p.stderr
 
@@ -301,12 +307,43 @@ def df_restore():
             aside.rename(saves)
 
 
-TESTS = [liaison_window_is_read_at_any_size, df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
+def df_fixtures():
+    """Off by default, only the real fort, never twice."""
+    loader = importlib.machinery.SourceFileLoader("df_fixtures", str(BIN / "df-fixtures"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    with tempfile.TemporaryDirectory() as d:
+        mod.DIR, mod.FLAG = pathlib.Path(d) / "fixtures", pathlib.Path(d) / "run" / "collect"
+        old = os.environ.pop("DF_FIXTURES", None)
+        try:
+            want = lambda occasion, profile="main": mod.wanted("land-holder", profile, occasion)
+            assert not want("y1"), "collecting must start off"
+            mod.main(["on"])
+            assert want("y1") and not want("y1", "test")
+            mod.DIR.mkdir()
+            for year in range(mod.LIMIT):
+                mod.path("land-holder", f"y{year}").write_bytes(b"x")
+                assert not want(f"y{year}"), "one copy per occasion"
+            assert not want("y99"), "no more than LIMIT of a kind"
+            os.environ["DF_FIXTURES"] = "0"
+            assert not mod.wanted("liaison-meeting", "main", "y1")
+            del os.environ["DF_FIXTURES"]
+            mod.main(["off"])
+            assert not mod.enabled()
+        finally:
+            if old is not None:
+                os.environ["DF_FIXTURES"] = old
+    assert "liaison-meeting" in run("df-fixtures")
+    run("df-fixtures", "sideways", rc=2)
+
+
+TESTS = [df_fixtures, liaison_window_is_read_at_any_size, df_build, df_fetch, df_up, df_open, dfctl, dflog, df_status, df_url, df_logs, df_screen, df_ocr, df_wait,
          df_click_label, df_click, df_key, df_type, turn_script, df_save, df_down,
          crash_logs_are_kept, df_restore]   # these two need the game stopped
 
 
 def main() -> int:
+    testlog.begin("test_bin", sys.argv[1:])
     if running("df"):
         print("the real fortress container 'df' is running; not touching anything", file=sys.stderr)
         return 2
@@ -324,13 +361,16 @@ def main() -> int:
     try:
         for t in TESTS:
             name = t.__name__.replace("_", "-")
+            testlog.result(f"=== {name}")
+            began = time.monotonic()
             try:
                 t()
-                print(f"PASS  {name}")
+                testlog.result(f"PASS  {name} ({time.monotonic() - began:.1f}s)")
             except Exception as e:  # noqa: BLE001
                 failed.append(name)
                 reasons[name] = str(e)
-                print(f"FAIL  {name}: {e}")
+                testlog.failure()
+                testlog.result(f"FAIL  {name} ({time.monotonic() - began:.1f}s): {e}")
     finally:
         if running("df-test"):
             run("df-down", "--profile", "test")

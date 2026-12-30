@@ -114,6 +114,9 @@ These too apply only to the agent actively playing the game.
   are summarized). Search the action log with `bin/dflog`, not by reading it.
 - Before risky changes or stopping, save via `core.save`/`bin/df-down` or
   snapshot the save directory with `bin/df-save`.
+- A situation the test world cannot stage gets an entry in `bin/df-fixtures` and
+  a check in `tests/test_fixtures.py`. Turn collecting on for real play
+  (`bin/df-fixtures on`).
 
 ## Repository
 

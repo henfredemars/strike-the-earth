@@ -6,6 +6,10 @@ test-saves directory (or a world ready to create). Only drives the `test`
 profile/container unless given --main, which makes the real fort in saves/
 (requires `bin/df-up` instead).
 
+A test fort is only generated once: afterwards this loads the copy kept in
+test-fixture-saves/test-start.tar.gz, replacing what is in test-saves/. --new
+makes another world and keeps that one instead.
+
 To choose the site yourself: run with --choose-site, which makes the world and
 stops at the embark map; pick a site and click Embark there (see
 skills/df-self-improvement/reference/embark.md), then run with --finish.
@@ -13,14 +17,19 @@ skills/df-self-improvement/reference/embark.md), then run with --finish.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DFCTL = str(ROOT / "bin" / "dfctl")
 PROFILE = "main" if "--main" in sys.argv[1:] else "test"
+os.environ["DF_PROFILE"] = PROFILE
 
 
 def run(args, timeout=90):
@@ -114,6 +123,46 @@ def find_site():
     raise SystemExit("no open, farmable site found; run with --choose-site, or make another world")
 
 
+START = ROOT / "test-fixture-saves" / "test-start.tar.gz"
+
+
+def restore_start() -> int:
+    """Load the kept starting fort rather than generate another world."""
+    print(f"loading the kept starting world, {START.relative_to(ROOT)} (--new makes another)")
+    saves = ROOT / "test-saves"
+    with tempfile.TemporaryDirectory(dir=ROOT / "test-fixture-saves") as work:
+        rc, out, err = run(["tar", "-C", work, "-xzf", str(START)], timeout=300)
+        if rc != 0:
+            raise SystemExit(f"cannot unpack {START}: {err.strip()}")
+        # the game reads its save folder when it starts, so restart it around the swap
+        run([str(ROOT / "bin" / "df-down"), "--profile", "test"], timeout=300)
+        shutil.rmtree(saves, ignore_errors=True)
+        (pathlib.Path(work) / "test-saves").rename(saves)
+    for cmd in (["df-up", "--test"], ["df-open", "--test"]):
+        rc, out, err = run([str(ROOT / "bin" / cmd[0]), *cmd[1:]], timeout=600)
+        if rc != 0:
+            raise SystemExit(f"{cmd[0]} failed: {out}{err}")
+    print(out.strip())
+    return 0
+
+
+def keep_start() -> None:
+    """Keep the first test fort as embarked, so a used one can be reset to it."""
+    if PROFILE != "test" or os.environ.get("DF_SAVE_DIR") or (START.exists() and "--new" not in sys.argv):
+        return
+    if len(list((ROOT / "test-saves").glob("region*"))) != 1:
+        print("not keeping a starting world: test-saves holds more than this one")
+        return
+    rc, out, err = run([str(ROOT / "bin" / "df-save")], timeout=300)
+    made = re.search(r"(/\S+\.tar\.gz)", out)
+    if rc != 0 or not made:
+        print(f"warning: could not keep the starting world: {err.strip()}", file=sys.stderr)
+        return
+    START.parent.mkdir(exist_ok=True)
+    pathlib.Path(made.group(1)).rename(START)
+    print(f"kept the starting world: {START.relative_to(ROOT)}")
+
+
 def main() -> int:
     if "--finish" in sys.argv[1:]:
         return finish()
@@ -121,6 +170,9 @@ def main() -> int:
     if st.get("map_loaded"):
         print("a map is already loaded in this profile; refusing to overwrite it")
         return 1
+    fresh = {"--new", "--choose-site"} & set(sys.argv)
+    if PROFILE == "test" and START.exists() and not fresh and not os.environ.get("DF_SAVE_DIR"):
+        return restore_start()
     if st.get("screen") != "<type: viewscreen_titlest>":
         print(f"expected title screen, got {st.get('screen')}; resolve in noVNC first")
         return 1
@@ -198,6 +250,7 @@ def finish() -> int:
         newer = [p for p in save_dir.rglob("world.sav") if p.stat().st_mtime >= before - 1]
         if newer and status().get("paused") is True:
             print(f"saved: {newer[0]}")
+            keep_start()
             return 0
         time.sleep(0.75)
     print("warning: save file/auto-pause not confirmed within timeout", file=sys.stderr)

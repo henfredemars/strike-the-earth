@@ -2,6 +2,7 @@
 /saves/
 /test-saves/
 /backups/
+/test-fixture-saves/
 
 # Third-party: Dwarf Fortress, DFHack and what they generate
 /vendor/*
