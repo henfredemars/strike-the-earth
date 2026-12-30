@@ -35,6 +35,12 @@ bin/dfctl world.find_spot x=X y=Y z=Z radius=15 width=3 height=3
 bin/dfctl world.reachable x=X y=Y z=Z
 ```
 
+Before there is a fort, `bin/dfctl embark.info` reads the selected site's panel (`embark.md`).
+
+On menus with no command of their own, click by label instead of reading the whole screen:
+`bin/df-click-label "Okay"` (`--last` for the lowest match, `--timeout SECONDS`), and
+`bin/df-wait "Play now"` to wait for text. Both take `--profile test`.
+
 ## Ask less, get less back
 
 List operations filter for you. Use this instead of piping replies into Python:

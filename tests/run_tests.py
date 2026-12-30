@@ -1757,6 +1757,9 @@ def leave_menus():
 
 
 def test_ui_input():
+    # Only the embark map has a site panel; with a fort loaded it must refuse.
+    r = call("embark.info", expect_ok=False)
+    assert "not on the embark map" in str(r), r
     leave_menus()
     size = call("core.status")["data"]["window"]
     t = call("ui.text")["data"]
@@ -2746,7 +2749,8 @@ def test_every_op_has_a_passing_call():
     # petitions.select_ui runs inside petitions.answer_ui, which test_petitions checks.
     # A liaison's meeting cannot be staged in the test world: tests/test_liaison.py
     # covers requesting and the meeting's buttons from a saved meeting.
-    untested = ops - succeeded - {"military.squad_create", "petitions.select_ui",
+    # embark.info only succeeds on the embark map, before there is a test fort.
+    untested = ops - succeeded - {"military.squad_create", "petitions.select_ui", "embark.info",
                                   "diplomacy.request", "diplomacy.meet_ui", "diplomacy.finish_ui"}
     assert not untested, f"operations with no successful test call: {sorted(untested)}"
 

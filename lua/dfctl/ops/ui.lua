@@ -86,9 +86,10 @@ M["ui.reveal"] = function(args, ctx)
     }
 end
 
-M["ui.text"] = function(args, ctx)
+-- The screen as one CP437 byte string per row, one byte per column.
+local function screen_rows()
     local w, h = dfhack.screen.getWindowSize()
-    local lines = {}
+    local rows = {}
     for y = 0, h - 1 do
         local chars = {}
         for x = 0, w - 1 do
@@ -104,10 +105,52 @@ M["ui.text"] = function(args, ctx)
             end
             chars[#chars + 1] = ch
         end
-        local row = table.concat(chars):gsub('%s+$', '')
-        lines[#lines + 1] = util.utf8(row)
+        rows[#rows + 1] = table.concat(chars)
+    end
+    return rows, w, h
+end
+
+M["ui.text"] = function(args, ctx)
+    local rows, w, h = screen_rows()
+    local lines = {}
+    for i, row in ipairs(rows) do
+        row = row:gsub('%s+$', '')
+        lines[i] = util.utf8(row)
     end
     return { width = w, height = h, screen = screen_type(), lines = lines, text = table.concat(lines, '\n') }
+end
+
+-- The embark map's site panel: the box in the top right corner, as drawn.
+M["embark.info"] = function(args, ctx)
+    local screen = screen_type()
+    if not (screen and screen:find('viewscreen_choose_start_sitest', 1, true)) then
+        return nil, ('not on the embark map (screen: %s)'):format(tostring(screen))
+    end
+    local rows, w = screen_rows()
+    local top_left, top_right, bottom_left, side = '\218', '\191', '\192', '\179'
+    local left
+    if rows[1]:sub(w, w) == top_right then
+        for x = w - 1, 1, -1 do
+            if rows[1]:sub(x, x) == top_left then left = x break end
+        end
+    end
+    local lines = {}
+    if left then
+        for y = 2, #rows do
+            local edge = rows[y]:sub(left, left)
+            if edge == bottom_left then
+                return { site = lines }
+            end
+            if edge ~= side then break end
+            local text = rows[y]:sub(left + 1, w - 1):match('^%s*(.-)%s*$')
+            -- The search panel takes the same corner; only it has boxes inside.
+            if text:find(top_left, 1, true) then
+                return nil, 'the "Find embark location" search panel is covering the site panel; click that button again to close it'
+            end
+            if text ~= '' then lines[#lines + 1] = util.utf8(text) end
+        end
+    end
+    return nil, 'no site panel in the top right corner; close any open search or dialog, or see ui.text'
 end
 
 -- The note the agent-note overlay shows, kept with the fort's save.
@@ -132,6 +175,7 @@ M["ui.agent_note"] = function(args, ctx)
 end
 
 M._meta = {
+    ["embark.info"] = { read = true, description = "Embark map only: the panel for the site now selected (climate, trees, water, soil, aquifer, metals, flux, neighbours); choose and embark with ui.click" },
     ["ui.agent_note"] = { read = false, description = "Set or read the on-screen note for someone watching: goal (kept until changed; \"\" removes it) and doing", params = { "goal", "doing" } },
     ["ui.click"] = { read = false, description = "Click a DF viewscreen at grid x,y (fallback UI input)", params = { "x", "y", "button" } },
     ["ui.press"] = { read = false, description = "Press a DF interface key on the current viewscreen", params = { "key" } },

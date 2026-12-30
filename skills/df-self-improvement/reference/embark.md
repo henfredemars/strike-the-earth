@@ -5,16 +5,22 @@ A one-time job for a new fort. It is done by reading and clicking the screen.
 ```bash
 bin/df-up
 python3 tests/create_test_fort.py --main --choose-site   # new world, stops at the embark map
-bin/dfctl ui.text                                        # the map, and the panel for the site shown
-bin/dfctl ui.click x=COL y=ROW                           # column and row in that text
+bin/dfctl embark.info                                    # only the panel for the site selected
+bin/dfctl ui.text                                        # the whole screen: the map and buttons (large)
+bin/df-click-label "Embark"                              # click a button by its text
+bin/dfctl ui.click x=COL y=ROW                           # a spot on the map (column, row)
 ```
 
-1. Click somewhere on the map. The panel names the region and lists climate, trees,
-   water, soil, aquifer, metals, flux stone and the neighbours with their distance.
-2. Compare several sites. "Find embark location" on the screen can search for you.
+1. Click somewhere on the map, then `embark.info`. It names the region and lists climate,
+   trees, water, soil, aquifer, metals, flux stone and the neighbours with their distance.
+2. Compare several sites. "Find embark location" on the screen can search for you
+   (click it again to close its panel before `embark.info`).
 3. Click the site, then "Embark", then the map, then "Confirm" if a warning box appears.
    If the first map click only places the 4x4 rectangle, click the map again.
 4. `python3 tests/create_test_fort.py --main --finish` arrives and saves, paused.
+
+For buttons, use `df-click-label` rather than searching `ui.text` for them (`--last` picks
+the lowest match, e.g. "Embark" or "Confirm"). `bin/df-wait "Play now"` waits for text to appear.
 
 Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without
 `--choose-site` the script takes whatever is highlighted.
