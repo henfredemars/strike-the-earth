@@ -48,7 +48,7 @@ def running(container: str) -> bool:
 
 
 def focus_becomes(prefix: str) -> bool:
-    for _ in range(20):
+    for _ in range(600):
         if status()["focus"].startswith(prefix):
             return True
         time.sleep(0.25)
@@ -56,7 +56,7 @@ def focus_becomes(prefix: str) -> bool:
 
 
 def pause_becomes(value: bool) -> bool:
-    for _ in range(20):
+    for _ in range(600):
         if status()["raw_paused"] is value:
             return True
         time.sleep(0.25)

@@ -37,7 +37,7 @@ def run(args, timeout=90):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def wait_label(*labels, timeout=90):
+def wait_label(*labels, timeout=600):
     cmd = [str(ROOT / "bin" / "df-wait"), "--profile", PROFILE, "--timeout", str(timeout), *labels]
     rc, out, err = run(cmd, timeout=timeout + 5)
     if rc != 0:
@@ -47,7 +47,7 @@ def wait_label(*labels, timeout=90):
     return out
 
 
-def click_label(label, timeout=60, last=False):
+def click_label(label, timeout=600, last=False):
     cmd = [str(ROOT / "bin" / "df-click-label"), "--profile", PROFILE, "--timeout", str(timeout)]
     if last:
         cmd.append("--last")
@@ -65,6 +65,13 @@ def click_grid(x, y):
         print(out, err, file=sys.stderr)
         raise SystemExit(f"ui.click {x},{y} failed")
     print(f"  clicked grid ({x},{y})")
+
+
+def drawn():
+    """Wait for the game to draw what the last input did."""
+    rc, out, err = run([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "ui.frame"], timeout=600)
+    if rc != 0:
+        raise SystemExit(f"the game stopped drawing: {out}{err}")
 
 
 def status():
@@ -103,7 +110,7 @@ def zoom_out():
         if "Click the map to zoom in" in screen_text():
             return
         run([DFCTL, "--profile", PROFILE, "--timeout", "8", "ui.click", "x=60", "y=28", "button=right"])
-        time.sleep(0.5)
+        drawn()
     raise SystemExit("could not zoom back out on the embark map")
 
 
@@ -116,7 +123,7 @@ def find_site():
             for y in (28, 14, 42):
                 for x in (55, 30, 80):
                     click_grid(x, y)
-                    time.sleep(0.3)
+                    drawn()
                     if suitable(site_panel()):
                         print(f"  chosen: {' | '.join(site_panel())}")
                         return x, y
@@ -179,18 +186,18 @@ def main() -> int:
 
     print("1. create world")
     click_label("Create new world")
-    wait_label("Welcome to Dwarf Fortress", timeout=20)
+    wait_label("Welcome to Dwarf Fortress")
     click_label("Okay")
     click_label("Create world")
-    wait_label("Play now", timeout=150)
+    wait_label("Play now")
     click_label("Play now")
-    wait_label("Fortress", timeout=90)
+    wait_label("Fortress")
     click_label("Fortress")
-    wait_label("Skip tutorial", timeout=90)
+    wait_label("Skip tutorial")
     click_label("Skip tutorial")
-    wait_label("Okay", timeout=30)
+    wait_label("Okay")
     click_label("Okay")
-    wait_label("Find embark location", timeout=30)
+    wait_label("Find embark location")
 
     if "--choose-site" in sys.argv[1:]:
         print("at the embark map: choose a site and click Embark, then run again with --finish "
@@ -200,14 +207,14 @@ def main() -> int:
     print("2. choose embark site")
     x, y = find_site()
     click_label("Embark", last=True)
-    wait_label("Click on the map to embark!", timeout=20)
+    wait_label("Click on the map to embark!")
     click_grid(x, y)
-    time.sleep(1)
+    drawn()
     # The first click may only place the 4x4 rectangle.
     if "Click on the map to embark!" in screen_text():
         click_grid(x, y)
     # A "Confirm" box appears only for sites with warnings; safe sites skip it.
-    if wait_label("Confirm", "Play now", timeout=20).startswith("found 'Confirm'"):
+    if wait_label("Confirm", "Play now").startswith("found 'Confirm'"):
         click_label("Confirm", last=True)
 
     return finish()
@@ -216,13 +223,13 @@ def main() -> int:
 def finish() -> int:
     """From "Play now" after clicking Embark to a saved, paused fort."""
     print("3. embark")
-    wait_label("Play now", timeout=60)
+    wait_label("Play now")
     click_label("Play now", last=True)
-    wait_label("Okay", timeout=90)
+    wait_label("Okay")
     click_label("Okay", last=True)
 
     # Wait until the embark arrival dialog is gone and the map is loaded.
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         st = status()
         if st.get("map_loaded") and st.get("fortress_mode"):
@@ -244,8 +251,9 @@ def finish() -> int:
     if rc != 0:
         print(out, err, file=sys.stderr)
         return 1
-    save_dir = ROOT / ("saves" if PROFILE == "main" else "test-saves")
-    deadline = time.monotonic() + 40
+    save_dir = pathlib.Path((PROFILE == "test" and os.environ.get("DF_SAVE_DIR"))
+                            or ROOT / ("saves" if PROFILE == "main" else "test-saves"))
+    deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         newer = [p for p in save_dir.rglob("world.sav") if p.stat().st_mtime >= before - 1]
         if newer and status().get("paused") is True:

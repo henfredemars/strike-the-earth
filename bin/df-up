@@ -70,7 +70,7 @@ podman run -d --name "$CONTAINER" \
 find "$RUN_DIR" -maxdepth 1 \( -name 'req-*' -o -name 'res-*' \) -mmin +60 -delete
 # Wait for noVNC HTTP and the DFHack RPC server.
 ready=0
-for _ in $(seq 1 60); do
+for _ in $(seq 1 600); do
     if [ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" != true ]; then
         echo "container exited during startup; recent logs:" >&2
         "$ROOT/bin/df-logs" 2>/dev/null | tail -n 40 >&2 || true

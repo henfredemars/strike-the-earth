@@ -369,6 +369,26 @@ def rpc_call(container: str, opname: str, opargs: dict, timeout: float = 10.0) -
     return exchange(container, opname, opargs, timeout)
 
 
+def next_frame(container: str, frames: int = 3) -> dict:
+    """Wait until the game has drawn more frames, so input has had its effect on
+    the screen. Counts tries, not seconds: a slow or sleeping host just takes longer."""
+    def drawn_at() -> int:
+        r = rpc_call(container, "ui.frame", {})
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or "ui.frame failed")
+        return r["data"]["drawn_at"]
+
+    last, seen = drawn_at(), 0
+    for _ in range(3000):
+        time.sleep(0.02)
+        stamp = drawn_at()
+        if stamp != last:
+            last, seen = stamp, seen + 1
+            if seen >= frames:
+                return {"drawn_at": stamp}
+    raise RuntimeError("the game stopped drawing frames")
+
+
 class Ui:
     """What the macros need of the running game: its operations, the text on the
     screen and the mouse. A failed operation or a missing button raises
@@ -383,8 +403,20 @@ class Ui:
             raise RuntimeError(r.get("error") or f"{opname} failed")
         return r.get("data") or {}
 
+    def settle(self) -> None:
+        next_frame(self.container)
+
+    def until(self, done, tries: int = 100):
+        """done() after each new frame until it is true; its last value."""
+        for _ in range(tries):
+            self.settle()
+            value = done()
+            if value:
+                break
+        return value
+
     def lines(self) -> list:
-        time.sleep(0.6)   # the game draws the next frame
+        self.settle()
         return self.data("ui.text")["lines"]
 
     def click(self, x: int, y: int) -> None:
@@ -400,7 +432,7 @@ class Ui:
         return None
 
     def press(self, *labels: str, row_with: str | None = None, boundary: str = "",
-              offset: int | None = None, tries: int = 2, optional: bool = False) -> None:
+              offset: int | None = None, tries: int = 40, optional: bool = False) -> None:
         """Click the first of the labels on the screen, looking again if the frame
         is not drawn yet. boundary applies to the first label only: the others are
         what is left to click when an overlay covers its end."""
@@ -426,7 +458,7 @@ class Ui:
             if self.focus() == "dwarfmode/Default":
                 return
             self.data("ui.press", {"key": "LEAVESCREEN"})
-            time.sleep(0.4)
+            self.settle()
 
 
 def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
@@ -435,7 +467,7 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
     word = r"(?![a-z])"
 
     def focus() -> str:
-        time.sleep(0.4)
+        ui.settle()
         return ui.focus()
 
     def answer_box(label: str) -> None:   # DFHack's "are you sure?"
@@ -468,7 +500,7 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
         rows = data("build.list", {"type": "TradeDepot"})["buildings"]
         pos = next(b for b in rows if b["id"] == status["depot"])["pos"]
         data("ui.reveal", {"x": pos["x"] + 2, "y": pos["y"] + 2, "z": pos["z"], "center": True})
-        time.sleep(0.6)
+        ui.settle()
         view = data("core.status")["map_view"]
         # corners first: dwarves and merchants tend to stand in the middle
         for dx, dy in ((0, 0), (4, 0), (0, 4), (4, 4), (2, 0), (0, 2), (2, 2)):
@@ -492,7 +524,7 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
             raise RuntimeError(f"the broker is not at the depot yet; next step: {status.get('next_step')}")
         open_depot(status)
         ui.press("Trade", row_with="\u2502 Trade ", boundary=word)
-        time.sleep(1.0)
+        ui.until(lambda: data("trade.status")["trade_screen_open"])
         opened = data("trade.status")
         if not opened["trade_screen_open"]:
             raise RuntimeError("pressed Trade, but the trade screen did not open")
@@ -527,7 +559,7 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
 
     ui.press("Accept Counteroffer" if accept else "Trade", row_with="Offer as gift", boundary=word)
     answer_box("Yes, proceed")
-    time.sleep(1.0)
+    ui.settle()
     # what the merchant says is at the top, inside the window's side borders
     top = [x.split("\u2502")[1] for x in ui.lines()[:12] if x.count("\u2502") > 1]
     speech = re.search(r'"(.*?)"', " ".join(" ".join(top).split()))
@@ -688,13 +720,13 @@ def run_high_priest_macro(ui: Ui, op: str, args: dict) -> dict:
         return {"ok": True, "data": check}
     ui.to_map()
     data("ui.press", {"key": "D_CIVZONE"})
-    time.sleep(0.4)
+    ui.settle()
     try:
         data("zone.high_priest_ui", {"location": args.get("location"), "select": True})
         ui.press("Okay", offset=2, tries=3, optional=True)   # the zones help box, the first time
-        ui.press("\u2302?", offset=0, tries=3)      # the zone panel's location button
-        ui.press("Recognize high priest", offset=8, tries=3)
-        time.sleep(0.6)
+        ui.press("\u2302?", offset=0)      # the zone panel's location button
+        ui.press("Recognize high priest", offset=8)
+        ui.until(lambda: data("zone.high_priest_ui", {"location": args.get("location")}).get("already"))
     finally:
         ui.to_map()
     done = data("zone.high_priest_ui", {"location": args.get("location")})
@@ -710,7 +742,7 @@ def run_petition_macro(ui: Ui, op: str, args: dict) -> dict:
     data = ui.data
 
     def press(label: str, *clipped: str) -> None:
-        ui.press(label, *clipped, boundary=r"(?![A-Za-z])", tries=4)
+        ui.press(label, *clipped, boundary=r"(?![A-Za-z])")
 
     buttons = {"approve": "Approve", "deny": "Deny"}
     answer = str(args.get("answer"))
@@ -728,11 +760,10 @@ def run_petition_macro(ui: Ui, op: str, args: dict) -> dict:
     if not before.get("screen_open"):
         ui.require_map()
         press("PETITIONS", "PETI")
-        time.sleep(0.6)
     try:
         data("petitions.select_ui", {"id": row["id"]})
         press(buttons[answer])
-        time.sleep(0.6)
+        ui.until(lambda: not any(p["id"] == row["id"] for p in data("petitions.list").get("petitions") or []))
     finally:
         if data("petitions.list").get("screen_open"):
             data("ui.press", {"key": "LEAVESCREEN"})
@@ -776,7 +807,9 @@ def run_role_macro(ui: Ui, op: str, args: dict) -> dict:
                 break
             data("ui.press", {"key": "CONTEXT_SCROLL_PAGEDOWN"})
         ui.press(name)
-        time.sleep(0.6)
+        ui.until(lambda: any(s["role"] == role and s["unit_id"] == unit["id"]
+                             for p in data("zone.locations")["locations"] if p["id"] == place["id"]
+                             for s in p.get("staff") or []))
     finally:
         ui.to_map()
     now = next(p for p in data("zone.locations")["locations"] if p["id"] == place["id"])
@@ -789,7 +822,7 @@ def run_rooms_macro(ui: Ui, op: str, args: dict) -> dict:
     """Open a citizen's Rooms tab, let the game draw it, read it and close it."""
     ui.require_map()
     ui.data("nobles.room_sheet_ui", args)
-    time.sleep(0.6)
+    ui.settle()
     return {"ok": True, "data": ui.data("nobles.room_sheet_read_ui")}
 
 
@@ -824,7 +857,7 @@ def invoke(argv: list | None = None) -> tuple:
     parser.add_argument("--file", help="read JSON args from file")
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--no-log", action="store_true")
-    parser.add_argument("--wait", action="store_true", help="for core.pulse/core.save, block until auto-pause and include final state")
+    parser.add_argument("--wait", action="store_true", help="core.pulse/core.save: block until auto-pause; ui.frame: until new frames are drawn")
     parser.add_argument("--wait-timeout", type=float, default=320.0, help="seconds to wait with --wait (default 320)")
     parser.add_argument("--no-auto-reveal", action="store_true", help="disable automatic camera following for this call (also DFCTL_NO_AUTO_REVEAL=1)")
     parser.add_argument("operation", nargs="?", help="operation name (e.g. core.status), or 'catalog'")
@@ -895,6 +928,12 @@ def invoke(argv: list | None = None) -> tuple:
             return exchange(container, opname, opargs, 5.0)
         except NotRunning:
             return {"ok": False, "error": "the container stopped"}
+
+    if ns.wait and response.get("ok") and op == "ui.frame":
+        try:
+            response["wait_result"] = next_frame(container)
+        except RuntimeError as exc:
+            response = {"ok": False, "op": op, "error": str(exc)}
 
     if ns.wait and response.get("ok") and op in ("core.pulse", "core.save"):
         deadline = time.monotonic() + ns.wait_timeout

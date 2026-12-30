@@ -41,6 +41,8 @@ On menus with no command of their own, click by label instead of reading the who
 `bin/df-click-label "Okay"` (`--last` for the lowest match, `--timeout SECONDS`), and
 `bin/df-wait "Play now"` to wait for text. Both take `--profile test`; without it,
 this and every other command means the real fort.
+After `ui.click` or `ui.press`, `bin/dfctl --wait ui.frame` returns once the game has drawn
+the result; don't sleep instead.
 
 ## Ask less, get less back
 
@@ -437,6 +439,9 @@ For a temple or guildhall: dig a room, `zone.create type=MeetingHall location=te
 (the id dedicates it to the god they asked for), or `location=guildhall profession=...` with
 the petition's `profession_hall`. Then furnish until `zone.locations` shows the value. Deny what you
 cannot build.
+
+A guild that petitions again for a hall you already have was probably never told of it
+(halls made by an older `zone.create`): run `zone.link_guildhalls` instead of denying.
 
 `zone.assign_role_ui` fills a location's post (TAVERN_KEEPER, PERFORMER and the others its
 screen lists).

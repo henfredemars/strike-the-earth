@@ -1,5 +1,5 @@
 #!/bin/bash
-# Load the latest saved game through the title menu using dfctl UI clicks.
+# Load the latest saved game through the title menu by clicking through it.
 # Usage: bin/df-open [--test]
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,16 +25,13 @@ if ! find "$SAVE_DIR" -maxdepth 2 -name 'world.sav' 2>/dev/null | grep -q .; the
     exit 1
 fi
 
-click() { "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 ui.click x="$1" y="$2" >/dev/null 2>&1 || true; }
+# Title: Continue active game -> world row -> first save slot, each clicked once
+# it is on the screen.
+for label in "Continue active game" "World:" "Folder:"; do
+    "$ROOT/bin/df-click-label" --profile "$DF_PROFILE" --timeout 600 "$label" >/dev/null
+done
 
-# Title: Continue active game -> world row -> first save slot.
-click 74 35
-sleep 1
-click 75 35
-sleep 1
-click 75 36
-
-for _ in $(seq 1 40); do
+for _ in $(seq 1 800); do
     if status | grep -q '"map_loaded": true'; then
         "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 core.pause >/dev/null 2>&1 || true
         echo "loaded $(status | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data",{}); print(d.get("fort") or "save")') (paused)"

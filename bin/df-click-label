@@ -62,7 +62,7 @@ def find_label(data: dict, label: str, last: bool = False):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--profile", choices=["main", "test"])
-    ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--last", action="store_true", help="click the last occurrence (useful when hint text mentions the button)")
     ap.add_argument("label")
     ns = ap.parse_args()

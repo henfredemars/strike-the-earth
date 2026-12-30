@@ -138,6 +138,51 @@ M['zone.religions'] = function(args, ctx)
     return out
 end
 
+-- A guild records its hall on its own link to the site; the Locations screen
+-- writes this, and without it the guild goes on asking for one.
+local function guild_links(site, profession)
+    local out = {}
+    for _, e in ipairs(df.global.world.entities.all) do
+        if e.type == df.historical_entity_type.Guild then
+            for _, g in ipairs(e.guild_professions) do
+                if g.profession == profession then
+                    for _, link in ipairs(e.site_links) do
+                        if link.target == site.id then out[#out + 1] = { guild = e, link = link } end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function profile_index(link, loc_id)
+    for i, p in ipairs(link.ab_profile) do
+        if p.id == loc_id then return i end
+    end
+end
+
+-- Names of the guilds newly told that this hall is theirs.
+local function link_guildhall(site, hall)
+    local told = {}
+    for _, row in ipairs(guild_links(site, hall.contents.profession)) do
+        if not profile_index(row.link, hall.id) then
+            row.link.ab_profile:insert('#', { new = true, id = hall.id })
+            local flags = row.link.ab_profile[#row.link.ab_profile - 1].purpose_flag
+            flags.residence, flags.headquarters = true, true
+            told[#told + 1] = util.english(row.guild.name)
+        end
+    end
+    return told
+end
+
+local function unlink_guildhall(site, hall)
+    for _, row in ipairs(guild_links(site, hall.contents.profession)) do
+        local i = profile_index(row.link, hall.id)
+        if i then row.link.ab_profile:erase(i) end
+    end
+end
+
 local function attach_location(zone, loc_type, args)
     local spec = LOCATION_SPECS[loc_type]
     if not spec then
@@ -196,10 +241,12 @@ local function attach_location(zone, loc_type, args)
         end
     end)
     local function apply_flags(lb)
+        -- as the game makes them: a guildhall is for members, the rest are open
+        local open = loc_type ~= 'guildhall'
         pcall(function()
-            lb.flags.VISITORS_ALLOWED = true
-            lb.flags.NON_CITIZENS_ALLOWED = true
-            lb.flags.MEMBERS_ONLY = false
+            lb.flags.VISITORS_ALLOWED = open
+            lb.flags.NON_CITIZENS_ALLOWED = open
+            lb.flags.MEMBERS_ONLY = not open
         end)
     end
     apply_flags(loc)
@@ -219,6 +266,7 @@ local function attach_location(zone, loc_type, args)
     zone.location_id = loc.id
     zone:uncategorize()
     zone:categorize(true)
+    if loc_type == 'guildhall' then link_guildhall(site, stored) end
     return loc.id
 end
 
@@ -487,6 +535,7 @@ M["zone.remove"] = function(args, ctx)
                 if bidx and #lb.contents.building_ids > 1 then
                     lb.contents.building_ids:erase(bidx)
                 else
+                    if lb:getType() == df.abstract_building_type.GUILDHALL then unlink_guildhall(site, lb) end
                     site.buildings:erase(idx)
                     removed_location = true
                 end
@@ -957,7 +1006,24 @@ M['zone.high_priest_ui'] = function(args, ctx)
     return { zone = zone }
 end
 
+-- For halls made before zone.create told the guild.
+M['zone.link_guildhalls'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local site = dfhack.world.getCurrentSite()
+    local linked = {}
+    for _, b in ipairs(site.buildings) do
+        if b:getType() == df.abstract_building_type.GUILDHALL and not b.flags.DOES_NOT_EXIST then
+            for _, name in ipairs(link_guildhall(site, b)) do
+                linked[#linked + 1] = { location = b.id, guild = name }
+            end
+        end
+    end
+    return { count = #linked, linked = linked }
+end
+
 M._meta = {
+    ['zone.link_guildhalls'] = { read = false, description = "Record each existing guildhall with its guild, for a guild that keeps petitioning for a hall the fort already has", params = {} },
     ['zone.assign_priest'] = { read = false, description = "Give a temple's religion its priest (or post=high_priest): recognizes the priesthood if needed (temple worth 2000, 10 worshippers) and appoints an adult follower; replace=true removes the holder", params = { "location", "unit_id", "post", "replace" } },
     ['zone.religions'] = { read = true, description = 'Religions and gods citizens follow, for zone.create type=Temple religion=ID or deity=ID', params = {} },
     ['zone.high_priest_ui'] = { read = false, description = 'Checks for zone.recognize_high_priest_ui, which presses the temple complex button (location=ID)', params = { 'location', 'select' } },

@@ -48,7 +48,12 @@ M["ui.click"] = function(args, ctx)
     return { clicked = true, x = x, y = y, button = button, screen = screen_type() }
 end
 
--- Click using virtual-display pixel coordinates (window is 1200x800 at 0,0).
+-- When the game last drew a frame (it keeps this itself, paused or not): a caller
+-- watches it change to wait for the game instead of the clock.
+M["ui.frame"] = function(args, ctx)
+    return { drawn_at = df.global.enabler.gframe_last }
+end
+
 M["ui.press"] = function(args, ctx)
     local key = args.key
     if type(key) ~= 'string' or #key == 0 then return nil, 'key must be an interface_key name or table' end
@@ -178,6 +183,7 @@ M._meta = {
     ["embark.info"] = { read = true, description = "Embark map only: the panel for the site now selected (climate, trees, water, soil, aquifer, metals, flux, neighbours); choose and embark with ui.click" },
     ["ui.agent_note"] = { read = false, description = "Set or read the on-screen note for someone watching: goal (kept until changed; \"\" removes it) and doing", params = { "goal", "doing" } },
     ["ui.click"] = { read = false, description = "Click a DF viewscreen at grid x,y (fallback UI input)", params = { "x", "y", "button" } },
+    ["ui.frame"] = { read = true, description = "Stamp of the last frame drawn; with --wait, returns once the game has drawn new ones (wait on this after input, not on the clock)" },
     ["ui.press"] = { read = false, description = "Press a DF interface key on the current viewscreen", params = { "key" } },
     ["ui.reveal"] = { read = false, description = "Center/scroll the fortress map view on x,y,z (moves the visible Z level); optional highlight", params = { "x", "y", "z", "center=true", "highlight=false" } },
     ["ui.text"] = { read = true, description = "Read the current DF screen text buffer (no OCR/X11)" },

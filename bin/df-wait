@@ -47,7 +47,7 @@ def find_label(data: dict, labels: list[str]):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--profile", choices=["main", "test"])
-    ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("labels", nargs="+")
     ns = ap.parse_args()

@@ -1301,7 +1301,7 @@ def test_dedicate():
         assert r["dedicated"] and r["work_details"] == ["Planters"], r
         assert labors() == ",PLANT", labors()
         call("core.pulse", {"ticks": 100, "bail_on_notice": False})
-        time.sleep(3)
+        pulse_over()
         call("core.pause")
         assert labors() == ",PLANT", "the game gave labors back: " + labors()
         assert call("units.detail", {"id": who})["data"]["dedicated"] is True
@@ -1320,14 +1320,16 @@ def test_agent_note():
     assert note["goal_age_days"] == 0 and note["doing"] == "dig; build Still", note
     assert call("ui.agent_note")["data"]["goal"] == "Zweibeds before winter"
 
-    def screen():
-        time.sleep(2.5)
-        return "\n".join(call("ui.text")["data"]["lines"])
+    def screen(with_note: bool) -> str:
+        def look():
+            text = "\n".join(call("ui.text")["data"]["lines"])
+            return text if ("Zweibeds" in text) == with_note else None
+        return wait_until(look, f"the overlay never {'showed' if with_note else 'dropped'} the note")
 
-    shown = screen()
+    shown = screen(True)
     assert "Zweibeds before winter" in shown and "Now: dig; build Still" in shown, shown[:1500]
     call("ui.agent_note", {"goal": "", "doing": ""})
-    assert "Zweibeds" not in screen()
+    screen(False)
 
 
 def test_military_uniform_and_equip():
@@ -1393,15 +1395,18 @@ def test_military_uniform_and_equip():
     call("military.assign", {"unit_id": other, "squad_id": sid})
     call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})
     assert not any(held().values()), held()  # reapplying hands everything back first
-    for _ in range(3):
-        call("core.pulse", {"seconds": 5})
-        time.sleep(5.5)
+    def play_until(done) -> None:
+        for _ in range(12):
+            call("core.pulse", {"seconds": 5})
+            pulse_over()
+            if done(held()):
+                return
+
+    play_until(lambda g: any(g.values()))
     gear = held()
     assert any(gear.values()) and not (gear[mid] & gear[other]), gear  # the fort has few items
     call("military.equip", {"unit_id": mid, "item_id": armor_id})
-    for _ in range(3):
-        call("core.pulse", {"seconds": 5})
-        time.sleep(5.5)
+    play_until(lambda g: armor_id in g[mid])
     gear = held()
     assert armor_id in gear[mid] and not (gear[mid] & gear[other]), gear
     # Leaving the squad frees the gear for someone else.
@@ -1466,7 +1471,7 @@ def test_pulse():
     assert before["paused"] is True
     r = call("core.pulse", {"seconds": 0.4})["data"]
     assert r["started"] is True, r
-    time.sleep(1.3)
+    pulse_over()
     after = call("core.status")["data"]
     assert after["paused"] is True, f"pulse did not auto-pause: {after['paused']}"
     ps = call("core.pulse_state")["data"]
@@ -1492,8 +1497,7 @@ def test_pulse():
     r = call("core.pulse", {"seconds": 10, "until": "job_present:999999"})["data"]
     assert r.get("bail_on_notice") is True, r
     call("test.announce", {"text": "EMERGENCY: someone found dead"})
-    time.sleep(0.6)
-    ps = call("core.pulse_state")["data"]
+    ps = pulse_over()
     assert ps["active"] is False and ps["reason"] == "notice", ps
     assert ps.get("notice") and "found dead" in ps["notice"]["text"], ps
     assert call("core.status")["data"]["paused"] is True
@@ -1511,16 +1515,14 @@ def test_pulse():
     # Default non-emergency blacklist ignores routine job failures like Needs bed.
     call("core.pulse", {"seconds": 0.5, "until": "job_present:999999"})
     call("test.announce", {"text": "Urist cancels Construct building: Needs bed."})
-    time.sleep(1.4)
-    ps = call("core.pulse_state")["data"]
+    ps = pulse_over()
     assert ps["active"] is False and ps["reason"] == "wall_clock", ps
     assert call("core.status")["data"]["paused"] is True
     # ignore_notices adds custom routine substrings.
     call("core.pulse", {"seconds": 0.5, "until": "job_present:999999",
                         "ignore_notices": ["found dead"]})
     call("test.announce", {"text": "Routine notice: someone was found dead (ignored)"})
-    time.sleep(1.4)
-    ps = call("core.pulse_state")["data"]
+    ps = pulse_over()
     assert ps["active"] is False and ps["reason"] == "wall_clock", ps
     assert call("core.status")["data"]["paused"] is True
 
@@ -1795,17 +1797,44 @@ def focus() -> str:
     return call("core.status")["data"]["focus"]
 
 
+def wait_until(check, why: str, tries: int = 1200):
+    """The first true result of check(). Counts tries rather than seconds, so a
+    loaded or sleeping host only makes it take longer."""
+    for _ in range(tries):
+        value = check()
+        if value:
+            return value
+        time.sleep(0.25)
+    raise AssertionError(why)
+
+
+def pulse_over() -> dict:
+    """core.pulse_state once no pulse is running."""
+    def ended():
+        state = call("core.pulse_state")["data"]
+        return state if not state["active"] else None
+    return wait_until(ended, "the pulse never ended")
+
+
+def frames_drawn() -> None:
+    proc = cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "ui.frame"], capture_output=True, text=True, timeout=600)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def leave_menus():
     for _ in range(4):
         if focus() == "dwarfmode/Default":
             return
         call("ui.press", {"key": "LEAVESCREEN"})
-        time.sleep(0.3)
+        frames_drawn()
     raise AssertionError(f"could not return to the map view, focus={focus()}")
 
 
 def test_ui_input():
     # Only the embark map has a site panel; with a fort loaded it must refuse.
+    drawn = call("ui.frame")["data"]["drawn_at"]
+    frames_drawn()
+    assert call("ui.frame")["data"]["drawn_at"] != drawn, "no new frame was drawn"
     r = call("embark.info", expect_ok=False)
     assert "not on the embark map" in str(r), r
     leave_menus()
@@ -1815,7 +1844,7 @@ def test_ui_input():
     assert call("core.status")["data"]["fort"] in t["text"], t["lines"][:3]
     # Bottom-left toolbar button (citizens) opens the info panel.
     call("ui.click", {"x": 2, "y": size["height"] - 2})
-    time.sleep(0.3)
+    frames_drawn()
     assert focus().startswith("dwarfmode/Info"), focus()
     leave_menus()
     try:
@@ -2037,7 +2066,8 @@ def test_squad_create():
 
 
 def test_trade():
-    """A whole trade: caravan, hauling, broker, trade screen, offers. Takes a minute or two."""
+    """A whole trade: caravan, hauling, broker, trade screen, offers. The depot and
+    workshop are finished by a test cheat; everything after that is played."""
     import time
 
     def status():
@@ -2060,12 +2090,9 @@ def test_trade():
     if not status().get("depot"):
         x, y = find_spot(5, 5)
         call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 3})
-        call("build.trade_depot", {"x": x, "y": y, "z": ov_z()})
-        # The dwarves build it: build-now skips a building until materials are attached.
-        def built(_):
-            return all(b["build_stage"] == b["max_build_stage"]
-                       for b in call("build.list", {"type": "TradeDepot"})["data"]["buildings"])
-        run_until("trade depot never built", built)
+        made = call("build.trade_depot", {"x": x, "y": y, "z": ov_z()})["data"]["id"]
+        # Staged: waiting for dwarves to build it took most of this test's time.
+        call("test.finish_building", {"id": made})
     def fresh(s):
         return any(c["state"] in ("Approaching", "AtDepot") and c["days_left"] >= 12 for c in s["caravans"])
 
@@ -2086,10 +2113,7 @@ def test_trade():
     x, y = find_spot(3, 3)
     call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 1})
     shop = call("build.workshop", {"type": "Craftsdwarfs", "x": x, "y": y, "z": ov_z()})["data"]["id"]
-    def shop_built(_):
-        return any(b["id"] == shop and b["build_stage"] == b["max_build_stage"]
-                   for b in call("build.list", {"type": "Workshop"})["data"]["buildings"])
-    run_until("workshop never built", shop_built)
+    call("test.finish_building", {"id": shop})
     goblet = int(lua_line(f"local b=df.building.find({shop}) for _,it in ipairs(df.global.world.items.other.GOBLET) do "
                           "if not it.flags.in_job and not it.flags.trader and not it.flags.owned and "
                           "dfhack.items.moveToBuilding(it,b,df.building_item_role_type.TEMP) then print(it.id) break end end"))
@@ -2135,7 +2159,7 @@ def test_save():
     before = time.time()
     r = call("core.save")["data"]
     assert r["requested"] is True, r
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 600
     saves = ROOT / "test-saves"
     while time.monotonic() < deadline:
         written = any(p.stat().st_mtime >= before - 1 for p in saves.rglob("world.sav"))
@@ -2295,7 +2319,7 @@ def test_kitchen_nobles_locations():
     assert sheet["ok"] and [r["room"] for r in sheet["data"]["rooms"]] == ["office", "bedroom", "dining", "tomb"], sheet
     # the macro's two halves, called as operations so that coverage sees them
     call("nobles.room_sheet_ui", {"unit_id": uid})
-    time.sleep(0.6)
+    frames_drawn()
     call("nobles.room_sheet_read_ui")
     assert call("core.status")["data"]["focus"] == "dwarfmode/Default"
     taverns = lambda: [l for l in call("zone.locations")["data"]["locations"] if l["type"] == "INN_TAVERN"]
@@ -2505,10 +2529,7 @@ def test_wealth_and_exports():
     assert {"built", "empty"} <= set(call("fort.vitals")["data"]["operations"]["workshops"])
     new = call("test.create_item", {"item": "GOBLET", "material": "INORGANIC:GRANITE"})["data"]["ids"][0]
     call("core.pulse", {"ticks": 200, "seconds": 5, "bail_on_notice": False})
-    for _ in range(60):
-        if call("core.status")["data"]["paused"]:
-            break
-        time.sleep(0.5)
+    pulse_over()
     age = call("items.detail", {"id": new})["data"]["age"]
     assert 15 <= age <= 25, f"item age after 200 ticks is {age}, expected about 20"
 
@@ -2671,6 +2692,44 @@ def test_petitions():
         assert "worth" in missing and ("priesthood" in missing) == (kind == "temple"), missing
 
 
+def test_guildhall_link():
+    """A guildhall is recorded with its guild, as the Locations screen does it."""
+    # The test fort has no guild of its own: lend it one from elsewhere in the world.
+    guild, profession = lua_line(
+        "for _,e in ipairs(df.global.world.entities.all) do if e.type==df.historical_entity_type.Guild "
+        "and #e.guild_professions>0 then local site=df.global.plotinfo.site_id e.site_links:insert('#',"
+        "{new=df.entity_site_link,target=site,entity_id=e.id,link_strength=100}) "
+        "print(e.id..':'..df.profession[e.guild_professions[0].profession]) return end end").split(":")
+    halls = lua_line(f"local e=df.historical_entity.find({guild}) local t={{}} for _,l in ipairs(e.site_links) do "
+                     "if l.target==df.global.plotinfo.site_id then for _,p in ipairs(l.ab_profile) do t[#t+1]=p.id..'' end "
+                     "end end print('['..table.concat(t,',')..']')")
+    assert halls == "[]", halls
+
+    def recorded() -> str:
+        return lua_line(f"local e=df.historical_entity.find({guild}) local t={{}} for _,l in ipairs(e.site_links) do "
+                        "if l.target==df.global.plotinfo.site_id then for _,p in ipairs(l.ab_profile) do "
+                        "t[#t+1]=p.id..(p.purpose_flag.headquarters and 'h' or '') end end end "
+                        "print('['..table.concat(t,',')..']')")
+
+    try:
+        x, y = find_spot(3, 3)
+        zone = call("zone.create", {"type": "MeetingHall", "location": "guildhall", "profession": profession,
+                                    "x": x, "y": y, "z": ov_z(), "width": 3, "height": 3})["data"]
+        assert recorded() == f"[{zone['location_id']}h]", recorded()
+        assert call("zone.link_guildhalls")["data"]["count"] == 0, "linked twice"
+        # a hall the guild was never told about
+        lua_line(f"for _,l in ipairs(df.historical_entity.find({guild}).site_links) do "
+                 "while #l.ab_profile>0 do l.ab_profile:erase(0) end end print('ok')")
+        linked = call("zone.link_guildhalls")["data"]["linked"]
+        assert zone["location_id"] in [row["location"] for row in linked], linked
+        assert f"{zone['location_id']}h" in recorded(), recorded()
+        call("zone.remove", {"id": zone["id"]})
+        assert str(zone["location_id"]) not in recorded(), recorded()
+    finally:
+        lua_line(f"local e=df.historical_entity.find({guild}) for i=#e.site_links-1,0,-1 do "
+                 "if e.site_links[i].target==df.global.plotinfo.site_id then e.site_links:erase(i) end end print('ok')")
+
+
 def test_stone_and_export_orders():
     stock_materials()
     leave_menus()
@@ -2774,7 +2833,7 @@ def test_long_turn():
     assert paused(), out
 
     child = subprocess.Popen(turn + ["--days", "20"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-    time.sleep(8)
+    wait_until(lambda: call("core.pulse_state")["data"]["active"], "the long turn never started running")
     call("test.announce", {"text": "A test goblin waves."})
     out = child.communicate(timeout=200)[0]
     while "STILL RUNNING" in out:
@@ -2783,12 +2842,12 @@ def test_long_turn():
 
     child = subprocess.Popen(turn + ["--days", "20"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     pid = int(re.search(r"process (\d+)", child.stdout.readline())[1])
-    time.sleep(8)
+    wait_until(lambda: call("core.pulse_state")["data"]["active"], "the long turn never started running")
     second = run("--days", "1")
     assert "still running" in second.stdout, second.stdout
     os.kill(pid, signal.SIGKILL)
     child.communicate(timeout=60)
-    time.sleep(15)   # the game's own timer ends the day it was running
+    pulse_over()   # the game's own timer ends the day it was running
     assert paused(), "the game kept running after the turn was killed"
     call("workorder.cancel", {"id": order})
 
@@ -2881,6 +2940,7 @@ def main() -> int:
         ("petitions", test_petitions),
         ("stone/export orders", test_stone_and_export_orders),
         ("basic orders", test_basic_orders),
+        ("guildhall link", test_guildhall_link),
         ("long turn", test_long_turn),
         ("plan drawings", test_plan),
         ("looks and alerts", test_looks_and_alerts),

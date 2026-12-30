@@ -19,7 +19,7 @@ fi
 if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 5 core.status 2>/dev/null | grep -q '"fortress_mode": true'; then
     before=$(date +%s)
     if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 10 core.save >/dev/null 2>&1; then
-        for _ in $(seq 1 35); do
+        for _ in $(seq 1 300); do
             if find "$SAVE_DIR" -name 'world.sav' -newermt "@$before" 2>/dev/null | grep -q .; then
                 # Save file exists; wait for the post-save auto-pause (or stop anyway).
                 if "$ROOT/bin/dfctl" --profile "$DF_PROFILE" --timeout 3 core.status 2>/dev/null | grep -q '"paused": true'; then

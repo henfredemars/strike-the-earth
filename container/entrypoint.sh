@@ -63,7 +63,7 @@ rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 Xvfb :99 -screen 0 "1200x800x24" -nolisten tcp -ac +extension GLX +render -noreset \
     >"$LOG_DIR/xvfb.log" 2>&1 &
 XVFB_PID=$!
-for _ in $(seq 1 60); do
+for _ in $(seq 1 600); do
     [ -S /tmp/.X11-unix/X99 ] && break
     sleep 0.1
 done
@@ -85,7 +85,7 @@ openbox --config-file /opt/df-container/openbox-rc.xml --sm-disable \
 # websockify. The host publishes only 127.0.0.1:6080. Local-only, no password.
 x11vnc -display :99 -localhost -rfbport 5900 -forever -shared -noxdamage -quiet \
     >"$LOG_DIR/x11vnc.log" 2>&1 &
-for _ in $(seq 1 50); do
+for _ in $(seq 1 600); do
     (echo >/dev/tcp/127.0.0.1/5900) 2>/dev/null && break
     sleep 0.1
 done
