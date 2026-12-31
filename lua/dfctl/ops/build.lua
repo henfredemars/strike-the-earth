@@ -1,3 +1,6 @@
+-- Buildings: workshops, furniture, constructions, bridges, levers and farm plots.
+-- A placed building is only a request: dwarves must still bring materials and
+-- build it, so placements the fort cannot supply or reach are refused up front.
 local util = require('dfctl.util')
 local M = {}
 
@@ -89,6 +92,8 @@ local function farm_crops(b)
     return crops, ids
 end
 
+-- One building as the operations report it: common fields, then what matters for
+-- its kind. build_stage below max_build_stage means it is not finished.
 local function building_brief(b)
     local name = nil
     pcall(function() name = b:getName() end)
@@ -467,9 +472,75 @@ M["build.farm_plot"] = function(args, ctx)
     return out
 end
 
+-- The item asked for by item_id, or the most valuable free one of a material;
+-- nil when neither was asked, which leaves the choice to the dwarves.
+local function chosen_item(args, btype, pos)
+    if args.item_id == nil and args.material == nil then return nil end
+    local id
+    if args.item_id ~= nil then
+        local e
+        id, e = util.integer(args.item_id, 'item_id', { min = 0 })
+        if not id then return nil, e end
+    end
+    -- what the building takes is read off a throwaway placement
+    local probe = dfhack.buildings.constructBuilding({ type = btype, pos = pos, width = 1, height = 1 })
+    if not probe then return nil, 'cannot place furniture here' end
+    local filter = probe.jobs[0].job_items.elements[0]
+    local want = args.material and tostring(args.material):lower()
+    local best, best_value
+    for _, it in ipairs(free_items()) do
+        if (not id or it.id == id) and suits(filter, it) then
+            local mat = want and dfhack.matinfo.decode(it)
+            if not want or mat and mat:toString():lower():find(want, 1, true) then
+                local value = dfhack.items.getValue(it)
+                if not best or value > best_value then best, best_value = it, value end
+            end
+        end
+    end
+    dfhack.buildings.deconstruct(probe)
+    if not best then
+        return nil, id and ('item %d is not a free item this building can use (forbidden, in use, or the wrong kind)'):format(id)
+            or ('no free item of that kind is made of "%s"'):format(want)
+    end
+    return best
+end
+
+-- count= pieces on the free floor inside a zone, row by row. Returns what was
+-- placed, and why it stopped early if it did.
+local function fill_zone(args, ctx)
+    local id, ie = util.integer(args.zone_id, 'zone_id', { min = 0 })
+    if not id then return nil, ie end
+    local count, ce = util.integer(args.count or 1, 'count', { min = 1, max = 100 })
+    if not count then return nil, ce end
+    if args.x or args.y or args.z or args.item_id then return nil, 'zone_id picks the tiles: leave out x, y, z and item_id' end
+    local zone = df.building.find(id)
+    if not zone or zone:getType() ~= df.building_type.Civzone then return nil, 'no zone with id ' .. id end
+    local placed, why = {}, nil
+    for y = zone.y1, zone.y2 do
+        for x = zone.x1, zone.x2 do
+            local tt = dfhack.maps.getTileType(x, y, zone.z)
+            local floor = tt and df.tiletype_shape.attrs[df.tiletype.attrs[tt].shape].basic_shape
+                == df.tiletype_shape_basic.Floor
+            local _, occupancy = dfhack.maps.getTileFlags(x, y, zone.z)
+            if #placed < count and not why and floor and occupancy.building == 0
+                    and dfhack.buildings.containsTile(zone, x, y) then
+                local row, err = M["build.furniture"]({ type = args.type, material = args.material,
+                    x = x, y = y, z = zone.z }, ctx)
+                if row then placed[#placed + 1] = { id = row.id, x = x, y = y, z = zone.z }
+                else why = err end
+            end
+        end
+    end
+    if #placed == 0 then return nil, why or ('zone %d has no free floor'):format(id) end
+    if #placed < count then ctx.warn(('placed %d of %d: %s'):format(#placed, count, why or 'no more free floor in the zone')) end
+    return { zone_id = id, placed = placed }
+end
+
 M["build.furniture"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
+    if args.zone_id ~= nil then return fill_zone(args, ctx) end
+    if args.count ~= nil then return nil, 'count= needs zone_id=, the zone to fill' end
     local pos, e = util.pos(args)
     if not pos then return nil, e end
     local type_name = tostring(args.type or '')
@@ -481,11 +552,16 @@ M["build.furniture"] = function(args, ctx)
     if btype == nil then return nil, 'building type not available: ' .. type_name end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
+    local item, ie = chosen_item(args, btype, pos)
+    if ie then return nil, ie end
     local bld, err = construct(ctx, 'furniture', {
-        type = btype, pos = pos, width = 1, height = 1,
+        type = btype, pos = pos, width = 1, height = 1, items = item and { item } or nil,
     })
     if not bld then return nil, err end
     local out = building_brief(bld)
+    if item then
+        out.item_id, out.item = item.id, dfhack.items.getDescription(item, 0, true)
+    end
     out.type_name = type_name
     reveal_building(args, bld, out)
     return out
@@ -618,6 +694,9 @@ M["build.pull_lever"] = function(args, ctx)
     return out
 end
 
+-- Queue the job that links a lever to a bridge, door or gate. The link is not made
+-- here: a dwarf must fetch two mechanisms, fit one at the target and one at the
+-- lever. Until that job is done the lever does nothing.
 M["build.link_lever"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -657,6 +736,8 @@ M["build.link_lever"] = function(args, ctx)
         return nil, ('linking needs 2 available mechanisms; found %d (craft mechanisms at a Mechanic\'s workshop)'):format(#mechanisms)
     end
     -- the job the lever's own "link" button queues: a dwarf carries the mechanisms over
+    -- The game's own shape for this job: held by the lever, pointing at the target,
+    -- with one mechanism attached for each end.
     local job = df.job:new()
     job.job_type = df.job_type.LinkBuildingToTrigger
     job.pos = { x = target.centerx, y = target.centery, z = target.z }
@@ -716,6 +797,8 @@ M["build.lock_door"] = function(args, ctx)
     return out
 end
 
+-- Set what a farm plot grows. plant_id[0..3] is the crop for each season, -1 for
+-- fallow. Only crops the game's own menu would offer for this ground are accepted.
 M["build.farm_set_crop"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -914,7 +997,7 @@ M._meta = {
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name", "allow_unreachable" } },
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id", "lever", "target" } },
-    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind)", params = { "type", "x", "y", "z", "allow_unreachable" } },
+    ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind). item_id places that one; material=platinum places the most valuable free one of it. zone_id=N count=K fills free floor in that zone, e.g. beds in a dormitory", params = { "type", "x", "y", "z", "item_id", "material", "zone_id", "count", "allow_unreachable" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z", "kind", "allow_unreachable" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
     ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },

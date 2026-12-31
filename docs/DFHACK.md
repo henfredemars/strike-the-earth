@@ -109,6 +109,11 @@ the agreement's `petition_not_accepted` flag and added a history event. Doing th
 Lua would mean writing the event ourselves and guessing at what else the button does,
 which other kinds of petition (not compared) may do differently.
 
+## Commands that click the screen
+
+Why each `_ui` command clicks rather than writes is noted above `MACROS` in
+`bin/dfctl`. Update the note when adding one, or when a way to do it in code turns up.
+
 ## Items and trade
 
 - Item lists include off-map and caravan items. `items.list` and `items.stocks`

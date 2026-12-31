@@ -76,6 +76,17 @@ Implementation: `dfctl` exposes named operations only (no raw Lua/memory write
 escape hatch); each operation is tagged `player_equivalent`; unapproved
 operations stay out of the real-fortress catalog. Cheat tools are not wrapped.
 
+## Building tools
+
+This applies to anyone adding or changing an operation or command.
+
+- **Reach the game through code; the UI is a fallback.** Read state from the game's
+  structures and act on them with Lua. Drive the screen only when doing it in code
+  isn't feasible: typically when the game does more on a click than we can safely
+  reproduce. Say so in a comment at that spot. Writing state directly must have the
+  same effect as the player's action, checked against what the click changes, and
+  must reveal and grant nothing a player lacks.
+
 ## Play rules
 
 These too apply only to the agent actively playing the game.

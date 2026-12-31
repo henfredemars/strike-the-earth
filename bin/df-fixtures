@@ -28,6 +28,8 @@ LIMIT = 3
 FIXTURES = {
     "liaison-meeting": "an outpost liaison's meeting is waiting to be opened",
     "land-holder": "a meeting asked for a land holder (saved from just before it)",
+    "unburied-dead": "the dead lie unburied or walk as ghosts",
+    "open-crime": "a crime is waiting to be solved",
     "guildhall-asked": "a guildhall request is about to be approved",
     "guildhall-uncounted": "a promised guildhall has everything we know of and is still not counted",
 }

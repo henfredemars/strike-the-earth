@@ -1,3 +1,5 @@
+-- Citizens and animals: who they are, their labors and work details, and what a
+-- player can set on them (nicknames, dedication, slaughter, training, pastures).
 local util = require('dfctl.util')
 local utils = require('utils')
 local M = {}
@@ -368,6 +370,9 @@ M["units.suggest_labors"] = function(args, ctx)
     return { count = #gaps, gaps = gaps }
 end
 
+-- A dwarf's character as their sheet shows it: stress, personality traits (0-100,
+-- 50 average), values, needs (negative focus_level is unmet), likes, attributes and
+-- enabled labors. Parts are read inside pcall because not every unit has them.
 M["units.profile"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -640,6 +645,9 @@ M["units.work_details"] = function(args, ctx)
     return { count = #out, work_details = out }
 end
 
+-- Add or remove a citizen on a work detail (the Work Details tab). The detail's
+-- unit list is kept sorted, and the game only applies its labors when the screen
+-- does it, so enabling sets them on the unit here.
 M["units.assign_work_detail"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

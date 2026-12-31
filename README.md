@@ -27,7 +27,8 @@ over the seven-dwarf outpost it was building.*
 
 - Vitals, supplies, wealth and a season-by-season history.
 - Decisions (`fort.attention`): wounded, petitions, squad size and gear,
-  unpastured animals, zones left switched off and more.
+  unpastured animals, zones left switched off, unburied dead, unsolved crimes
+  and more.
 - Notices and reports, jobs, buildings, units, items, stockpiles and zones.
 - Text map rendering and supply-chain tracing (`jobs.explain`).
 - By default, the camera automatically follows what the agent views or changes.
@@ -45,8 +46,10 @@ over the seven-dwarf outpost it was building.*
 - Set labors and work details, dedicate a dwarf to theirs, and appoint positions.
 - Form, equip and train squads, give them move and kill orders, and raise a
   civilian alert.
-- Pasture animals and mark them for slaughter.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
+- Meet the outpost liaison, send trade requests and make the fort a barony.
+- Work crime cases: interrogate, read the reports and convict.
+- Lay ghosts to rest with engraved memorial slabs.
 
 **Develop while you play**
 
@@ -66,9 +69,10 @@ over the seven-dwarf outpost it was building.*
   control panel.
 
 Most actions modify the game's data structures directly through DFHack, just as
-the matching UI would. A few operations (opening the trade screen, making an
-offer, answering a petition) still drive the UI, usually because the game does
-not otherwise expose that functionality.
+the matching UI would. A few operations still drive the UI, because the game
+does more on a click than can safely be reproduced: trading, petition answers,
+liaison meetings, convictions, appointing performers, recognizing a high priest,
+and reading a dwarf's room requirements.
 
 ## Start here: the agent skill
 
@@ -153,7 +157,7 @@ step aside before making changes.
 | `bin/` | Host commands |
 | `lua/` | The `dfctl` operations, run inside DFHack |
 | `container/`, `Containerfile` | Image definition |
-| `tests/` | `run_tests.py` (operations), `test_bin.py` (host commands) |
+| `tests/` | `run_tests.py` (operations), `test_bin.py` (host commands), `test_fixtures.py` (saved forts) and others |
 | `skills/df-self-improvement/` | Agent skill: the turn loop, commands, troubleshooting |
 | `docs/` | Strategy, game rules, DFHack internals, note templates |
 | `notes/` | Your own fort's notes (not committed) |
@@ -166,8 +170,8 @@ step aside before making changes.
 | `bin/df-build` | Build the image |
 | `bin/df-up [--test]` | Start the container |
 | `bin/df-open [--test]` | Load the latest save, paused |
-| `bin/df-down [--profile main\|test]` | Save and stop |
-| `bin/df-save` | Snapshot the save folder into `backups/` |
+| `bin/df-down [--test]` | Save and stop |
+| `bin/df-save [--test]` | Snapshot the save folder into `backups/` |
 | `bin/df-restore [--test] SNAPSHOT` | Restore a snapshot (while stopped); replaced saves are kept |
 | `bin/df-fixtures [on\|off]` | Collect saved forts for tests while playing (off by default); list them |
 | `bin/df-status`, `bin/df-logs`, `bin/df-url` | State, logs, browser address |
@@ -203,8 +207,11 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 | `military` | Squads, barracks, uniforms and equipment, station and kill orders |
 | `nobles` | Noble positions, mandates/demands, room requirements |
 | `trade` | Caravan status, haul goods to the depot, call broker, trade screen |
-| `diplomacy` | Liaison meetings and trade requests |
+| `diplomacy` | Liaison meetings, trade requests, barony |
 | `petitions` | List and answer petitions |
+| `justice` | Crime cases, interrogations and their reports, convictions |
+| `memorial` | Unburied dead and engraved memorial slabs |
+| `embark` | Read the panel for a site on the embark map |
 | `ui` | Screen text, dismiss popups, click/key fallback, agent goal note |
 | `test` | Fixture and cheat ops (test profile only) |
 
@@ -268,16 +275,18 @@ request that gets no answer is never sent again, since it may already have run.
 
 `test_turn.py`, `test_session.py` and `test_notes.py` need no container. The two
 container suites, `run_tests.py` and `test_bin.py`, fail if an operation or
-command has no test. Run the operation suite on a freshly created world after a
-version change: `military.squad_create` can only succeed once per world.
+command has no test (apart from a few listed exceptions). Run the operation
+suite on a freshly created world after a version change:
+`military.squad_create` can only succeed once per world.
 
 ## Test fixtures
 
 Some situations cannot be staged in the test world: a liaison's meeting, a
-request for a land holder, a real guild petition. With `bin/df-fixtures on`,
-playing saves it to `test-fixture-saves/` when it happens (up to three of a kind), and
-`python3 tests/test_fixtures.py` tries the harness on those that exist. The
-saves stay out of git; a missing one is reported as skipped.
+request for a land holder, a real guild petition, an unburied body, a crime.
+With `bin/df-fixtures on`, playing saves it to `test-fixture-saves/` when it
+happens (up to three of a kind), and `python3 tests/test_fixtures.py` tries the
+harness on those that exist. The saves stay out of git; a missing one is
+reported as skipped.
 
 The first test fort `tests/create_test_fort.py` embarks is kept there too, as
 `test-start.tar.gz`. To reset a used test world, stop the game and run
@@ -287,7 +296,8 @@ make another).
 
 ## Known gaps
 
-- Trading and petitions still depend on clicking the screen in places.
+- Trading, petitions, meetings and convictions still depend on clicking the
+  screen in places.
 - Making the fort a barony works and is tested on a saved meeting
   (`tests/test_fixtures.py land-holder`). The later elevations, to county and duchy,
   have not been seen.
@@ -319,10 +329,7 @@ make another).
   that needs commands to make custom work details.
 - Nothing warns when a crop set on a plot is out of seed: a fort with 187 plot
   tiles had one plump helmet spawn left and its food fell behind.
-- The turn report should name unhonored dead, and say when there is no tomb
+- The turn report names unburied dead but does not warn that there is no tomb
   after the first year.
-- Theft and justice, found when a citizen walked off with an artifact in play:
-  nothing reads crime cases or witness reports, interrogates, convicts, or gets a
-  stolen item back (`nobles.assign` may already appoint a sheriff; untested).
-  The skill's docs say nothing about theft either (prevention, response,
-  recovery).
+- Theft: a stolen item cannot be recovered through any command. The skill's
+  troubleshooting notes cover prevention and response.

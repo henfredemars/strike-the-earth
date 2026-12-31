@@ -1,3 +1,5 @@
+-- Marking tiles for work: digging, smoothing, engraving, felling and gathering.
+-- These only set marks; the game turns marks into jobs as workers get to them.
 local util = require('dfctl.util')
 local utils = require('utils')
 local M = {}
@@ -127,6 +129,9 @@ local function is_tree_trunk(pos, tt)
     return false
 end
 
+-- Mark one tile, or say why it cannot be. flags.dig holds the dig kind (also used
+-- to gather shrubs); flags.smooth is 1 to smooth (or carve a fortification into an
+-- already smooth wall) and 2 to engrave.
 local function apply_mode(pos, flags, mode, start_pos, check_reach)
     if check_reach and mode ~= 'clear' then
         local reachable, why = util.reachable_from_fort(pos, start_pos)
@@ -229,6 +234,11 @@ local function aquifer_near(p1, p2)
     return n
 end
 
+-- The body of designate.rect: validate the box, warn about what would make digging
+-- fail (water, no miner, no pick), check someone can get there, then mark tile by
+-- tile. A designation is only a mark on the tile (flags.dig / flags.smooth); the
+-- game creates the jobs from the marks afterwards, so a mark nobody can reach just
+-- sits there silently.
 local function do_rect(args, ctx, override_mode)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -270,6 +280,8 @@ local function do_rect(args, ctx, override_mode)
             ctx.warn('no available pickaxes found; miners cannot dig until one is available')
         end
     end
+    -- Reachability: trees and shrubs are separate targets, so each is checked; a dug or
+    -- smoothed area only needs one reachable tile, since miners work inward from it.
     local start_pos = nil -- let util try all citizen positions
     -- Plant/gather targets are independent and checked per tile. Dig/smooth
     -- rectangles are validated as an area so an interior wall tile of a
@@ -316,6 +328,8 @@ local function do_rect(args, ctx, override_mode)
             }
         end
     end
+    -- Every tile is judged by apply_mode, which either sets the mark or says why not;
+    -- the reasons are counted so the reply can explain a smaller result than asked.
     local changed, skipped, reasons = 0, 0, {}
     local canceled_jobs = 0
     local leftover_dig_jobs = 0
@@ -330,6 +344,7 @@ local function do_rect(args, ctx, override_mode)
                 if not flags then
                     skipped = skipped + 1
                 else
+                    -- A dry run makes the mark to learn whether it would take, then puts it back.
                     if dry then
                         local before_dig, before_smooth = flags.dig, flags.smooth
                         local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach)
@@ -344,6 +359,8 @@ local function do_rect(args, ctx, override_mode)
                         -- dry-run cannot reliably undo plant marks; undo by toggling is unsafe, so
                         -- chop dry-run only reports eligibility without marking.
                     else
+                        -- Once a miner has taken a job the tile's mark is gone, so clearing has to cancel
+                        -- jobs as well as marks.
                         if mode == 'clear' then
                             -- Cancel matching jobs even if the tile's designation
                             -- flag is already cleared (orphan/claimed jobs).
@@ -354,6 +371,7 @@ local function do_rect(args, ctx, override_mode)
                         local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach)
                         if ok then
                             changed = changed + 1
+                            -- The game only scans map blocks flagged as holding new designations.
                             if mode ~= 'clear' then
                                 mark_block_designated(pos)
                                 if priority then set_designation_priority(pos, priority) end
@@ -476,30 +494,26 @@ M["designate.gather"] = function(args, ctx)
         y1 = util.clamp(ref.y - radius, 0, sy - 1)
         y2 = util.clamp(ref.y + radius, 0, sy - 1)
     end
-    local z = util.clamp(ref.z, 0, sz - 1)
+    -- without a z, every level: the game's list of plants says where the shrubs are
+    local only_z = args.z ~= nil and util.clamp(ref.z, 0, sz - 1) or nil
     local candidates = {}
     local scanned, already, unreachable = 0, 0, 0
-    for x = x1, x2 do
-        for y = y1, y2 do
+    for _, plant in ipairs(df.global.world.plants.all) do
+        local x, y, z = plant.pos.x, plant.pos.y, plant.pos.z
+        if x >= x1 and x <= x2 and y >= y1 and y <= y2 and (not only_z or z == only_z) then
             local pos = { x = x, y = y, z = z }
             local tt = dfhack.maps.getTileType(pos)
-            local shape = df.tiletype.attrs[tt] and df.tiletype.attrs[tt].shape
-            if shape == df.tiletype_shape.SHRUB then
+            if tt and df.tiletype.attrs[tt].shape == df.tiletype_shape.SHRUB then
                 scanned = scanned + 1
                 local flags = dfhack.maps.getTileFlags(pos)
-                local plant = dfhack.maps.getPlantAtTile(pos)
-                if not flags.hidden and plant then
+                if not flags.hidden then
                     if flags.dig == df.tile_dig_designation.Default then
                         already = already + 1
+                    elseif check_reach and not util.reachable_from_fort(pos) then
+                        unreachable = unreachable + 1
                     else
-                        local ok_reach = true
-                        if check_reach then ok_reach = util.reachable_from_fort(pos) end
-                        if not ok_reach then
-                            unreachable = unreachable + 1
-                        else
-                            local dx, dy = x - ref.x, y - ref.y
-                            candidates[#candidates + 1] = { pos = pos, flags = flags, dist = dx * dx + dy * dy }
-                        end
+                        local dx, dy, dz = x - ref.x, y - ref.y, z - ref.z
+                        candidates[#candidates + 1] = { pos = pos, flags = flags, dist = dx * dx + dy * dy + 100 * dz * dz }
                     end
                 end
             end
@@ -524,7 +538,8 @@ M["designate.gather"] = function(args, ctx)
     local remaining = math.max(0, #candidates - #chosen)
     if #chosen < count then
         if scanned == 0 then
-            ctx.warn(('no gatherable shrubs found in scanned area (radius %d around %d,%d,%d)'):format(radius, ref.x, ref.y, z))
+            ctx.warn(('no gatherable shrubs found (radius %d around %d,%d, %s)'):format(radius, ref.x, ref.y,
+                only_z and ('level ' .. only_z) or 'all levels'))
         else
             ctx.warn(('only found %d of %d requested reachable unmarked shrubs (already designated %d, unreachable %d)'):format(#chosen, count, already, unreachable))
         end
@@ -549,6 +564,10 @@ M["designate.gather"] = function(args, ctx)
     }
 end
 
+-- Mark the N reachable trees nearest a point for felling. A tree is many tiles; its
+-- trunk tiles are what count, and marking goes through dfhack.designations, which
+-- handles the tree as one plant. Only one level is scanned: the reference's, by
+-- default the surface.
 M["designate.trees"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

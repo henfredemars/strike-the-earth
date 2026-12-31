@@ -1,3 +1,6 @@
+-- Jobs and manager work orders, and why something is not getting done.
+-- A job is one task a dwarf does now; a work order is the manager's standing
+-- request, which turns into workshop jobs.
 local util = require('dfctl.util')
 local utils = require('utils')
 local M = {}
@@ -224,6 +227,8 @@ local function candidates(ji)
     return c
 end
 
+M._candidates = candidates   -- for strange moods: what is free for each demand
+
 local function explain_job(job)
     local out = job_brief(job)
     local why = {}
@@ -350,6 +355,7 @@ local function explain_building(id)
     return out
 end
 
+-- Why is this job, item or building not getting anywhere?
 M["jobs.explain"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -369,6 +375,8 @@ M["jobs.explain"] = function(args, ctx)
 end
 
 -- Manager work orders ------------------------------------------------------
+-- A manager order in readable form. It runs only once the manager has validated it
+-- and its conditions make it active; `state` says which of those it is waiting on.
 local function order_brief(o)
     local cap = nil
     pcall(function() cap = df.job_type.attrs[o.job_type].caption end)
@@ -448,10 +456,24 @@ M["workorder.list"] = function(args, ctx)
     return { count = #out, orders = out }
 end
 
+local ORDER_KEYS = { job = true, amount_total = true, amount_left = true, frequency = true,
+    item_conditions = true, order_conditions = true, material_category = true, material = true,
+    item_category = true, item_type = true, item_subtype = true, reaction = true, workshop_id = true,
+    max_workshops = true, meal_ingredients = true, art = true, hist_figure = true }
+
+-- Add a manager order. DFHack's `workorder` script does the creating from a JSON
+-- description; this checks that description first, because the script accepts
+-- mistakes silently (unknown keys, an order with no material), and checks the
+-- result afterwards.
 M["workorder.add"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local order = args.order
+    if order ~= nil then
+        for k in pairs(args) do
+            if k ~= 'order' then return nil, ('give %s inside order, or leave out order'):format(k) end
+        end
+    end
     if order == nil then
         order = {}
         for k, v in pairs(args) do
@@ -459,6 +481,17 @@ M["workorder.add"] = function(args, ctx)
         end
     end
     if type(order) ~= 'table' then return nil, 'order must be an object' end
+    if order.count ~= nil then   -- what workshop.add_job calls it
+        if order.amount_total ~= nil then return nil, 'give amount_total or count, not both' end
+        order.amount_total, order.count = order.count, nil
+    end
+    -- the script skips keys it does not know, so a misspelt one would order one
+    for k in pairs(order) do
+        if not ORDER_KEYS[k] then
+            return nil, ('unknown order argument: %s (takes: %s)'):format(tostring(k),
+                table.concat(util.sorted_keys(ORDER_KEYS), ', '))
+        end
+    end
     if type(order.job) ~= 'string' then return nil, 'order.job must be a job type name (e.g. ConstructTable, MakeBarrel, PrepareMeal)' end
     if df.job_type[order.job] == nil then
         return nil, 'unknown job type: ' .. order.job .. '. Armor and weapons are ordered by group with item_subtype, e.g. job=MakeArmor item_subtype=ITEM_ARMOR_BREASTPLATE; '
@@ -542,6 +575,13 @@ M["workorder.add"] = function(args, ctx)
         end
         order.mat_type, order.mat_index = nil, nil
     end
+    -- The script writes hist_figure to a field this game version moved into
+    -- specdata, and fails; set it on the order ourselves afterwards.
+    local engrave = order.hist_figure
+    order.hist_figure = nil
+    if engrave ~= nil and not df.historical_figure.find(tonumber(engrave) or -1) then
+        return nil, 'no historical figure ' .. tostring(engrave)
+    end
     -- Encode a copy without our own wrapper fields.
     local payload = util.json.encode(order)
     local all = df.global.world.manager_orders.all
@@ -555,6 +595,10 @@ M["workorder.add"] = function(args, ctx)
         return nil, 'workorder was not created: ' .. util.utf8(tostring(out or 'unknown error'))
     end
     local created = after[#after - 1]
+    if created and engrave ~= nil then
+        created.specdata.hist_figure_id = tonumber(engrave)
+        order.hist_figure = engrave
+    end
     local brief = created and order_brief(created) or nil
     -- Catch malformed orders (e.g. "Make unknown material table" when a
     -- generic construct job lacks a material_category/material).

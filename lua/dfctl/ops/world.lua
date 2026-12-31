@@ -1,3 +1,4 @@
+-- Looking at the map (only what has been discovered) and draining aquifers.
 local util = require('dfctl.util')
 local M = {}
 
@@ -317,6 +318,9 @@ M["world.reachable"] = function(args, ctx)
     }
 end
 
+-- Find a width x height patch of clear floor within bounds, nearest a point. Every
+-- placement is tried; `rejected` counts why the others failed, so that "nothing
+-- found" says what to fix (dig, clear, or widen the search).
 M["world.find_spot"] = function(args, ctx)
     local okf, errf = util.require_map()
     if not okf then return nil, errf end
@@ -410,6 +414,9 @@ M["world.find_spot"] = function(args, ctx)
     }
 end
 
+-- List or drain water-bearing tiles. Draining uses DFHack's aquifer tool: a
+-- deliberate shortcut past a hazard, and no player action does it. Counts are
+-- taken before and after so the reply shows what actually changed.
 M["world.aquifer"] = function(args, ctx)
     local okf, errf = util.require_map()
     if not okf then return nil, errf end

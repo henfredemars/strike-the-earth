@@ -1,3 +1,4 @@
+-- Finding and flagging items. Only items on tiles the player has seen are shown.
 local util = require('dfctl.util')
 local M = {}
 
@@ -141,6 +142,8 @@ M["items.stocks"] = function(args, ctx)
         approximate = util.rounded_why() and true or nil, rounded_because = util.rounded_why() }
 end
 
+-- Every item passing all the given filters. `limit` cuts the rows returned, not
+-- the items searched.
 M["items.list"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -148,7 +151,7 @@ M["items.list"] = function(args, ctx)
     if source ~= 'all' and source ~= 'in_play' then
         return nil, 'source must be "all" or "in_play"'
     end
-    local limit, le = util.integer(args.limit or 100, 'limit', { min = 1, max = 5000 })
+    local limit, le = util.integer(args.limit or 100, 'limit', { min = 1, max = 100000 })
     if not limit then return nil, le end
     local out = {}
     local cat_filter = args.category and tostring(args.category):lower() or nil

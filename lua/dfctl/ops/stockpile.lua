@@ -1,6 +1,11 @@
+-- Stockpiles: where goods are kept, which kinds each takes, their containers and
+-- links between piles and workshops.
 local util = require('dfctl.util')
 local M = {}
 
+-- The words callers use for categories, mapped to DFHack's preset files
+-- (hack/data/stockpiles). Those files are how a pile's settings are filled in; the
+-- setting structures themselves are never written by hand here.
 local CATEGORY_FILES = {
     all = 'all', general = 'all',
     ammo = 'cat_ammo', animals = 'cat_animals', armor = 'cat_armor',
@@ -15,8 +20,10 @@ local CATEGORY_FILES = {
     lye = 'miscliquid',
 }
 
+-- Categories whose goods go in bins.
 local BINNED = { 'ammo', 'armor', 'bars_blocks', 'cloth', 'coins', 'finished_goods', 'gems', 'leather', 'sheet', 'weapons' }
 
+-- The narrower presets that ship with DFHack (seeds, flux, ...); cat_* are the broad ones.
 local function library()
     local out = {}
     for _, f in ipairs(dfhack.filesystem.listdir(dfhack.getHackPath() .. '/data/stockpiles') or {}) do
@@ -84,6 +91,8 @@ local function brief(b)
     }
 end
 
+-- Paint a stockpile, then fill its settings from the preset files. A preset that
+-- fails to load removes the new pile, so no half-configured one is left.
 M["stockpile.create"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -101,6 +110,7 @@ M["stockpile.create"] = function(args, ctx)
     if type(cats) ~= 'table' then return nil, 'categories must be an array' end
     local files, fe = preset_files(cats)
     if not files then return nil, fe end
+    -- A stockpile is an "abstract" building: a shape with no materials or construction.
     local extents = util.make_extents(width, height)
     local fields = {
         room = { x = okp.x, y = okp.y, width = width, height = height, extents = extents },
@@ -169,6 +179,7 @@ M["stockpile.remove"] = function(args, ctx)
     return { id = id, removed = still == nil }
 end
 
+-- mode=set replaces everything: the first preset clears and the rest add to it.
 M["stockpile.set_categories"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -285,6 +296,7 @@ local function link_end(id)
     return nil, nil, nil
 end
 
+-- Add a building to a link list, or take it out; true when the list changed.
 local function set_member(vec, x, present)
     for i = #vec - 1, 0, -1 do
         if vec[i].id == x.id then
@@ -298,6 +310,8 @@ local function set_member(vec, x, present)
     return true
 end
 
+-- A link is recorded at both ends: the giver's "gives to" and the taker's "takes
+-- from". Piles keep separate lists for linked piles and linked workshops.
 M["stockpile.link"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

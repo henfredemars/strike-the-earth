@@ -279,10 +279,12 @@ M["fort.attention"] = function(args, ctx)
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
         moods = util.strange_moods(), wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
-        petitions_pending = #pending,
+        petitions_pending = #pending, petitions = require('dfctl.ops.petitions')._pending(),
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         unpastured_grazers = unpastured(), zones_off = zones_off(),
         loose_artifacts = loose_artifacts(),
+        unhonoured_dead = require('dfctl.ops.memorial')._unhonoured(),
+        crimes = require('dfctl.ops.justice')._open(),
         alerts = alerts(),
         stone = stone(citizens),
         brewing = brewing(), population = #citizens,

@@ -26,6 +26,7 @@ import sys
 import time
 import uuid
 
+import gametime
 import testlog
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -430,6 +431,8 @@ def test_designations():
         for t in applied["trees"]:
             call("designate.rect", {"mode": "clear", "x1": t["x"], "y1": t["y"], "z1": t["z"],
                                     "x2": t["x"], "y2": t["y"], "z2": t["z"]})
+    everywhere = call("designate.gather", {"count": 1, "radius": 0, "dry_run": True})["data"]
+    assert everywhere["shrubs_scanned"] > 0 and everywhere["designated"] == 1, everywhere
     gr = call("designate.gather", {"count": 1, "x": up["x"], "y": up["y"], "z": up["z"],
                                    "radius": 25, "dry_run": True})["data"]
     assert "shrubs_scanned" in gr and "designated" in gr, gr
@@ -527,6 +530,10 @@ def test_stockpile_and_zone():
     out = call("world.find_spot", {**one, "allow_zones": False})["data"]
     assert out["found"] is False and out["rejected"], out
     assert inside["found"] is True or "zone" not in inside["rejected"], inside
+    # no two zones share a tile
+    taken = call("zone.create", {"type": "Tomb", "x": x + 1, "y": y + 1, "z": z, "width": 1, "height": 1},
+                 expect_ok=False)
+    assert "overlaps" in taken["error"], taken
     rmz = call("zone.remove", {"id": zone["id"]})["data"]
     assert rmz["removed"], rmz
     # Temple zone auto-attaches a generic no-deity location abstract building;
@@ -792,6 +799,12 @@ def test_build_and_jobs():
     assert wo["created"]["job"] == "MakeBarrel" and wo["order_count"] == before + 1, wo
     assert "wooden barrel" in (wo["created"].get("display_name") or "").lower(), wo
     oid = wo["created"]["id"]
+    counted = call("workorder.add", {"job": "MakeBarrel", "count": 3, "material_category": ["wood"]})["data"]["created"]
+    assert counted["amount_total"] == 3, counted
+    call("workorder.cancel", {"id": counted["id"]})
+    for bad in ({"job": "MakeBarrel", "amount": 3}, {"job": "MakeBarrel", "count": 1, "amount_total": 1},
+                {"order": {"job": "MakeBarrel"}, "count": 1}, {"job": "EngraveSlab", "hist_figure": -5}):
+        call("workorder.add", bad, expect_ok=False)
     assert any(o["id"] == oid for o in call("workorder.list")["data"]["orders"])
     cwo = call("workorder.cancel", {"id": oid})["data"]
     assert cwo["cancelled"] and cwo["remaining"] == before, cwo
@@ -947,6 +960,11 @@ def test_military():
 
 
 
+def play(done, ticks: int) -> bool:
+    """Run the game until done() or `ticks` of game time: see gametime.py."""
+    return gametime.play(lambda op, args: call(op, args)["data"], done, ticks)
+
+
 def lua_line(code):
     """One line printed by Lua in the test container: for what no operation shows."""
     out = subprocess.run(["podman", "exec", "-w", "/opt/df", "df-" + PROFILE, "./dfhack-run", "lua", code],
@@ -972,14 +990,14 @@ def test_squad_orders():
     call("military.station", dict(post, squad_id=sid))
     assert order() == {"type": "station", "pos": post}, order()
     assert call("fort.attention")["data"]["squad_orders"][0]["squad_id"] == sid
-    for _ in range(12):   # the soldier walks to the post
-        cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=200",
-                        "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
-        at = next(u for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] == soldier)["position"]
-        if at["z"] == post["z"] and max(abs(at["x"] - post["x"]), abs(at["y"] - post["y"])) <= 3:
-            break
-    else:
-        raise AssertionError(f"soldier {soldier} at {at}, never reached {post}")
+    def where():
+        return next(u for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] == soldier)["position"]
+
+    def there():   # the soldier walks to the post
+        at = where()
+        return at["z"] == post["z"] and max(abs(at["x"] - post["x"]), abs(at["y"] - post["y"])) <= 3
+
+    assert play(there, 6000), f"soldier {soldier} at {where()}, never reached {post}"
 
     said = call("military.kill", {"squad_id": sid, "unit_id": citizens[0]["id"]}, expect_ok=False)
     assert "your own" in said["error"], said
@@ -1025,6 +1043,13 @@ def test_animals():
 
     citizen = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
     call("units.set_slaughter", {"unit_id": citizen}, expect_ok=False)
+    # the game offers no way to butcher a pet, so neither may we
+    call("test.set_pet", {"id": beast["id"], "owner": citizen})
+    try:
+        refused = call("units.set_slaughter", {"unit_id": beast["id"]}, expect_ok=False)
+        assert "pet" in refused["error"] and not row().get("slaughter"), refused
+    finally:
+        call("test.set_pet", {"id": beast["id"]})
     call("units.set_slaughter", {"unit_ids": [beast["id"]]})
     assert row()["slaughter"] is True
     call("units.set_slaughter", {"unit_id": beast["id"], "enabled": False})
@@ -1059,11 +1084,7 @@ def test_animals():
 def test_caged_animal_release():
     """A caged animal assigned to a pasture is let out by a dwarf; a cage is never reported as a pasture."""
     def pulse_until(done):
-        for _ in range(20):
-            if done():
-                return
-            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300"])
-        raise AssertionError("the dwarves did not get to it")
+        assert play(done, 12000), "the dwarves did not get to it"
 
     animals = call("units.animals")["data"]["animals"]
     beast = next(a for a in animals if a["tame"] and not a.get("pet") and not a.get("caged"))
@@ -1263,12 +1284,7 @@ def test_tool_work_detail():
         return {c["unit_id"] for c in call("fort.vitals")["data"]["work_equipment"]["claims"] or []}
 
     def run_until(done):
-        for _ in range(12):
-            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=300",
-                            "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
-            if done():
-                return
-        raise AssertionError(f"claims: {claimed()}")
+        assert play(done, 12000), f"claims: {claimed()}"
 
     who = next(u["id"] for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] not in claimed())
     call("test.create_item", {"item": "WEAPON", "subtype": "ITEM_WEAPON_PICK", "material": "INORGANIC:IRON", "count": 1})
@@ -1362,6 +1378,16 @@ def test_military_uniform_and_equip():
     # Assign the metal-armor template, locking the squad weapon to battle axe.
     r = call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})["data"]
     assert r["positions_updated"] >= 1 and r["weapon_subtype"] == 1, r
+    # templates ask for metal; a wooden shield has to be asked for
+    call("military.set_uniform", {"squad_id": sid, "template_id": 1, "shield_material": "wool"}, expect_ok=False)
+    call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe",
+                                  "shield_material": "wood"})
+    wooden = call("test.create_item", {"item": "SHIELD:ITEM_SHIELD_SHIELD", "material": "PLANT:OAK:WOOD"})["data"]
+    shield_id = wooden["ids"][0]
+    assert call("military.equip", {"unit_id": mid, "item_id": shield_id})["data"]["equipped"]
+    call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})
+    refused = call("military.equip", {"unit_id": mid, "item_id": shield_id}, expect_ok=False)
+    assert "shield_material" in refused["error"], refused
     sq = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
     mem = next(m for m in sq["members"] if m["unit_id"] == mid)
     assert mem.get("uniform"), mem
@@ -1463,6 +1489,10 @@ def test_fort_vitals():
     assert v2["population"]["peak"] >= v["population"]["peak"], (v, v2)
 
 
+# the game reports the weather whenever it likes, which would end a pulse early
+WEATHER = ["weather", "raining", "snow"]
+
+
 def test_pulse():
     call("core.pause")
     bad = call("core.pulse", {"seconds": 1, "until": "bogus:1"}, expect_ok=False)
@@ -1494,7 +1524,7 @@ def test_pulse():
     assert resp["wait_result"].get("until_spec") == "jobs_empty:999999", resp
     assert call("core.status")["data"]["paused"] is True
     # A new notice bails a waiting pulse early (default bail_on_notice for until).
-    r = call("core.pulse", {"seconds": 10, "until": "job_present:999999"})["data"]
+    r = call("core.pulse", {"seconds": 10, "until": "job_present:999999", "ignore_notices": WEATHER})["data"]
     assert r.get("bail_on_notice") is True, r
     call("test.announce", {"text": "EMERGENCY: someone found dead"})
     ps = pulse_over()
@@ -1513,14 +1543,14 @@ def test_pulse():
     anns2 = call("core.announcements", {"limit": 100})["data"]["announcements"]
     assert not any("CLEARME-announcement-test" in a["text"] for a in anns2), anns2
     # Default non-emergency blacklist ignores routine job failures like Needs bed.
-    call("core.pulse", {"seconds": 0.5, "until": "job_present:999999"})
+    call("core.pulse", {"seconds": 0.5, "until": "job_present:999999", "ignore_notices": WEATHER})
     call("test.announce", {"text": "Urist cancels Construct building: Needs bed."})
     ps = pulse_over()
     assert ps["active"] is False and ps["reason"] == "wall_clock", ps
     assert call("core.status")["data"]["paused"] is True
     # ignore_notices adds custom routine substrings.
     call("core.pulse", {"seconds": 0.5, "until": "job_present:999999",
-                        "ignore_notices": ["found dead"]})
+                        "ignore_notices": WEATHER + ["found dead"]})
     call("test.announce", {"text": "Routine notice: someone was found dead (ignored)"})
     ps = pulse_over()
     assert ps["active"] is False and ps["reason"] == "wall_clock", ps
@@ -2037,14 +2067,11 @@ def test_plan():
         assert len(built) == 4, built
         # the dwarves build them; buildingplan hands out materials only while the game runs
         ids = {b["id"] for b in built}
-        for _ in range(16):
-            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=1500",
-                            "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
-            waiting = [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
-                       if b["id"] in ids and b["build_stage"] < b["max_build_stage"]]
-            if not waiting:
-                break
-        assert not waiting, waiting
+        def waiting():
+            return [b for b in call("build.list", {"limit": 1000})["data"]["buildings"]
+                    if b["id"] in ids and b["build_stage"] < b["max_build_stage"]]
+
+        assert play(lambda: not waiting(), 40000), waiting()
         linked = call("plan.apply", {"name": "t-floor"})["data"]
         assert linked["links_queued"] == 1, linked
     finally:
@@ -2145,6 +2172,11 @@ def test_trade():
     picked = call("trade.select_ui", {"give": mine[:1], "take": [cheap["id"]]})["data"]
     assert picked["give_value"] > 0 and picked["take_value"] > 0, picked
     call("trade.select_ui", {"give": [999999999], "take": []}, expect_ok=False)
+    kind = cheap["type"]
+    plan = call("trade.offer_ui", {"buy": kind, "dry_run": True})["data"]
+    assert plan["buying"][kind] >= 1 and plan["offering"] >= plan["cost"] * 1.5 and plan["take"], plan
+    for bad in ({"buy": "NOSUCHTHING"}, {"buy": kind, "pay": 0.5}, {"buy": kind, "give": mine[:1]}):
+        call("trade.offer_ui", bad, expect_ok=False)
     dear = max(theirs, key=lambda r: r["value"])
     assert call("trade.offer_ui", {"give": mine[:1], "take": [dear["id"]]})["data"]["result"] == "refused"
     done = call("trade.offer_ui", {"give": mine, "take": [cheap["id"]]})["data"]
@@ -2328,12 +2360,27 @@ def test_kitchen_nobles_locations():
         call("zone.create", {"type": "MeetingHall", "location": "tavern", "x": x, "y": y, "z": ov_z(),
                              "width": 3, "height": 3})
     tavern, dwarf = taverns()[0], call("units.list")["data"]["units"][-1]
-    call("zone.assign_role_ui", {"location": 999999, "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]},
+    def post(role, location=tavern["id"], **kw):
+        return call("zone.assign_role", {"location": location, "role": role, "unit_id": dwarf["id"]}, **kw)
+
+    holds = lambda: [s["role"] for s in taverns()[0]["staff"] if s["unit_id"] == dwarf["id"]]
+    post("TAVERN_KEEPER", location=999999, expect_ok=False)
+    post("DOCTOR", expect_ok=False)   # a hospital's post
+    post("PERFORMER", expect_ok=False)
+    post("TAVERN_KEEPER")
+    assert holds() == ["TAVERN_KEEPER"], holds()
+    assert post("TAVERN_KEEPER")["data"]["already"] is True
+    spare = lua_line("local n=0 for _,o in ipairs(df.global.world.occupations.all) do "
+                     f"if o.location_id=={tavern['id']} and o.site_id==df.global.plotinfo.site_id and o.unit_id==-1 "
+                     "and o.type==df.occupation_type.TAVERN_KEEPER then n=n+1 end end print(n)")
+    assert int(spare) >= 1, spare
+    # a performer is clicked, and takes them off the post they held
+    call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]},
          expect_ok=False)
-    call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
-    assert any(s["unit_id"] == dwarf["id"] for s in taverns()[0]["staff"])
-    again = call("zone.assign_role_ui", {"location": tavern["id"], "role": "TAVERN_KEEPER", "unit_id": dwarf["id"]})
-    assert again["data"]["already"] is True, again
+    call("zone.assign_role_ui", {"location": tavern["id"], "role": "PERFORMER", "unit_id": dwarf["id"]})
+    assert holds() == ["PERFORMER"], holds()
+    post("TAVERN_KEEPER")
+    assert holds() == ["TAVERN_KEEPER"], holds()
 
     # a priest: only a temple to a religion, a follower, and only once it has the value
     temples = lambda: [l for l in call("zone.locations")["data"]["locations"] if l["type"] == "TEMPLE"]
@@ -2430,6 +2477,20 @@ def test_furniture_needs_an_item():
             placed.append(r["data"]["id"])
         assert "needs 1 slab, 0 unclaimed" in r["error"], r
         call("test.create_item", {"item": "SLAB", "material": "INORGANIC:GRANITE"})
+        x, y = find_spot(1, 1)
+        at = {"type": "Slab", "x": x, "y": y, "z": z}
+        call("build.furniture", dict(at, material="platinum"), expect_ok=False)
+        call("build.furniture", dict(at, item_id=999999999), expect_ok=False)
+        picked = call("build.furniture", dict(at, material="granite"))["data"]
+        assert "granite" in picked["item"] and picked["item_id"] >= 0, picked
+        call("build.remove", {"id": picked["id"]})
+        assert call("memorial.list")["data"]["unhonoured"] is not None
+        call("memorial.engrave", {"unit_id": 999999999}, expect_ok=False)
+        # a crime cannot be staged: tests/test_fixtures.py covers the rest
+        assert call("justice.cases")["data"]["cases"] is not None
+        assert call("justice.reports")["data"]["reports"] is not None
+        call("justice.interrogate", {"case": 999999, "unit_id": 1}, expect_ok=False)
+        call("justice.conviction_target", {"case": 999999, "unit_id": 1}, expect_ok=False)
         r = json.loads(place().stdout)
         assert r["ok"], r
         placed.append(r["data"]["id"])
@@ -2594,13 +2655,7 @@ def test_display():
     call("test.set_artifact", {"id": item})
 
     def pulse_until(done):
-        for _ in range(30):
-            if done():
-                return True
-            call("ui.dismiss_popup")
-            cli([DFCTL, "--profile", PROFILE, "--no-log", "--wait", "core.pulse", "ticks=600",
-                 "seconds=5", "bail_on_notice=false"], capture_output=True, check=True)
-        return done()
+        return play(done, 30000)
 
     def listed():
         return [a for a in call("fort.attention")["data"]["loose_artifacts"] or [] if a["id"] == item]
@@ -2880,8 +2935,11 @@ def test_every_op_has_a_passing_call():
     # A liaison's meeting cannot be staged in the test world: tests/test_liaison.py
     # covers requesting and the meeting's buttons from a saved meeting.
     # embark.info only succeeds on the embark map, before there is a test fort.
+    # Choosing a baron and engraving a slab need a saved fort: tests/test_fixtures.py
     untested = ops - succeeded - {"military.squad_create", "petitions.select_ui", "embark.info",
-                                  "diplomacy.request", "diplomacy.meet_ui", "diplomacy.finish_ui"}
+                                  "diplomacy.request", "diplomacy.meet_ui", "diplomacy.finish_ui",
+                                  "diplomacy.candidates", "diplomacy.scroll_ui", "memorial.engrave",
+                                  "justice.interrogate", "justice.conviction_target"}
     assert not untested, f"operations with no successful test call: {sorted(untested)}"
 
 

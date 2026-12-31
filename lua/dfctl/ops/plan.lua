@@ -99,6 +99,10 @@ local function bedroom(tiles, bed)
 end
 
 -- Tiles to be dug or built, and the things to put on them.
+-- Turn the drawing's characters into: tiles (by position), the same tiles in order,
+-- the things to build, and lever-to-bridge links. Digits mark bridge tiles, a-d the
+-- levers for bridges 1-4 (hence byte - 96), and M the trade depot; multi-tile
+-- things must come out as filled rectangles.
 local function parse(plan, problems)
     local tiles, order, groups, levers, singles = {}, {}, {}, {}, {}
     local unknown = {}
@@ -237,6 +241,9 @@ local function existing(item, z)
     return t == want and b.x1 == item.x and b.y1 == item.y and b or nil, b
 end
 
+-- Check a parsed drawing against the map. `problems` stop plan.apply; `notes` are
+-- things to know that may well be intended. Also sets t.ground and t.dig on each
+-- tile and returns how many tiles need digging.
 local function inspect(plan, problems, notes, tiles, order, items)
     local z = plan.z
     local bad, sky, joins, roofless = {}, {}, {}, {}
@@ -667,6 +674,12 @@ local function order_furniture(kinds, ctx)
     return ordered, notes
 end
 
+-- Carry a drawing as far as it can go right now; run it again until done. Stages,
+-- each waiting for what it depends on:
+--   mark digging -> walls and fortifications once dug -> furniture, levers and
+--   bridges on clear floor -> bedroom zones -> lever links -> order what is missing
+-- Nothing blocks: each thing not yet possible is noted with wait(why), and the
+-- reply lists those reasons with a count.
 M["plan.apply"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -692,6 +705,7 @@ M["plan.apply"] = function(args, ctx)
         if t.ground == 'root' then wait('tree roots in the way') end
     end
 
+    -- Neighbouring tiles of a row with the same mode are marked in one call.
     local designate = require('dfctl.ops.designate')['designate.rect']
     local marked, run = 0, nil
     local function mark()   -- one call for each stretch of a row
@@ -710,6 +724,8 @@ M["plan.apply"] = function(args, ctx)
         end
     end
     for _, t in ipairs(order) do
+        -- auto=true (the turn loop's calls) never re-marks a tile: an unmarked one was
+        -- probably cancelled on purpose or for damp, and marking it again would loop.
         if t.dig then
             wait('tiles still to be dug')
             local unmarked = dfhack.maps.getTileFlags(t.x, t.y, z).dig == df.tile_dig_designation.No
@@ -790,19 +806,31 @@ M["plan.apply"] = function(args, ctx)
             end
         end
     end
+    -- ctx.will_wait lets buildings be placed before their items exist; DFHack's
+    -- buildingplan then holds them suspended until the items turn up.
     local placed, zoned = 0, 0
     ctx.will_wait = true   -- buildingplan holds each placement until its items exist
     for _, it in ipairs(items) do
         if not it.building then
-            local ready = true
+            local ready, cut_off = true, false
             for x = it.x, it.x + (it.w or 1) - 1 do
                 for y = it.y, it.y + (it.h or 1) - 1 do
                     local g = ground(x, y, z)
                     ready = ready and (g == 'floor' or g == 'boulder') and not building_at(x, y, z)
                 end
             end
+            -- a tile dug from the side can be floor before anyone can walk to it
+            if ready and it.type ~= 'Bridge' and it.type ~= 'TradeDepot' then
+                local at = { x = it.x, y = it.y, z = z }
+                cut_off = true
+                for _, start in ipairs(util.fort_start_positions()) do
+                    if dfhack.maps.canWalkBetween(start, at) then cut_off = false break end
+                end
+            end
             if not ready then
                 wait(it.type .. ' waits for its floor to be clear')
+            elseif cut_off then
+                wait(it.type .. ' waits until dwarves can walk to its tile')
             else
                 local a = { x = it.x, y = it.y, z = z, width = it.w, height = it.h, auto_reveal = false }
                 local result, err

@@ -109,9 +109,13 @@ bin/dfctl build.farm_plot x=X y=Y z=Z width=3 height=3
 bin/dfctl build.farm_set_crop id=PLOT crop="plump helmet"   # once built; then check build.list type=FarmPlot
 bin/dfctl stockpile.create x=X y=Y z=Z width=5 height=5 categories='["all"]'
 bin/dfctl stockpile.list                             # ids and categories; stockpile.remove id=ID removes
+# zones may not share a tile: the game penalises it, and zone.create refuses
+# a room is worth what its zone covers: paint the whole room, table, chair and bed included,
+# never just the furniture's own tile
 bin/dfctl zone.create type=Dormitory x=X y=Y z=Z width=5 height=5
 bin/dfctl zone.create type=Office x=X y=Y z=Z width=3 height=3 assigned_unit_id=UNIT
 bin/dfctl zone.create type=MeetingHall location=hospital x=X y=Y z=Z width=5 height=5   # also tavern|temple|library
+bin/dfctl build.furniture type=Bed zone_id=ZONE count=10   # fill free floor in a dormitory
 bin/dfctl zone.assign_unit id=ZONE unit_id=UNIT      # assign a bedroom or office; zone.remove id=ZONE removes
 bin/dfctl build.remove id=0                          # deconstruct
 ```
@@ -215,6 +219,9 @@ bin/dfctl military.set_routine squad_id=SQUAD routine=constant_training   # off_
 bin/dfctl military.set_uniform squad_id=SQUAD template_id=1 weapon_subtype="battle axe"   # copy a uniform template to a squad, lock one weapon type
 bin/dfctl military.equip unit_id=UNIT item_id=ITEM                  # assign a specific item to that unit's uniform slot
 ```
+
+Templates ask for metal. Wooden shields are the better choice (lightest, and they block as
+well): add `shield_material=wood` to `set_uniform`. `armor_material=leather` works the same way.
 
 Soldiers collect a new uniform over the next few days; `military.squads` shows what each
 holds. The game may swap a `military.equip` pick for something better. If a soldier stays
@@ -418,13 +425,25 @@ The title is announced some weeks later; `nobles.list` then shows the baron, who
 
 Requests can only be set while the request page is open.
 
+## The dead
+
+Each dead dwarf needs a coffin in a tomb zone of their own (`zone.create type=Tomb` over
+that one coffin), or an engraved slab that has been built. Otherwise
+they can rise as a ghost. The turn report lists who is waiting.
+
+```sh
+bin/dfctl memorial.list
+bin/dfctl memorial.engrave unit_id=N          # needs a blank slab, a manager and a Craftsdwarfs
+bin/dfctl build.furniture type=Slab item_id=ITEM x= y= z=   # once it is engraved
+```
+
 ## Nobles, petitions and room value
 
 ```bash
 bin/dfctl nobles.demands                     # mandates, item demands, rooms required
 bin/dfctl nobles.rooms_ui unit_id=UNIT       # how good each of that dwarf's rooms is
 bin/dfctl zone.locations                     # temples, guildhalls, taverns: value and staff
-bin/dfctl zone.assign_role_ui location=ID role=TAVERN_KEEPER unit_id=UNIT
+bin/dfctl zone.assign_role location=ID role=TAVERN_KEEPER unit_id=UNIT
 bin/dfctl petitions.list                     # asking, and promised but not yet provided
 ```
 
@@ -459,8 +478,10 @@ cannot build.
 A guild that petitions again for a hall you already have was probably never told of it
 (halls made by an older `zone.create`): run `zone.link_guildhalls` instead of denying.
 
-`zone.assign_role_ui` fills a location's post (TAVERN_KEEPER, PERFORMER and the others its
-screen lists).
+`zone.assign_role` fills a location's post: TAVERN_KEEPER, SCHOLAR, SCRIBE, and in a
+hospital (once there is a chief medical dwarf) DOCTOR, DIAGNOSTICIAN, SURGEON or
+BONE_DOCTOR. A dwarf holds one such post at a time. Performers are the exception:
+`zone.assign_role_ui ... role=PERFORMER`.
 
 **Artifacts on display:** an unplaced artifact can be stolen. Artifact furniture is
 built like any other. Anything else goes on a pedestal, which takes one stone, wood or
@@ -616,7 +637,9 @@ bin/dfctl trade.call_broker                            # then let a day or two p
 bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
 bin/dfctl trade.list side=theirs brief=true limit=500  # their goods; side=ours for yours; type=BAR narrows
 bin/dfctl trade.list side=theirs type=CAGE             # their animals: species, sex, uses
-bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # ids from trade.list
+bin/dfctl trade.offer_ui buy=FOOD,CLOTH,SEEDS dry_run=true   # their types, most wanted first
+bin/dfctl trade.offer_ui buy=FOOD,CLOTH,SEEDS pay=1.5        # buys what our goods can pay for
+bin/dfctl trade.offer_ui give=[101,102] take=[2001]       # or pick ids from trade.list
 bin/dfctl trade.close_ui                                  # when done
 ```
 

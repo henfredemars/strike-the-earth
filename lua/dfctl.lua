@@ -49,7 +49,16 @@ local opname = tostring(req.op or '')
 local registry = require('dfctl.registry')
 local op = registry.ops[opname]
 if not op then
-    finish({ ok = false, op = opname, error = 'unknown operation: ' .. opname })
+    -- guessed names are usually right about the first part, so list what it has
+    local group, near = tostring(opname):match('^[^.]+'), {}
+    for name in pairs(registry.ops) do
+        if group and name:sub(1, #group + 1) == group .. '.' and not registry.ops[name].test_only then
+            near[#near + 1] = name
+        end
+    end
+    table.sort(near)
+    finish({ ok = false, op = opname, error = 'unknown operation: ' .. opname
+        .. (#near > 0 and ('; ' .. group .. ' has: ' .. table.concat(near, ', ')) or ' (core.catalog lists them)') })
     return
 end
 

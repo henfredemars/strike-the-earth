@@ -46,6 +46,8 @@ LOW_FOOD = 10
 # so list only routine reasons here. If unsure about one, leave it out.
 ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
            "has been appointed to the position", "has become a ",
+           ": Dismayed", ": Seeking Infant",           # passing moments, not a job that needs help
+           "(Tame) has died of old age",
            " has grown to become ",                    # young animals and children
            " has given birth to ",
            "there is nothing to catch in the", "eeds ", "tem inaccessible",
@@ -65,7 +67,7 @@ BLOCKED = {"core.pulse", "core.save"}
 # Host-side UI macros that bin/dfctl runs itself, so they are not in the catalog.
 BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
            "petitions.answer_ui", "diplomacy.meet_ui", "diplomacy.finish_ui",
-           "diplomacy.offer_ui", "diplomacy.elevate_ui",
+           "diplomacy.offer_ui", "diplomacy.elevate_ui", "justice.convict_ui",
            "nobles.rooms_ui", "zone.assign_role_ui", "zone.recognize_high_priest_ui"}
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
@@ -74,7 +76,7 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "wo
                  "designate.", "build.", "plan.apply",
                  "stockpile.create", "stockpile.set_categories", "stockpile.configure", "stockpile.link", "stockpile.remove",
                  "zone.create", "zone.assign_unit", "zone.assign_animal", "zone.assign_priest",
-                 "zone.assign_role_ui", "zone.recognize_high_priest_ui", "zone.set_active", "zone.remove",
+                 "zone.assign_role", "zone.assign_role_ui", "zone.recognize_high_priest_ui", "zone.set_active", "zone.remove",
                  "burrow.", "military.", "nobles.assign", "nobles.vacate",
                  "units.set_labor", "units.assign_work_detail", "units.set_dedicated", "units.set_work_detail_mode",
                  "units.apply_preset", "units.set_slaughter", "units.set_gelding", "units.set_adoption",
@@ -293,11 +295,13 @@ class Turn:
         A failed step is left out and the rest go on. After a failed or warned
         defence step no time passes; after an unfinished wait no defence step runs.
         """
-        not_done, hold, unfinished = [], None, False
+        not_done, hold, unfinished, halted = [], None, False, None
         todo = lines + ([f"wait days={days:g}"] if days else [])
         for i, line in enumerate(todo):
             name, op, raw = self.parse(line)
             if op == "wait":
+                if halted:
+                    return halted, not_done + [x for x in todo[i:] if x in lines]
                 if hold and not ok_warnings:
                     return (f"no time has passed: {hold}. Fix it, or resend with --ok-warnings",
                             not_done + [x for x in todo[i:] if x in lines])
@@ -324,7 +328,12 @@ class Turn:
                         self.explain("Construct Building" if made and "bounds" not in made
                                      else "Dig" if made else job)
                 except (Stop, ValueError) as e:
-                    return e, not_done + [x for x in todo[i:] if x in lines]
+                    if not str(e).startswith("new warning"):
+                        return e, not_done + [x for x in todo[i:] if x in lines]
+                    # the steps up to the next wait take no time, and often answer the warning
+                    halted, unfinished = e, True
+                    print(f"  WAIT {e}")
+                    not_done += [line] if line in lines else []
                 continue
             if unfinished and guarded(op, raw):
                 print(f"  SKIP {line}   (an earlier wait is unfinished)")
@@ -345,7 +354,13 @@ class Turn:
                 not_done.append(line)
                 if guarded(op, raw):
                     hold = f"'{op}' failed"
-        return None, not_done
+        return halted, not_done
+
+    def clear_routine(self, notices):
+        """Drop the routine notices once reported, so they need not be cleared by hand."""
+        done = [i for (i, _), text in notices.items() if any(r in text for r in ROUTINE)]
+        if done:
+            self.op("core.clear_announcements", {"ids": done})
 
     # ---- saved drawings ----
     def advance_plans(self):
@@ -622,7 +637,15 @@ def attention_lines(before, now):
         if not m.get("building_id"):
             todo.append(f"{who} and has no workshop yet: build the kind they want (troubleshooting.md)")
             continue
-        wants = ", ".join(f"{w['count']} {w['item']}" for w in m.get("waiting_for") or [])
+        def want(w):
+            have = []
+            if w.get("usable") is not None:
+                have.append(f"{w['usable']} free in the fort" if w["usable"] else "none free in the fort")
+            if w.get("on_caravan"):
+                have.append(f"{w['on_caravan']} on the caravan: trade for it")
+            return f"{w['count']} {w['item']}" + (f" ({', '.join(have)})" if have else "")
+
+        wants = ", ".join(want(w) for w in m.get("waiting_for") or [])
         todo.append(f"{who} at {m.get('workshop') or 'a workshop'} (building {m['building_id']})"
                     + (f", waiting for: {wants}. Supply it now or they will die or go mad" if wants
                        else ", gathering materials"))
@@ -636,8 +659,17 @@ def attention_lines(before, now):
                     + ("" if now.get("hospital") else
                        ". There is no hospital: zone.create type=MeetingHall location=hospital"))
     if now.get("petitions_pending"):
-        todo.append(f"{count(now['petitions_pending'], 'petition')} waiting for an answer: petitions.list, "
-                    "then petitions.answer_ui id=N answer=approve|deny")
+        def petition(p):
+            wants = (p.get("wants") or p.get("kind") or "?").replace("_", " ").lower()
+            if p.get("profession_hall"):
+                wants += f" for {p['profession_hall'].lower()}s"
+            if p.get("needs_value"):
+                wants += f" worth {p['needs_value']}"
+            return f"id {p['id']}: {p.get('who') or 'someone'} wants {wants}"
+
+        asked = now.get("petitions") or []
+        todo.append(f"{count(now['petitions_pending'], 'petition')} waiting for an answer "
+                    "(petitions.answer_ui id=N answer=approve|deny)" + (f": {some(asked, petition)}" if asked else ""))
     dip = now.get("diplomat")
     if dip and dip.get("ready"):
         todo.append(f"{dip.get('visitor') or 'a liaison'} is ready to meet"
@@ -692,6 +724,16 @@ def attention_lines(before, now):
             what = f"has a kill order, {count(o.get('targets_left', 0), 'target')} left"
         todo.append(f"squad {o['squad_id']} {what}; it stays so until military.cancel_orders "
                     f"squad_id={o['squad_id']}")
+    crimes = now.get("crimes") or {}
+    if crimes.get("unsolved"):
+        todo.append(f"{count(crimes['unsolved'], 'crime')} unsolved: justice.cases, then justice.interrogate "
+                    "case=N unit_id=N" + ("" if crimes.get("officer")
+                                          else ". There is no sheriff to do it: nobles.assign position=SHERIFF"))
+    dead = now.get("unhonoured_dead") or []
+    if dead:
+        todo.append(f"{len(dead)} dead not laid to rest, who haunt the fort as ghosts: "
+                    + some(dead, lambda d: f"{d['name']} (unit {d['unit_id']}{', a ghost now' if d.get('ghost') else ''})")
+                    + ". Give each a Tomb zone with a coffin, sharing no tile with another zone, or memorial.engrave unit_id=N")
     loose = now.get("loose_artifacts") or []
     waiting = [i for i in loose if i.get("display_id") is None]
     if waiting:
@@ -1021,6 +1063,7 @@ def main():
         after, notices = turn.look()
         report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line(),
                (noticed, turn.attention()), stale_goal(note))
+        turn.clear_routine(notices)
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")

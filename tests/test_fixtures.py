@@ -17,7 +17,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import re
 
+import gametime
 import testlog
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -104,13 +106,7 @@ def land_holder():
     assert done["elevated"] == chosen["name"] and done["categories"], done
     call("diplomacy.finish_ui")
     baron = lambda: [a for a in call("nobles.list")["assignments"] if a.get("land_holder")]
-    for _ in range(300):   # the title is announced some weeks later
-        if baron():
-            break
-        call("ui.dismiss_popup")
-        call("core.pulse", {"ticks": 1200, "seconds": 5, "bail_on_notice": False})
-        while call("core.pulse_state")["active"]:
-            time.sleep(0.25)
+    pass_days(300, baron)   # the title is announced some weeks later
     held = baron()
     assert held and held[0]["position"] == "BARON" and held[0]["unit_id"] == chosen["unit_id"], held
     squads = call("military.squads")["squads"]
@@ -132,7 +128,54 @@ def guildhall_uncounted():
     assert str((row.get("missing") or [""])[0]).startswith("nothing seen"), row
 
 
-CHECKS = {"liaison-meeting": liaison_meeting, "land-holder": land_holder,
+def unburied_dead():
+    dead = call("memorial.list")["unhonoured"]
+    assert dead and all(d.get("ghost") for d in dead), dead
+    order = call("memorial.engrave", {"unit_id": dead[0]["unit_id"]})
+    assert order["order_id"] is not None, order
+    call("memorial.engrave", {"unit_id": 999999}, expect_ok=False)
+    # the saved fort buried nobody because one large tomb covers every coffin
+    zones = call("zone.list")["zones"]
+    tombs = [z for z in zones if z["type"] == "Tomb"]
+    big = max(tombs, key=lambda z: z["width"] * z["height"])
+    at = dict(big["pos"], type="Tomb", width=1, height=1)
+    refused = call("zone.create", at, expect_ok=False)
+    assert "overlaps" in str(refused), refused
+    call("zone.remove", {"id": big["id"]})
+    if not pass_days(30, lambda: not call("memorial.list")["unhonoured"]):
+        raise AssertionError(f"still unburied: {call('memorial.list')}")
+
+
+def pass_days(days: int, until) -> bool:
+    return gametime.play(call, until, days * 1200)
+
+
+def open_crime():
+    cases = call("justice.cases")["cases"]
+    unsolved = [c for c in cases if c["status"] == "unsolved"]
+    assert unsolved and not any("criminal" in c for c in cases), cases
+    case = unsolved[-1]["case"]
+    people = [u for u in call("units.list", {"limit": 500})["units"]
+              if u.get("squad_id") is None and not re.search("Baby|Child", u["name"])]
+    officer, suspect = people[0]["id"], people[-1]["id"]
+    if not call("justice.cases").get("officer"):
+        posts = [a for a in call("nobles.list")["assignments"]
+                 if a["position"] in ("SHERIFF", "CAPTAIN_OF_THE_GUARD")]
+        call("nobles.assign", {"position": posts[0]["position"], "unit_id": officer})
+    had = call("justice.reports")["count"]
+    call("justice.interrogate", {"case": 999999, "unit_id": suspect}, expect_ok=False)
+    call("justice.interrogate", {"case": case, "unit_id": 999999}, expect_ok=False)
+    call("justice.interrogate", {"case": case, "unit_id": suspect})
+    call("justice.interrogate", {"case": case, "unit_id": suspect}, expect_ok=False)
+    assert pass_days(30, lambda: call("justice.reports")["count"] > had), call("justice.cases")
+    assert call("justice.reports")["reports"][0]["text"]
+    done = call("justice.convict_ui", {"case": case, "unit_id": suspect})
+    assert done["status"] == "closed" and done["accused"], done
+    call("justice.convict_ui", {"case": case, "unit_id": suspect}, expect_ok=False)
+
+
+CHECKS = {"liaison-meeting": liaison_meeting, "land-holder": land_holder, "unburied-dead": unburied_dead,
+          "open-crime": open_crime,
           "guildhall-asked": guildhall_asked, "guildhall-uncounted": guildhall_uncounted}
 
 

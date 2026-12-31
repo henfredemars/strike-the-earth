@@ -113,7 +113,8 @@ an error: read the job lines under it. `COULD DO NEXT` is work for this turn.
 `UNFINISHED` lists things started and not completed: finish or remove them.
 
 **4. COMPARE** with your prediction. Wrong: find out why and write a lesson (below).
-Clear notices you have fixed, by id, with `core.clear_announcements`.
+Routine notices are cleared once reported. Clear others you have dealt with, by id, with
+`core.clear_announcements`.
 
 **How big should a turn be?** Start with about 5 steps and `--days 2`. Two correct
 predictions in a row: go bigger, up to 20 steps and `--days 6`. A wrong prediction

@@ -2,6 +2,8 @@
 local util = require('dfctl.util')
 local M = {}
 
+-- Item types the Kitchen screen offers. Excluding one from cooking is DFHack's
+-- kitchen exclusion, keyed by item type, subtype and material.
 local INGREDIENTS = { 'PLANT', 'PLANT_GROWTH', 'SEEDS', 'DRINK', 'MEAT', 'FISH', 'CHEESE', 'EGG', 'GLOB',
     'POWDER_MISC', 'LIQUID_MISC' }
 

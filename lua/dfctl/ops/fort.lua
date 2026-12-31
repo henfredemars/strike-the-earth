@@ -104,6 +104,9 @@ local function for_sale(it)
     return not (f.owned or f.in_building or f.artifact)
 end
 
+-- Everything that can stall trading, gathered in one pass: the depot and whether
+-- wagons can reach it, the broker and what keeps them busy, the jobs calling the
+-- broker over, and the caravans. Its `warnings` join fort.vitals' own.
 local function trade_telemetry(citizens)
     local trade = {
         depots = {}, depot_count = 0, wagons_accessible = nil,
@@ -181,6 +184,8 @@ local function trade_telemetry(citizens)
         end
     end)
 
+    -- The call to the depot is an ordinary job. One with no worker means nobody has
+    -- taken it up; the broker working on something else is why.
     local broker_job = nil
     for _, j in ipairs(jobs) do
         if j.job_type == df.job_type.TradeAtDepot then
@@ -259,6 +264,17 @@ local function trade_telemetry(citizens)
     return trade
 end
 
+-- One call that answers "how is the fort doing?". It runs in this order, each part
+-- filling a table that goes into the reply:
+--   1. citizens: stress, unmet needs, idleness
+--   2. items: food, drink, materials and goods for sale
+--   3. buildings: beds and rooms, workshops, farms, bridges and levers
+--   4. jobs, and which labors anyone actually has enabled
+--   5. warnings drawn from the above (silent stalls the screens don't announce)
+--   6. defence and trade
+--   7. history kept between calls: peak population, the missing, arrivals, seasons
+-- Fields read inside pcall() are ones that have moved between game versions, or
+-- that not every building or item has.
 M["fort.vitals"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -268,6 +284,9 @@ M["fort.vitals"] = function(args, ctx)
 
     local citizens = dfhack.units.getCitizens()
     local pop = #citizens
+    -- Stress categories run 0 (worst, "Miserable") to 6, matching STRESS_NAMES; the
+    -- raw stress number is higher for unhappier dwarves. A need with negative focus is
+    -- unmet, and the more negative the more it hurts.
     local cats, stress_counts = {}, {}
     local worst, unmet = {}, {}
     local idle = 0
@@ -307,6 +326,8 @@ M["fort.vitals"] = function(args, ctx)
         local okj, avail = pcall(dfhack.units.isJobAvailable, u)
         if okj and avail then idle = idle + 1 end
     end
+    -- The median says how the fort as a whole feels; the 10th percentile (p10) how its
+    -- unhappiest tenth does, which the median hides.
     table.sort(cats)
     local median = nil
     if #cats > 0 then
@@ -329,6 +350,8 @@ M["fort.vitals"] = function(args, ctx)
     -- Local item/supply counts (in-play items only; avoids off-map artifacts).
     -- Trader-flagged caravan leftovers are excluded: they are not ours and
     -- previously inflated food/plant counts and fooled workshop preflight.
+    -- "items" counts stacks; "units" counts what is in them (a stack of 25 drinks is
+    -- one item, 25 units). Only IN_PLAY items are on the map at all.
     local items_by_type, empty_food_containers, empty_any = {}, 0, 0
     local free_logs = 0
     local growth_units, brewable_units = 0, 0
@@ -420,6 +443,8 @@ M["fort.vitals"] = function(args, ctx)
     supplies.drinks_per_citizen = (pop > 0) and util.round(supplies.drinks_items / pop, 2) or nil
 
     -- Buildings: beds, zones, defense.
+    -- One pass over every building. A workshop or furnace counts once it has reached
+    -- its final build stage; before that its only job is its own construction.
     local beds_built, beds_with_jobs, bedrooms, dormitories, barracks = 0, 0, 0, 0, 0
     local bridges, bridges_raised, levers, levers_linked = 0, 0, 0, 0
     local wood_furnaces, farm_plots, farm_plant_jobs = 0, 0, 0
@@ -480,6 +505,8 @@ M["fort.vitals"] = function(args, ctx)
                     end)
                 elseif bt == 'FarmPlot' then
                     farm_plots = farm_plots + 1
+                    -- A farm plot holds one crop per season (plant_id[0..3], -1 for none). Which crops
+                    -- can grow depends on the ground under it: soil or mud, above or below ground.
                     local site = util.farm_site(b.x1, b.y1, b.z, b.x2 - b.x1 + 1, b.y2 - b.y1 + 1)
                     local plants = df.global.world.raws.plants.all
                     local bad, order = {}, {}
@@ -539,6 +566,8 @@ M["fort.vitals"] = function(args, ctx)
     }
 
     -- Jobs and idle.
+    -- world.jobs.list is a linked list whose first node is an empty head, hence the
+    -- walk starting at .next.
     local job_total, jobs_suspended, jobs_by_type = 0, 0, {}
     local okj2, jobs = pcall(function() return df.global.world.jobs.list end)
     if okj2 and jobs then
@@ -566,6 +595,8 @@ M["fort.vitals"] = function(args, ctx)
 
     -- Key labor coverage and actionable warnings (catches silent stalls such as
     -- presets clearing BUILD_CONSTRUCTION or nobody enabled to burn wood).
+    -- The labors whose absence stops work without any notice. Children don't work, so
+    -- only adults count.
     local labor_names = { 'BUILD_CONSTRUCTION', 'BURN_WOOD', 'HAUL_ITEM', 'HAUL_FOOD',
         'HAUL_STONE', 'MINE', 'PLANT', 'COOK', 'BREWER', 'MASON', 'STONE_CRAFT' }
     local labor_coverage = {}
@@ -582,6 +613,8 @@ M["fort.vitals"] = function(args, ctx)
             end
         end
     end
+    -- A workshop still to be built needs someone with its builder labor; count who
+    -- could, so that "nobody" can be said out loud.
     for _, pw in ipairs(pending_workshops) do
         local eligible = 0
         for _, u in ipairs(citizens) do
@@ -605,6 +638,9 @@ M["fort.vitals"] = function(args, ctx)
     }
     -- Work-equipment claims (DF 53 tool labors) and burrow confinement
     -- visibility: both silently block otherwise-eligible workers.
+    -- The game hands tools (picks, axes) to particular workers: work_units[i] holds
+    -- work_weapons[i]. A miner with no claim never digs, and a burrowed dwarf cannot
+    -- work outside the burrow. Neither raises an announcement.
     local work_equipment = { claims = {}, burrowed_units = {} }
     pcall(function()
         local e = df.global.plotinfo.equipment
@@ -718,6 +754,8 @@ M["fort.vitals"] = function(args, ctx)
         pcall(function() sid = u.military.squad_id end)
         if type(sid) == 'number' and sid >= 0 then squad_members = squad_members + 1 end
     end
+    -- The civilian alert is what DFHack's gui/civ-alert raises and clears: the first
+    -- entry of plotinfo.alerts, confining civilians to its burrows.
     local civalert_active, civalert_burrows = false, 0
     pcall(function()
         local civ = reqscript('gui/civ-alert')
@@ -741,6 +779,9 @@ M["fort.vitals"] = function(args, ctx)
     end
 
     -- Persistent peak population and missing-citizen (death) tracking per fort.
+    -- The game keeps no readable list of who has gone, so remember the citizens seen
+    -- last time (in a file under run/, one entry per fort and world): anyone missing
+    -- now is reported as dead or departed.
     local state, key = {}, tostring(fort or '?') .. '|' .. tostring(world or '?')
     local st_ok, loaded = pcall(util.read_json, STATE_PATH)
     if st_ok and type(loaded) == 'table' then state = loaded end
@@ -763,6 +804,9 @@ M["fort.vitals"] = function(args, ctx)
     for _, wv in ipairs(type(fstate.waves) == 'table' and fstate.waves or {}) do
         if wv.tick <= now then waves[#waves + 1] = wv end
     end
+    -- New faces since last time: under a year old is a birth, anyone else arrived.
+    -- Migrants trickle in over some days, so entries close together are one wave.
+    -- Nothing is counted on the first call, when everyone would look new.
     local arrivals, births = 0, 0
     if next(old_known) then
         for _, u in ipairs(citizens) do
@@ -781,6 +825,8 @@ M["fort.vitals"] = function(args, ctx)
     end
     while #waves > 20 do table.remove(waves, 1) end
 
+    -- One row per season, updated on each call, so trends can be read later. Rows
+    -- ahead of the current date (left by a reloaded save) are dropped.
     local season_index = math.floor(now / SEASON_TICKS)
     local seasons, row = {}, nil
     for _, s in ipairs(type(fstate.seasons) == 'table' and fstate.seasons or {}) do

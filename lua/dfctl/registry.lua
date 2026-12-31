@@ -49,6 +49,8 @@ end
 -- Optional additional modules are added here as they are implemented.
 for _, name in ipairs({
     'dfctl.ops.world',
+    'dfctl.ops.memorial',
+    'dfctl.ops.justice',
     'dfctl.ops.units',
     'dfctl.ops.designate',
     'dfctl.ops.stockpile',

@@ -1,3 +1,5 @@
+-- The basics every session uses: status, pausing and timed pulses, saving,
+-- announcements, fort settings and the list of operations.
 local util = require('dfctl.util')
 
 local M = {}
@@ -231,6 +233,8 @@ local function normalize_ignore_notices(args)
     return out
 end
 
+-- Turn "job_gone:12,order_validated:3" into a function that is true once every
+-- condition holds; core.pulse polls it and pauses the game then.
 local function make_until_checker(spec)
     if type(spec) ~= 'string' or spec == '' then return nil, 'until must be a non-empty condition string' end
     local checks = {}
@@ -347,6 +351,11 @@ local function arm_pulse(gen, ticks, frames, seconds)
     return true
 end
 
+-- Let the game run for a bounded while, then pause it: the only way time passes.
+-- It stops at whichever comes first: the requested ticks (game time), the `until`
+-- condition, a new notice (when bail_on_notice), or a real-time watchdog, so a
+-- stalled or slow game can never be left running. The call returns at once; poll
+-- core.pulse_state to see it end.
 M["core.pulse"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -381,6 +390,8 @@ M["core.pulse"] = function(args, ctx)
     -- G_FPS_CAP=50, 60 frames is about 1.2 s; add a small margin.
     local frames = math.ceil(seconds * 60) + 2
 
+    -- A new pulse replaces one still running. The generation number lets timers left
+    -- over from an earlier pulse recognise that they are stale and do nothing.
     if pulse.active then
         cancel_timer(pulse.tick_id)
         cancel_timer(pulse.frame_id)
@@ -575,6 +586,11 @@ M["core.announcements"] = function(args, ctx)
     }
 end
 
+-- Dismiss notices. A notice lives in up to four places, and all must be cleared or
+-- the screen keeps showing it: the announcements list, the reports list, the ids
+-- inside each alert button (status.announcement_alert, one button per category) and
+-- the list of ids those buttons were raised for. An alert left with no ids still
+-- shows its button, so it is removed too.
 M["core.clear_announcements"] = function(args, ctx)
     if not dfhack.isWorldLoaded() then return nil, 'no world loaded' end
     local status = df.global.world.status
@@ -599,6 +615,9 @@ M["core.clear_announcements"] = function(args, ctx)
     if want_all == nil then return nil, 'all must be boolean' end
     local text = args.text and tostring(args.text):lower() or nil
     local dry = util.bool(args.dry_run, false)
+    -- echoing every cleared notice back once ran to a megabyte; counts are enough
+    local verbose = util.bool(args.verbose, false)
+    if verbose == nil then return nil, 'verbose must be boolean' end
     if dry == nil then return nil, 'dry_run must be boolean' end
     if not want_all and #ids == 0 and (not text or text == '') then
         return nil, 'specify ids=[...], text="substring", or all=true'
@@ -618,6 +637,7 @@ M["core.clear_announcements"] = function(args, ctx)
         end
         return false
     end
+    -- First find what matches, so a dry run can report it without changing anything.
     local matched, matched_ids = {}, {}
     local function scan(vec, source)
         if not vec then return end
@@ -697,12 +717,13 @@ M["core.clear_announcements"] = function(args, ctx)
             remaining = #ann + (reports and #reports or 0),
             remaining_announcements = #ann, remaining_reports = reports and #reports or 0,
             remaining_alert_ids = math.max(0, total_alert_ids - matched_alert_ids),
-            cleared = matched, dry_run = true,
+            cleared = (verbose or dry) and matched or nil, dry_run = true,
         }
     end
     local na, nr = 0, 0
     -- Clear the exact entries matched above (without re-matching text against
     -- unrelated entries after indices shift).
+    -- Erase from the end so that earlier indices stay valid.
     local ann_doomed, report_doomed = {}, {}
     for i = #ann - 1, 0, -1 do
         local a = ann[i]
@@ -772,7 +793,7 @@ M["core.clear_announcements"] = function(args, ctx)
         remaining_announcements = #ann,
         remaining_reports = reports and #reports or 0,
         remaining_alert_ids = remaining_alert_ids,
-        cleared = matched,
+        cleared = verbose and matched or nil,
         dry_run = false,
     }
 end
@@ -872,7 +893,7 @@ M._meta = {
     ["core.pulse_state"] = { read = true, description = "Current/last pulse state" },
     ["core.save"] = { read = false, description = "Request a DFHack quicksave, then auto-pause after the save window" },
     ["core.announcements"] = { read = true, description = "Player-visible notices: recent announcements plus the report log (which can retain older UI entries), with ids/sources/repeat counts; clear addressed items with core.clear_announcements", params = { "limit", "reports_limit" } },
-    ["core.clear_announcements"] = { read = false, description = "Clear addressed notices from BOTH announcements and reports by ids, text substring, or all=true (all=true clears both buffers completely; warns when combined with ids/text; dry_run supported; reports counts per source)", params = { "ids", "id", "text", "all", "dry_run" } },
+    ["core.clear_announcements"] = { read = false, description = "Clear addressed notices from BOTH announcements and reports by ids, text substring, or all=true (all=true clears both buffers completely; warns when combined with ids/text; dry_run supported; reports counts per source)", params = { "verbose=false", "ids", "id", "text", "all", "dry_run" } },
 }
 
 return M

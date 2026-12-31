@@ -1,3 +1,6 @@
+-- Squads, uniforms, ammunition and orders.
+-- A squad has ten positions; a position holds a historical figure (not a unit) and
+-- what that soldier should wear: a list of specs for each body slot.
 local util = require('dfctl.util')
 local utils = require('utils')
 local M = {}
@@ -510,6 +513,57 @@ M["military.set_ammo"] = function(args, ctx)
     return { squad_id = sid, ammo = ammo_list(list) }
 end
 
+-- A uniform slot names what it takes by material_class (a kind of material, from
+-- df.entity_material_category) or by mattype/matindex (one material); -1 is unset.
+-- The names below are what set_uniform takes; each maps to the class it writes and
+-- the material flag an item must have to fit it.
+local MATERIALS = {
+    wood = { class = 'Wood', flag = 'WOOD' },
+    leather = { class = 'Leather', flag = 'LEATHER' },
+    metal = { class = 'Armor', flag = 'IS_METAL' },
+    bone = { class = 'Bone', flag = 'BONE' },
+    shell = { class = 'Shell', flag = 'SHELL' },
+}
+local SHIELDS = { [df.item_type.SHIELD] = true }
+local ARMOR = { [df.item_type.ARMOR] = true, [df.item_type.HELM] = true, [df.item_type.GLOVES] = true,
+    [df.item_type.PANTS] = true, [df.item_type.SHOES] = true }
+
+-- Whether a dwarf would accept this item for this slot, as far as material goes.
+-- The game takes a mismatched assignment without a word, then cancels the pickup.
+local function material_fits(spec, item)
+    if spec.mattype >= 0 then
+        return item:getMaterial() == spec.mattype
+            and (spec.matindex < 0 or item:getMaterialIndex() == spec.matindex)
+    end
+    local class = spec.material_class >= 0 and df.entity_material_category[spec.material_class]
+    for name, m in pairs(MATERIALS) do
+        if m.class == class then
+            local mat = dfhack.matinfo.decode(item)
+            return mat ~= nil and mat.material.flags[m.flag] == true, name
+        end
+    end
+    return true   -- a class we don't judge
+end
+
+-- shield_material= and armor_material=, as { item types, class number } pairs.
+local function material_choices(args)
+    local out = {}
+    for _, choice in ipairs({ { 'shield_material', SHIELDS }, { 'armor_material', ARMOR } }) do
+        local value = args[choice[1]]
+        if value ~= nil then
+            local name = tostring(value):lower()
+            local class = name == 'any' and -1 or MATERIALS[name] and df.entity_material_category[MATERIALS[name].class]
+            if not class then return nil, choice[1] .. ' must be any, wood, leather, metal, bone or shell' end
+            out[#out + 1] = { types = choice[2], class = class }
+        end
+    end
+    return out
+end
+
+-- Give a squad a uniform from one of the fort's templates, or clear it, as the
+-- squad equipment screen does. A position's equipment.uniform has one list per body
+-- slot; each entry ("spec") names an item type, subtype and material, plus the ids
+-- of the actual items assigned to meet it.
 M["military.set_uniform"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -518,7 +572,9 @@ M["military.set_uniform"] = function(args, ctx)
     if not s then return nil, 'no fort squad with id ' .. sid end
     local clear, ce = util.bool_arg(args.clear, 'clear', false); if clear == nil then return nil, ce end
     local has_tmpl = args.template ~= nil or args.template_id ~= nil
-    if clear and has_tmpl then return nil, 'give clear=true or a template, not both' end
+    local choices, mce = material_choices(args)
+    if not choices then return nil, mce end
+    if clear and (has_tmpl or #choices > 0) then return nil, 'give clear=true or a template, not both' end
     if not clear and not has_tmpl then return nil, 'template or template_id is required (or clear=true)' end
     local ent = util.fort_entity()
     if not ent then return nil, 'cannot find fortress entity' end
@@ -540,6 +596,7 @@ M["military.set_uniform"] = function(args, ctx)
         local fig = pos.occupant >= 0 and df.historical_figure.find(pos.occupant)
         local u = fig and df.unit.find(fig.unit_id) or nil
         if u then occupied = occupied + 1 end
+        -- (a position's occupant is a historical figure id; the unit is found through it)
         positions[#positions + 1] = { pos = pos, unit = u }
     end
     if occupied == 0 then return nil, 'squad has no occupied positions' end
@@ -579,6 +636,11 @@ M["military.set_uniform"] = function(args, ctx)
                         sp.indiv_choice.melee = false
                         sp.indiv_choice.ranged = false
                     end
+                    for _, choice in ipairs(choices) do
+                        if choice.types[sp.item_type] then
+                            sp.material_class, sp.mattype, sp.matindex = choice.class, -1, -1
+                        end
+                    end
                     eq.uniform[k]:insert('#', sp)
                 end
             end
@@ -600,6 +662,9 @@ M["military.set_uniform"] = function(args, ctx)
     }
 end
 
+-- Assign one particular item to one soldier. It must fit a slot their uniform
+-- already has, and no item may be promised to two positions. The soldier then
+-- fetches and wears it on their own.
 M["military.equip"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -674,6 +739,13 @@ M["military.equip"] = function(args, ctx)
         if sp.item_type == itype then
             if sp.item_subtype < 0 or isub == sp.item_subtype then target = sp; break end
         end
+    end
+    local fits, wants = true, nil
+    if target then fits, wants = material_fits(target, item) end
+    if not fits then
+        local which = SHIELDS[itype] and 'shield_material' or ARMOR[itype] and 'armor_material'
+        return nil, ('item %d (%s) is not what the uniform asks for (%s)%s'):format(iid, desc, wants or 'another material',
+            which and ('; military.set_uniform with %s= changes that'):format(which) or '')
     end
     if slot == 6 and target and target.item_subtype < 0 then
         return nil, 'weapon uniform slot accepts any weapon; set a specific weapon with military.set_uniform weapon_subtype=... first'
@@ -798,7 +870,7 @@ M._meta = {
     ["military.unassign"] = { read = false, description = "Remove a unit from its squad", params = { "unit_id" } },
     ["military.assign_barracks"] = { read = false, description = "Assign a squad to a Barracks zone via DFHack updateRoomAssignments, with sleep/train/indiv_eq/squad_eq flags", params = { "squad_id", "building_id", "sleep=false", "train=true", "indiv_eq=false", "squad_eq=false", "zone_id" } },
     ["military.set_routine"] = { read = false, description = "Set a squad's active routine index: 0 Off Duty, 1 Staggered Training, 2 Constant Training, 3 Ready (aliases accepted)", params = { "squad_id", "routine" } },
-    ["military.set_uniform"] = { read = false, description = "Assign an entity uniform template to every occupied position of a squad (copying its per-slot specs and triggering equipment update), optionally locking the weapon slot to one weapon type by name or subtype; clear=true empties the squad uniform. Use military.equip to issue specific items.", params = { "squad_id", "template", "template_id", "weapon_subtype", "clear=false" } },
+    ["military.set_uniform"] = { read = false, description = "Assign an entity uniform template to every occupied position of a squad (copying its per-slot specs and triggering equipment update), optionally locking the weapon slot to one weapon type by name or subtype; clear=true empties the squad uniform. shield_material= and armor_material= (any, wood, leather, metal, bone, shell) override what the template asks for, e.g. wooden shields: lightest, and they block as well. Use military.equip to issue specific items.", params = { "squad_id", "template", "template_id", "weapon_subtype", "shield_material", "armor_material", "clear=false" } },
     ["military.equip"] = { read = false, description = "Assign a specific owned item to a squad member's uniform slot (player-equivalent uniform item assignment); validates the squad uniform spec, item type/subtype, and that the item is not forbidden/trader/in a job/held elsewhere. replace=true clears the slot's existing assigned items first (gear upgrade). Returns before/after assigned ids and removed ids.", params = { "unit_id", "item_id", "replace=false" } },
 }
 

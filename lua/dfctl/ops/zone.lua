@@ -1,3 +1,6 @@
+-- Zones and the locations (temple, tavern, guildhall, hospital, library) made from
+-- them. A zone is a kind of building with no material ("civzone"); a location is a
+-- separate record on the fort's site that lists the zones it occupies.
 local util = require('dfctl.util')
 local M = {}
 
@@ -183,6 +186,10 @@ local function unlink_guildhall(site, hall)
     end
 end
 
+-- Turn a zone into a location. There is no DFHack call for it, so this builds what
+-- the Locations screen would: a record of the right class, given an owner and a
+-- name, added to the site's buildings, with the zone and the record pointing at
+-- each other.
 local function attach_location(zone, loc_type, args)
     local spec = LOCATION_SPECS[loc_type]
     if not spec then
@@ -216,8 +223,10 @@ local function attach_location(zone, loc_type, args)
         end
         dedication = d.data.Location
     end
+    -- Locations are numbered per site.
     loc.id = site.next_building_id
     loc.site_id = site.id
+    -- A random two-part name from the language's word table, as the game names them.
     pcall(function()
         loc.pos.x, loc.pos.y = site.pos.x, site.pos.y
     end)
@@ -251,6 +260,7 @@ local function attach_location(zone, loc_type, args)
     end
     apply_flags(loc)
     if spec.configure then spec.configure(loc) end
+    -- The site keeps its own copy, so flags and settings are applied again to it.
     site.buildings:insert('#', loc)
     site.next_building_id = site.next_building_id + 1
     local stored = site.buildings[#site.buildings - 1]
@@ -264,6 +274,8 @@ local function attach_location(zone, loc_type, args)
     stored.contents.building_ids:insert('#', zone.id)
     zone.site_id = site.id
     zone.location_id = loc.id
+    -- The game keeps lists of zones by kind; re-filing the zone puts it on the
+    -- location's lists.
     zone:uncategorize()
     zone:categorize(true)
     if loc_type == 'guildhall' then link_guildhall(site, stored) end
@@ -304,6 +316,20 @@ local function find_zone(id)
     return nil
 end
 
+-- Whether a rectangle shares a tile with a zone. A zone need not fill its
+-- bounding box: one painted around another has holes, marked in its extents.
+local function tiles_overlap(zone, pos, width, height)
+    for x = math.max(pos.x, zone.x1), math.min(pos.x + width - 1, zone.x2) do
+        for y = math.max(pos.y, zone.y1), math.min(pos.y + height - 1, zone.y2) do
+            if dfhack.buildings.containsTile(zone, x, y) then return true end
+        end
+    end
+    return false
+end
+
+-- Paint a zone, as dragging one out on screen does. All arguments are checked
+-- first, so a refusal leaves nothing half made; `location` (implied for temples and
+-- libraries) then turns it into a place with its own record.
 M["zone.create"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -328,6 +354,19 @@ M["zone.create"] = function(args, ctx)
         if not dfhack.units.isCitizen(owner) then
             return nil, 'assigned_unit_id ' .. assigned .. ' is not a citizen'
         end
+    end
+    -- The game shares a tile's furniture and visitors badly between two zones:
+    -- a coffin, for one, goes to whichever tomb covered it first.
+    for _, other in ipairs(df.global.world.buildings.other.ACTIVITY_ZONE) do
+        if other.z == pos.z and tiles_overlap(other, pos, width, height) then
+            local kind = df.civzone_type[other.type]
+            return nil, ('this overlaps zone %d (%s): choose other tiles, or zone.remove id=%d first')
+                :format(other.id, kind, other.id)
+        end
+    end
+    -- a room is worth what lies inside its zone, so one tile makes a poor one
+    if width * height == 1 and (type_name == 'Office' or type_name == 'DiningHall' or type_name == 'Bedroom') then
+        ctx.warn(('a one-tile %s is worth very little: cover the whole room, furniture included'):format(type_name))
     end
     local shoot_from = nil
     if args.shoot_from ~= nil then
@@ -355,6 +394,7 @@ M["zone.create"] = function(args, ctx)
             return nil, 'guildhall location requires a valid profession (e.g. profession=Mason)'
         end
     end
+    -- `extents` marks which tiles of the bounding box belong to the zone: all of them here.
     local extents = util.make_extents(width, height)
     local fields = {
         assigned_unit_id = assigned or -1,
@@ -920,6 +960,118 @@ local function keep_promises(r, place)
     return kept > 0 or nil
 end
 
+-- The posts set from code: the profession each gives and the medical labors it
+-- switches on, as seen to change when the Locations screen made the appointment
+-- (each checked against an on-screen appointment). PERFORMER is not here: its
+-- profession (Dancer, Performer, ...) follows the dwarf's skills by a rule we do
+-- not know, so zone.assign_role_ui clicks it.
+local POSTS = {
+    TAVERN_KEEPER = { at = 'INN_TAVERN', profession = 'TAVERN_KEEPER' },
+    SCHOLAR = { at = 'LIBRARY', profession = 'SCHOLAR' },
+    SCRIBE = { at = 'LIBRARY', profession = 'SCRIBE' },
+    DOCTOR = { at = 'HOSPITAL', profession = 'DOCTOR', labors = { 'DIAGNOSE', 'SURGERY', 'BONE_SETTING' } },
+    DIAGNOSTICIAN = { at = 'HOSPITAL', profession = 'DIAGNOSER', labors = { 'DIAGNOSE' } },
+    SURGEON = { at = 'HOSPITAL', profession = 'SURGEON', labors = { 'SURGERY' } },
+    BONE_DOCTOR = { at = 'HOSPITAL', profession = 'BONE_SETTER', labors = { 'BONE_SETTING' } },
+}
+-- occupation types that are a post at a location (not mercenary or monster slayer)
+local LOCATION_POSTS = { PERFORMER = true }
+for name in pairs(POSTS) do LOCATION_POSTS[name] = true end
+
+local function set_labors(u, post, on)
+    for _, name in ipairs(post and post.labors or {}) do u.status.labors[df.unit_labor[name]] = on end
+end
+
+-- An occupation record is one seat at a location. The world, the location and
+-- (when filled) the unit all point at the same record.
+local function new_seat(place, kind)
+    local o = df.occupation:new()
+    o.id = df.global.occupation_next_id
+    df.global.occupation_next_id = o.id + 1
+    o.type, o.unit_id, o.histfig_id, o.group_id = kind, -1, -1, -1
+    o.location_id, o.site_id = place.id, df.global.plotinfo.site_id
+    df.global.world.occupations.all:insert('#', o)
+    place.occupations:insert('#', o)
+    return o
+end
+
+local function vacant_seat(place, kind)
+    for _, o in ipairs(place.occupations) do
+        if o.type == kind and o.unit_id == -1 then return o end
+    end
+end
+
+-- A dwarf holds one location post at a time; taking another empties the old seat.
+local function leave_posts(u)
+    for i = #u.occupations - 1, 0, -1 do
+        local o = u.occupations[i]
+        local role = df.occupation_type[o.type]
+        if LOCATION_POSTS[role] then
+            set_labors(u, POSTS[role], false)
+            o.unit_id, o.histfig_id = -1, -1
+            u.occupations:erase(i)
+        end
+    end
+end
+
+M['zone.assign_role'] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local id, e = util.integer(args.location, 'location', { min = 0 }); if not id then return nil, e end
+    local uid, ue = util.integer(args.unit_id, 'unit_id', { min = 0 }); if not uid then return nil, ue end
+    local role = tostring(args.role or ''):upper()
+    if role == 'PERFORMER' then
+        return nil, 'a performer is appointed on screen: zone.assign_role_ui location=N role=PERFORMER unit_id=N'
+    end
+    local post = POSTS[role]
+    if not post then return nil, 'role must be one of: ' .. table.concat(util.sorted_keys(POSTS), ', ') end
+    local place, pe = find_location(id); if not place then return nil, pe end
+    local name = util.english(place:getName())
+    if df.abstract_building_type[place:getType()] ~= post.at then
+        return nil, ('%s has no %s post: that belongs to a %s'):format(name, role, post.at)
+    end
+    local u = util.unit_by_id(uid)
+    local hf = u and df.historical_figure.find(u.hist_figure_id)
+    if not (u and hf and dfhack.units.isCitizen(u) and dfhack.units.isAlive(u) and dfhack.units.isAdult(u)) then
+        return nil, 'unit ' .. uid .. ' is not a living adult citizen'
+    end
+    -- the screen offers no hospital posts before then
+    if post.at == 'HOSPITAL' and not dfhack.units.getUnitByNobleRole('chief_medical_dwarf') then
+        return nil, 'hospital posts need a chief medical dwarf first: nobles.assign position=CHIEF_MEDICAL_DWARF'
+    end
+    local kind = df.occupation_type[role]
+    local out = { location = name, role = role, unit_id = uid, name = util.unit_name(u) }
+    for _, o in ipairs(u.occupations) do
+        if o.location_id == place.id and o.site_id == df.global.plotinfo.site_id and o.type == kind then
+            out.already = true
+            return out
+        end
+    end
+    leave_posts(u)
+    local seat_record = vacant_seat(place, kind) or new_seat(place, kind)
+    seat_record.unit_id, seat_record.histfig_id = u.id, hf.id
+    u.occupations:insert('#', seat_record)
+    -- the screen always leaves one empty seat of the kind for the next appointment
+    if not vacant_seat(place, kind) then new_seat(place, kind) end
+    set_labors(u, post, true)
+    local job, old = df.profession[post.profession], u.profession
+    u.profession = job
+    df.global.world.history.events:insert('#', {
+        new = df.history_event_change_hf_jobst,
+        id = df.global.hist_event_next_id,
+        year = df.global.cur_year,
+        seconds = df.global.cur_year_tick,
+        hfid = hf.id,
+        new_job = job,
+        old_job = old,
+        site = df.global.plotinfo.site_id,
+        region = -1,
+        layer = -1,
+    })
+    df.global.hist_event_next_id = df.global.hist_event_next_id + 1
+    return out
+end
+
 M['zone.assign_priest'] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -1023,11 +1175,12 @@ M['zone.link_guildhalls'] = function(args, ctx)
 end
 
 M._meta = {
+    ['zone.assign_role'] = { read = false, description = "Appoint a citizen to a location's post: TAVERN_KEEPER, SCHOLAR, SCRIBE, DOCTOR, DIAGNOSTICIAN, SURGEON or BONE_DOCTOR (performers: zone.assign_role_ui)", params = { "location", "role", "unit_id" } },
     ['zone.link_guildhalls'] = { read = false, description = "Record each existing guildhall with its guild, for a guild that keeps petitioning for a hall the fort already has", params = {} },
     ['zone.assign_priest'] = { read = false, description = "Give a temple's religion its priest (or post=high_priest): recognizes the priesthood if needed (temple worth 2000, 10 worshippers) and appoints an adult follower; replace=true removes the holder", params = { "location", "unit_id", "post", "replace" } },
     ['zone.religions'] = { read = true, description = 'Religions and gods citizens follow, for zone.create type=Temple religion=ID or deity=ID', params = {} },
     ['zone.high_priest_ui'] = { read = false, description = 'Checks for zone.recognize_high_priest_ui, which presses the temple complex button (location=ID)', params = { 'location', 'select' } },
-    ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role_ui, zone.assign_priest); a temple to a religion also shows its priesthood', params = {} },
+    ['zone.locations'] = { read = true, description = 'Temples, guildhalls, taverns, libraries and hospitals with their value, as the Locations screen shows, and who holds their posts (zone.assign_role, zone.assign_priest); a temple to a religion also shows its priesthood', params = {} },
     ["zone.create"] = { read = false, description = "Create a civzone (MeetingHall, Pen, Bedroom, Office, DiningHall, Dormitory, Barracks, Tomb, Library, Temple, ...). Temple and Library zones auto-attach a no-deity/location abstract building; optional location=tavern|library|temple|hospital|guildhall attaches another location type (guildhall needs profession=...; temple petition=ID dedicates it as that petition asks)", params = { "shoot_from", "type", "x", "y", "z", "width", "height", "name", "assigned_unit_id", "location", "profession", "petition", "religion", "deity", "class", "configure", "details", "needs_profession" } },
     ["zone.list"] = { read = true, description = "List civzones" },
     ["zone.assign_unit"] = { read = false, description = "Assign a unit to a zone (bedroom/office)", params = { "id", "unit_id" } },

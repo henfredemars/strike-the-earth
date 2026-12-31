@@ -118,6 +118,20 @@ def unfinished_wait_goes_on_but_skips_defence():
     assert t.waits == 2
 
 
+def new_warning_stops_time_but_not_the_steps_that_answer_it():
+    class Warns(Fake):
+        def run(self, days, job=None, target=None):
+            self.waits += 1
+            raise turn.Stop("new warning: no crop set for spring")
+
+    lines = ["wait days=4", "build.farm_set_crop id=7", "build.pull_lever id=3", "wait days=1", "designate.trees"]
+    t = Warns()
+    with contextlib.redirect_stdout(io.StringIO()):
+        problem, left = t.play(lines, days=1)
+    assert "new warning" in str(problem) and t.waits == 1 and t.ran == ["build.farm_set_crop"], (problem, t.ran)
+    assert left == [lines[0]] + lines[2:], left
+
+
 def notice_stops_everything():
     lines = ["wait days=1", "designate.trees count=5"]
     t, problem, left = play(lines, notice=True)

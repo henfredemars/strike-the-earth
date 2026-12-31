@@ -121,6 +121,16 @@ M["petitions.select_ui"] = function(args, ctx)
     return nil, 'petition ' .. id .. ' is not on the screen (see petitions.list)'
 end
 
+-- For the turn report, so a petition can be answered without listing them first.
+function M._pending()
+    local out = {}
+    for _, id in ipairs(df.global.plotinfo.petitions) do
+        local a = df.agreement.find(id)
+        if a then out[#out + 1] = brief(a) end
+    end
+    return out
+end
+
 M._meta = {
     ["petitions.list"] = { read = true, description = "Petitions waiting for an answer, and temples or guildhalls promised, each with what is still missing. Answer with petitions.answer_ui id=N answer=approve|deny", params = {} },
     ["petitions.select_ui"] = { read = false, description = "Pick a petition on the open petitions screen (petitions.answer_ui does this and then presses the button)", params = { "id" } },

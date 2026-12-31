@@ -29,6 +29,9 @@ local function craft_special_defs(b)
     return {}
 end
 
+-- DFHack's recipe list has nothing for the clothier's shop, so its menu is spelled
+-- out here: every garment in each of cloth, silk and yarn. The subtype numbers are
+-- the game's item subtypes for vanilla clothing.
 local function clothier_defs(b)
     if b:getType() ~= df.building_type.Workshop
         or b:getSubtype() ~= df.workshop_type.Clothiers then
@@ -505,6 +508,17 @@ local function is_sand_bag(item)
     return false
 end
 
+-- Would this item satisfy one material slot of a job? A job asks for materials with
+-- a "job item" (ji): an item type or vector, subtype, material, and sets of flags
+-- such as bone, empty or edged. f is that filter copied into plain Lua tables.
+--
+-- DFHack has matchers for this (dfhack.job.isSuitableItem/Material), but in this
+-- version they misjudge or skip several flags, so the checks go:
+--   1. demands the matcher can't judge without a job (sand, body parts, milk)
+--   2. type, subtype and material
+--   3. contents (empty, food storage) and tool uses
+--   4. material flags, read from the item's own material
+--   5. anything left is passed to DFHack's material matcher
 local function item_matches_filter(item, f, ji)
     if item.flags.forbid or item.flags.dump or item.flags.in_job then return false end
     local itype = item:getType()
@@ -525,6 +539,8 @@ local function item_matches_filter(item, f, ji)
         end
         return tname == 'ROUGH' and m.inorganic ~= nil and m.inorganic.id == 'CRYSTAL_ROCK'
     end
+    -- A job item names either an item type, or a "vector" (a list the game keeps of
+    -- one kind of item, e.g. all wood); map the common vectors back to types.
     if f.item_type and f.item_type >= 0 then
         if itype ~= f.item_type then return false end
     elseif f.vector_id and f.vector_id ~= 0 then
@@ -577,6 +593,7 @@ local function item_matches_filter(item, f, ji)
     -- boulders for "hard" boulders. Prefer isSuitableMaterial with the item's
     -- real material and handle a few flags DFHack 53.18-r1 either gets wrong
     -- for this version (plant on wood) or ignores (edged, wood, stone, ...).
+    -- mt/mi are a material type and index; decoding them gives the material and its flags.
     local decoded = nil
     if mt ~= nil then
         local okmi, d = pcall(dfhack.matinfo.decode, mt, mi)
@@ -593,6 +610,7 @@ local function item_matches_filter(item, f, ji)
         end)
         if not (okp and (is_plant or mflag('WOOD') or mflag('STRUCTURAL_PLANT_MAT'))) then return false end
     end
+    -- Filter flag on the left, the material flag the item must have on the right.
     for _, pair in ipairs({
         { 'silk', 'SILK' }, { 'yarn', 'YARN' }, { 'leather', 'LEATHER' },
         { 'bone', 'BONE' }, { 'shell', 'SHELL' }, { 'horn', 'HORN' },
@@ -623,6 +641,9 @@ local function item_matches_filter(item, f, ji)
     if filter_flag(f, 'on_ground') and not item.flags.on_ground then return false end
     if filter_flag(f, 'non_artifact') and item.flags.artifact then return false end
     if filter_flag(f, 'crafted_artifact') and not item.flags.artifact then return false end
+    -- Turn off the flags already verified, so DFHack's matcher judges only the rest.
+    -- ji belongs to the job or reaction template and is scanned against many items,
+    -- so every flag changed here must be put back.
     if ji then
         -- Clear the flags we verified above so DFHack's matcher (which has
         -- version quirks for plant/edged) only sees the remaining flags.
@@ -793,6 +814,10 @@ local function set_menu_material(job, b)
     end
 end
 
+-- Queue one task in a workshop or furnace, as picking it from the building's menu
+-- does: a job, its type-specific fields, one job item per material it needs, then
+-- attached to the building. A workshop holds at most ten. Anything that fails
+-- removes the half-made job.
 local function add_job_from_def(b, def)
     if #b.jobs >= 10 then return nil, 'workshop queue is full (10 jobs)' end
     local job = dfhack.job.createLinked()
@@ -809,6 +834,8 @@ local function add_job_from_def(b, def)
                 end
             end
         end
+        -- Reagents that only come inside a container (e.g. lye in a bucket) are not
+        -- separate job items.
         local raw_reaction = find_raw_reaction(def.job_fields.reaction_name)
         local contained = contained_reagent_indices(raw_reaction)
         for _, f in ipairs(def.items or {}) do

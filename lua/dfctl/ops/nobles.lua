@@ -137,6 +137,11 @@ M["nobles.list"] = function(args, ctx)
     return { entity_id = e.id, count = #out, assignments = out }
 end
 
+-- Appoint a citizen, doing by hand what the Nobles screen does. A post has two
+-- parts: a "position" (the kind, e.g. BROKER, defined by the fort's entity) and an
+-- "assignment" (one seat of that kind, held by a historical figure, not a unit).
+-- Appointing means: find or make a seat, put the figure in it, link the figure back
+-- to the seat, record the history event, and have the game re-evaluate the posts.
 M["nobles.assign"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -157,6 +162,8 @@ M["nobles.assign"] = function(args, ctx)
     if not u then return nil, 'no unit with id ' .. uid end
     if not dfhack.units.isCitizen(u) then return nil, 'unit is not a citizen' end
     if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
+    -- Seats are held by historical figures; a unit's figure is reached through its
+    -- "nemesis" record.
     local nok, nem = pcall(dfhack.units.getNemesis, u)
     if not nok or not nem or not nem.figure then
         return nil, 'unit has no historical figure record (cannot hold a noble position)'
@@ -175,6 +182,7 @@ M["nobles.assign"] = function(args, ctx)
             break
         end
     end
+    -- def.number is how many may hold the post; negative means any number.
     if not a then a = find_vacant(e, def) end
     local created = false
     if not a then
@@ -269,6 +277,8 @@ M["nobles.assign"] = function(args, ctx)
     }
 end
 
+-- Why work orders are not being approved: is there a manager, can they be reached,
+-- and do they have the office they work from.
 M["nobles.manager_status"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end

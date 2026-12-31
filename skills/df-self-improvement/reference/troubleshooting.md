@@ -142,22 +142,33 @@ a visitor. Act while they are still on the map:
 - Appoint a sheriff if there is none (`nobles.assign position=SHERIFF`); without one
   nobody is investigated or punished. At 50 dwarves with a mayor the post becomes
   captain of the guard.
-- On the justice screen (`j`) the case offers **interrogate** and **convict**.
-  **Convict only when you are confident who did it**: interrogate first, and leave
-  the case open rather than guess. Interrogating does no harm beyond lost time, so
-  question the carrier, the suspect visitor and, with any case open, other new
-  arrivals: that is how a plot and its leader come out. A visitor may flee before
-  punishment.
+- The sheriff (later captain of the guard) does the interrogating, and success turns on
+  their social skills against the suspect's: appoint someone who can **intimidate and
+  persuade**, and judge intent (`units.profile` shows skills).
+- Then work the case. **Interrogating does no harm** beyond lost time, so question the
+  carrier, the suspect visitor and, with any case unsolved, other new arrivals: that is
+  how a plot and its leader come out.
+- **Convict only when you are confident who did it**, and leave the case unsolved rather
+  than guess: it cannot be undone. A visitor may flee before punishment.
+
+```sh
+bin/dfctl justice.cases                              # what is known, and who the sheriff is
+bin/dfctl justice.interrogate case=N unit_id=UNIT    # held over the following days
+bin/dfctl justice.reports                            # what was learned
+bin/dfctl justice.convict_ui case=N unit_id=UNIT
+```
+
 - Punishment can kill: a jail (a Dungeon zone with cages or chains) avoids a
   beating, and a weak sheriff hits less hard. Put a metal helm on anyone to be beaten.
-
-There are no `dfctl` commands for the justice screen yet: it has to be driven
-through the screen (`ui.text`, `bin/df-click-label`), which is untested.
 
 ### A jail
 
 Without one, every sentence becomes a beating. A few places are enough (the guard
 asks for about one per ten dwarves).
+
+Put it somewhere dreary and easily forgotten: a bare, deep corner off the busy routes,
+unsmoothed and unadorned. A jail is not a place others should pass through or linger in.
+Guards and feeders still have to be able to walk there.
 
 1. **Make the restraints:** ropes (`Make cloth rope` at a Clothiers, or a silk or
    yarn one), metal chains, or cages (`workshop.list_jobs` shows what a workshop

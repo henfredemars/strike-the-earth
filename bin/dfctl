@@ -76,7 +76,8 @@ def render(value) -> str:
 # Operations that accept where/fields/count_by, with the largest limit each takes.
 # All are read-only, so a bad query can never hide that something was changed.
 QUERYABLE = {
-    "items.list": 5000, "jobs.list": 2000, "units.list": 2000, "build.list": 1000,
+    "items.list": 100000,   # where= filters what is fetched, so fetch them all
+    "jobs.list": 2000, "units.list": 2000, "build.list": 1000,
     "core.announcements": 1000, "zone.list": None, "stockpile.list": None,
     "stockpile.contents": None, "workorder.list": None, "workshop.list_jobs": None,
     "designate.list": None, "military.squads": None, "units.work_details": None,
@@ -461,6 +462,50 @@ class Ui:
             self.settle()
 
 
+def choose_trade(rows: list, buy, pay, elves: bool) -> tuple:
+    """Their goods of the wanted types, first type first, and ours to pay with.
+
+    Takes what our goods can cover at `pay` times the price, and offers the most
+    valuable of ours first, so that few items change hands."""
+    kinds = [str(k).upper() for k in (buy if isinstance(buy, list) else str(buy).split(","))]
+    try:
+        pay = float(pay)
+    except (TypeError, ValueError):
+        raise RuntimeError("pay must be a number, e.g. 1.5") from None
+    if not 1 <= pay <= 5:
+        raise RuntimeError("pay must be between 1 and 5: our value for each of theirs")
+    ours = sorted((r for r in rows if r["side"] == "ours" and not (elves and r.get("wooden"))),
+                  key=lambda r: -r["value"])
+    funds = sum(r["value"] for r in ours)
+    take, cost, left = [], 0, {}
+    for kind in kinds:
+        theirs = [r for r in rows if r["side"] == "theirs" and r["type"] == kind
+                  and not (elves and r.get("wooden"))]
+        for row in sorted(theirs, key=lambda r: r["value"]):
+            if (cost + row["value"]) * pay <= funds:
+                take.append(row["id"])
+                cost += row["value"]
+            else:
+                left[kind] = left.get(kind, 0) + 1
+    if not take:
+        raise RuntimeError(f"nothing to buy: they have no {', '.join(kinds)} that our goods (worth {funds}) "
+                           "can pay for; trade.list side=theirs shows what they have")
+    give, offered = [], 0
+    for row in ours:
+        if offered >= cost * pay:
+            break
+        give.append(row["id"])
+        offered += row["value"]
+    counts: dict = {}
+    for row in rows:
+        if row["id"] in take:
+            counts[row["type"]] = counts.get(row["type"], 0) + 1
+    summary = {"buying": counts, "cost": cost, "offering": offered, "items_offered": len(give)}
+    if left:
+        summary["could_not_afford"] = left
+    return give, take, summary
+
+
 def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
     """Press the depot and trade screen buttons, as a player would with the mouse."""
     data = ui.data
@@ -535,6 +580,15 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
 
     accept = args.get("accept") is True
     give, take = args.get("give") or [], args.get("take") or []
+    bought = None
+    if args.get("buy") is not None:
+        if give or take or accept:
+            raise RuntimeError("buy= picks the goods itself: leave out give, take and accept")
+        listed = data("trade.list", {"limit": 2000})
+        give, take, bought = choose_trade(listed["items"], args["buy"], args.get("pay", 1.5),
+                                          listed.get("trader") == "ELF")
+        if args.get("dry_run") is True:
+            return {"ok": True, "data": {**bought, "dry_run": True, "give": give, "take": take}}
     if not accept and (not give or not take):
         raise RuntimeError("give=[our item ids] and take=[their item ids] are both required, "
                            "or accept=true to take a counter-offer")
@@ -556,6 +610,7 @@ def run_trade_macro(ui: Ui, op: str, args: dict) -> dict:
         picked = {"accepted_counter_offer": True}
     else:
         picked = data("trade.select_ui", {"give": give, "take": take})
+        picked.update(bought or {})
 
     ui.press("Accept Counteroffer" if accept else "Trade", row_with="Offer as gift", boundary=word)
     answer_box("Yes, proceed")
@@ -819,6 +874,8 @@ def run_role_macro(ui: Ui, op: str, args: dict) -> dict:
     data = ui.data
 
     role = str(args.get("role") or "").upper()
+    if role != "PERFORMER":
+        return {"ok": False, "error": "only PERFORMER is appointed on screen; other posts: zone.assign_role"}
     locations = data("zone.locations")["locations"]
     place = next((p for p in locations if p["id"] == args.get("location")), None)
     if not place:
@@ -867,8 +924,120 @@ def run_rooms_macro(ui: Ui, op: str, args: dict) -> dict:
     return {"ok": True, "data": ui.data("nobles.room_sheet_read_ui")}
 
 
-# operations that are a run of clicks on the game's own screen
+# a case in the justice screen's left-hand list: its title, boxed (doubled lines when selected)
+CASE_ROW = re.compile("\u2502 ([\u2551\u2502]) ([^\u2551\u2502\u2500]+?) *\\1")
+
+
+def run_justice_macro(ui: Ui, op: str, args: dict) -> dict:
+    """Convict someone on the justice screen. The click also writes history,
+    which is why this one is not done from code. It cannot be undone."""
+    data = ui.data
+
+    def clear_help() -> None:   # first-visit boxes cover each tab until dismissed
+        if ui.find("\u2502 Okay"):
+            ui.press("\u2502 Okay", offset=5)
+
+    def tab(label: str) -> list:
+        ui.press(label)
+        clear_help()
+        return [(m.start(2), y) for y, line in enumerate(ui.lines()) for m in [CASE_ROW.search(line)] if m]
+
+    def scroll(key: str, name: str) -> bool:
+        """Page through the list of people until the name shows or nothing moves."""
+        seen = None
+        for _ in range(80):
+            lines = ui.lines()
+            if any(f"{name}," in line for line in lines):
+                return True
+            if lines == seen:
+                return False
+            seen = lines
+            data("ui.press", {"key": key})
+        return False
+
+    try:
+        target = data("justice.conviction_target", {"case": args.get("case"), "unit_id": args.get("unit_id")})
+        ui.require_map()
+        data("ui.press", {"key": "D_JUSTICE"})
+        clear_help()
+        # the screen does not say which case is which, but lists them by age:
+        # the cold ones (older) under one tab, the open ones under the other
+        cold, open_ = tab("Cold cases"), tab("Open cases")
+        if len(cold) + len(open_) != target["unsolved"]:
+            raise RuntimeError(f"expected {target['unsolved']} unsolved cases on the screen, found "
+                               f"{len(cold) + len(open_)}; convict in the browser view")
+        index = target["index"]
+        rows = tab("Cold cases") if index < len(cold) else open_
+        data("ui.click", dict(zip("xy", rows[index if index < len(cold) else index - len(cold)])))
+        clear_help()
+        ui.press("\u2502Convict\u2502", offset=2)
+        clear_help()
+        name = target["name"]
+        if not (scroll("CONTEXT_SCROLL_PAGEDOWN", name) or scroll("CONTEXT_SCROLL_PAGEUP", name)):
+            raise RuntimeError(f"{name} is not in the list on the screen")
+        ui.press(f"{name},")
+        verdict = lambda: next(c for c in data("justice.cases")["cases"] if c["case"] == int(args["case"]))
+        if not ui.until(lambda: verdict()["status"] == "closed"):
+            raise RuntimeError(f"clicked {name}, but case {args['case']} is still unsolved; see justice.cases")
+        result = {"ok": True, "data": {**verdict(), "convicted": name}}
+        ui.to_map()
+        return result
+    except RuntimeError as exc:
+        try:
+            ui.to_map()
+        except RuntimeError:
+            pass
+        return {"ok": False, "error": str(exc)}
+
+
+# Operations that are a run of clicks on the game's own screen. They are here, not
+# in lua/, because the game has to redraw between clicks. The screen is a fallback
+# (AGENTS.md, "Building tools"): each entry says why code will not do, and how sure
+# we are. Lua operations ending in _ui (trade.select_ui, petitions.select_ui,
+# diplomacy.scroll_ui, nobles.room_sheet_ui and room_sheet_read_ui,
+# zone.high_priest_ui) are only the in-code halves of these, preparing or reading
+# the screen around the clicks.
+#
+# justice.convict_ui
+#   The Convict click closes the case, names the accused and adds a conviction to
+#   world history, and the game takes punishment from there. Writing only the
+#   fields we have seen change would leave whatever else it does undone, and a
+#   conviction cannot be taken back.
+# petitions.answer_ui
+#   On a test residency petition, Approve removed the request, cleared a flag on the
+#   agreement and added a history event. Other kinds of petition were not compared
+#   and may do more (docs/DFHACK.md, "Petitions").
+# trade.open_ui
+#   The goods on both sides, their prices and the merchant's state are set up by the
+#   game when it opens the screen. No DFHack call that does the same was found.
+#   Calling the broker, which comes first, is done in code (trade.call_broker).
+# trade.offer_ui
+#   Whether the merchant accepts, counters or takes offence is decided by the game
+#   when Trade is pressed, and is not exposed to call. Ticking the goods is done in
+#   code (trade.select_ui); only the buttons are clicked.
+# trade.close_ui
+#   It only undoes trade.open_ui: what is open is interface state, and leaving with
+#   goods ticked raises an "are you sure?" box that has to be answered.
+# nobles.rooms_ui
+#   How good each room is, and how good it must be, are worked out by the game while
+#   it draws the Rooms tab (view_sheets.curroom and reqroom). No stored value or
+#   call giving them outside the screen was found.
+# zone.assign_role_ui (performers only; other posts are zone.assign_role)
+#   The game picks the performer's profession (Dancer, Performer, ...) from their
+#   skills, by a rule we have not worked out.
+# zone.recognize_high_priest_ui
+#   The game invents the office and its title when the button is pressed.
+# diplomacy.meet_ui, diplomacy.offer_ui, diplomacy.finish_ui
+#   The meeting is a script the game runs, one box at a time. Opening it, answering
+#   the offer of a barony and ending it each move the script on, with effects
+#   (the title, the requests being sent) that writing fields would skip. The
+#   requests themselves are written in code (diplomacy.request).
+# diplomacy.elevate_ui
+#   Picking who is ennobled is a step of that same script; the game grants the
+#   title and announces it weeks later. The list is scrolled in code
+#   (diplomacy.scroll_ui).
 MACROS = {
+    "justice.convict_ui": run_justice_macro,
     "trade.open_ui": run_trade_macro,
     "trade.offer_ui": run_trade_macro,
     "trade.close_ui": run_trade_macro,

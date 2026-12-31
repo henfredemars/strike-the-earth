@@ -1,3 +1,5 @@
+-- Shared helpers: argument checks, names, reachability, what the player can see,
+-- and the few pieces of state kept in files between calls.
 local M = {}
 
 M.json = require('json')
@@ -283,6 +285,8 @@ end
 -- Can a citizen reach `target` (or a tile adjacent to it) on foot?
 -- Returns true[, access_pos] or false[, reason]. `target` may be a solid wall,
 -- tree, or shrub; adjacent walkable tiles are tried.
+-- Could a dwarf walk to this tile, or to one beside it? (Work on a wall is done
+-- from next to it.) Without `start`, any citizen's position will do.
 function M.reachable_from_fort(target, start)
     if not dfhack.isMapLoaded() then return false, 'no map loaded' end
     local starts
@@ -354,6 +358,8 @@ local function muddy(x, y, z)
 end
 
 -- The plant flag a tile answers to, or nil if nothing can be planted on it.
+-- Which crop-growing zone a tile counts as, or nil if nothing grows there: it needs
+-- soil, grass or mud; underground is one zone, and above ground it is the biome's.
 local function farm_flag(x, y, z)
     local tt = dfhack.maps.getTileType(x, y, z)
     if not tt then return nil end
@@ -727,7 +733,10 @@ function M.strange_moods()
                         and 1 or d.quantity
                     local got = have[i] or 0
                     if got < want and not row.working then
-                        row.waiting_for[#row.waiting_for + 1] = { item = demand_name(d), count = want - got }
+                        -- whether the fort has it, or a caravan does, decides what to do next
+                        local found, c = pcall(require('dfctl.ops.jobs')._candidates, d)
+                        row.waiting_for[#row.waiting_for + 1] = { item = demand_name(d), count = want - got,
+                            usable = found and c.usable or nil, on_caravan = found and c.trader > 0 and c.trader or nil }
                     end
                 end
             end

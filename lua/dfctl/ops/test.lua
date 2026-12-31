@@ -57,6 +57,16 @@ M["test.create_item"] = function(args, ctx)
     }
 end
 
+-- Give an animal an owner (or take it away with owner=-1), to test what is refused for pets.
+M["test.set_pet"] = function(args, ctx)
+    local ok, err = requires_test(ctx)
+    if not ok then return nil, err end
+    local u = df.unit.find(tonumber(args.id) or -1)
+    if not u then return nil, 'no unit with id ' .. tostring(args.id) end
+    u.relationship_ids.PetOwner = tonumber(args.owner) or -1
+    return { test_only = true, id = u.id, owner = u.relationship_ids.PetOwner }
+end
+
 M["test.move_item"] = function(args, ctx)
     local ok, err = requires_test(ctx)
     if not ok then return nil, err end
@@ -280,6 +290,7 @@ M._meta = {
     ["test.create_petition"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a pending petition: kind=residency (default), temple or guildhall", params = { "kind" } },
     ["test.create_mandate"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: add a mandate to make two doors", params = {} },
     ["test.set_health"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: mark a unit as needing diagnosis", params = { "id", "needs_diagnosis" } },
+    ["test.set_pet"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: give an animal an owner, or owner=-1 to free it", params = { "id", "owner" } },
     ["test.set_artifact"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: flag an item as an artifact, or not", params = { "id", "artifact" } },
     ["test.announce"] = { read = false, test_only = true, player_equivalent = false, description = "TEST ONLY: emit a notice/report to test notice-bail behavior", params = { "text" } },
 }

@@ -239,13 +239,25 @@ local function caged_animal(it)
         uses = util.animal_uses(u) }
 end
 
+-- The merchants' race, e.g. "ELF"; elves will not take anything made of wood.
+local function trader_race(t)
+    local civ = t.civ
+    local raw = civ and civ.race >= 0 and df.global.world.raws.creatures.all[civ.race]
+    return raw and raw.creature_id or nil
+end
+
+local function wooden(item)
+    local mat = dfhack.matinfo.decode(item)
+    return mat ~= nil and mat.material.flags.WOOD == true or nil
+end
+
 local function entries(t, side)
     local rows = {}
     for i, it in ipairs(t.good[side]) do
         local value, text = shown_value(it, t.mer)
         rows[#rows + 1] = { side = side == 0 and 'theirs' or 'ours', id = it.id, name = describe(it),
             type = util.type_name(it), animal = caged_animal(it), value = value, shown = text, weight = weight(it),
-            selected = t.goodflag[side][i].selected }
+            selected = t.goodflag[side][i].selected, wooden = wooden(it) }
     end
     return rows
 end
@@ -278,7 +290,7 @@ M["trade.list"] = function(args, ctx)
     if #rows > #out then
         ctx.warn(('only %d of %d rows shown: narrow with side= or type=, or raise limit='):format(#out, #rows))
     end
-    return { count = #rows, returned = #out, items = out, counter_offer = counter,
+    return { count = #rows, returned = #out, items = out, counter_offer = counter, trader = trader_race(t),
         counter_pending = t.counter_offer or nil }
 end
 
