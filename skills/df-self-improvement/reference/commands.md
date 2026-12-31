@@ -398,9 +398,25 @@ With `bin/df-fixtures on`, a waiting meeting or a guildhall request is saved to
 `test-fixture-saves/` for the tests (a few at most); expect a short pause.
 Never load one over the real fort.
 
-Requests can only be set while the request page is open. There is no command
-for the rare meetings where you choose a land holder (a baron and up);
-`diplomacy.meet_ui` says so, and the choice is made in the browser view.
+**Becoming a barony** (the liaison offers it) brings more trade wagons, and a noble or two
+who will want fine rooms and issue mandates. Choose a baron whose preferences are few and
+cheap to meet, or who has none. Good: likes wooden things, on a forest map. Bad: likes
+anvils (a fort needs few, and they cost bars better used elsewhere). Worst: likes things
+the fort cannot make or get at all.
+The best baron wants for nothing, is compassionate and cares about others, is highly
+socially aware and stays happy. Avoid anyone prone to depression, and soldiers.
+**Never put any noble in the military**, barons included.
+
+```sh
+bin/dfctl diplomacy.offer_ui answer=accept      # or decline, once meet_ui reports an offer
+bin/dfctl diplomacy.candidates                  # who could be chosen, the least demanding first
+bin/dfctl diplomacy.elevate_ui unit_id=N        # then requests and finish_ui as usual
+```
+
+The title is announced some weeks later; `nobles.list` then shows the baron, whose rooms
+`nobles.demands` lists with the other nobles'.
+
+Requests can only be set while the request page is open.
 
 ## Nobles, petitions and room value
 

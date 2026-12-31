@@ -267,10 +267,84 @@ M["diplomacy.status"] = function(args, ctx)
         out.other_items = other > 0 and other or nil
     end
     if out.choosing_land_holder then
-        out.next_step = 'no command for choosing a land holder yet: choose in the browser view'
+        out.next_step = 'diplomacy.candidates, then diplomacy.elevate_ui unit_id=N'
     elseif out.waiting then out.next_step = 'diplomacy.meet_ui'
     elseif r then out.next_step = 'diplomacy.items, diplomacy.request, then diplomacy.finish_ui' end
     return out
+end
+
+local TRAITS = { 'DEPRESSION_PROPENSITY', 'CHEER_PROPENSITY', 'ALTRUISM' }
+local ATTRIBUTES = { 'EMPATHY', 'SOCIAL_AWARENESS' }
+
+-- What the screen's list and each dwarf's own pages show about who could be chosen.
+M["diplomacy.candidates"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local d = screen()
+    if not (d.open and d.selecting_land_holder_position) then
+        return nil, 'no land holder is being chosen (diplomacy.offer_ui answer=accept first)'
+    end
+    local thing = require('dfctl.ops.nobles')._thing
+    local rows = {}
+    for i, hfid in ipairs(d.land_holder_avail_hfid) do
+        local hf = df.historical_figure.find(hfid)
+        local u = hf and df.unit.find(hf.unit_id)
+        local soul = u and u.status.current_soul
+        if soul then
+            local row = { unit_id = u.id, name = util.unit_name(u), profession = dfhack.units.getProfessionName(u),
+                index = i, stress = soul.personality.stress,
+                in_squad = u.military.squad_id ~= -1 or nil, likes_items = {}, likes_materials = {} }
+            for _, pr in ipairs(soul.preferences) do
+                local kind = df.unitpref_type[pr.type]
+                if kind == 'LikeItem' then
+                    row.likes_items[#row.likes_items + 1] = thing(pr.item_type, pr.item_subtype, -1, -1)
+                elseif kind == 'LikeMaterial' then
+                    row.likes_materials[#row.likes_materials + 1] = thing(-1, -1, pr.mattype, pr.matindex)
+                end
+            end
+            for _, t in ipairs(TRAITS) do row[t:lower()] = soul.personality.traits[t] end
+            for _, a in ipairs(ATTRIBUTES) do
+                row[a:lower()] = dfhack.units.getMentalAttrValue(u, df.mental_attribute_type[a])
+            end
+            rows[#rows + 1] = row
+        end
+    end
+    -- civilians who want least and take things best first
+    table.sort(rows, function(a, b)
+        if (a.in_squad == nil) ~= (b.in_squad == nil) then return a.in_squad == nil end
+        if #a.likes_items ~= #b.likes_items then return #a.likes_items < #b.likes_items end
+        if a.depression_propensity ~= b.depression_propensity then
+            return a.depression_propensity < b.depression_propensity
+        end
+        return a.stress < b.stress
+    end)
+    local limit, le = util.integer(args.limit or 15, 'limit', { min = 1, max = 500 })
+    if not limit then return nil, le end
+    local out = {}
+    for i = 1, math.min(limit, #rows) do out[i] = rows[i] end
+    return { count = #rows, candidates = out,
+        scale = 'traits 0-100 (50 is average); stress: lower is happier; attributes about 1000 is average' }
+end
+
+-- The same as scrolling the screen's list to a candidate, before clicking them.
+M["diplomacy.scroll_ui"] = function(args, ctx)
+    local d = screen()
+    if not (d.open and d.selecting_land_holder_position) then return nil, 'no land holder is being chosen' end
+    local id, e = util.integer(args.unit_id, 'unit_id', { min = 0 })
+    if not id then return nil, e end
+    for i, hfid in ipairs(d.land_holder_avail_hfid) do
+        local hf = df.historical_figure.find(hfid)
+        if hf and hf.unit_id == id then
+            local u = df.unit.find(id)
+            local title = require('dfctl.ops.nobles')._noble_title(u)
+            if u.military.squad_id ~= -1 then
+                return nil, ('unit %d is a soldier, and nobles stay out of the military: military.unassign first, or choose another'):format(id)
+            end
+            d.scroll_position_land_holder_hf = i
+            return { name = util.unit_name(u), title = title }
+        end
+    end
+    return nil, ('unit %d is not on the list (see diplomacy.candidates)'):format(id)
 end
 
 M["diplomacy.items"] = function(args, ctx)
@@ -314,6 +388,8 @@ end
 
 M._meta = {
     ["diplomacy.status"] = { read = true, description = "The liaison's meeting: whether one is waiting to be opened (days_left), and on the request page the categories and what is requested", params = {} },
+    ["diplomacy.candidates"] = { read = true, description = "Who can be made baron while the game asks: item and material likes, stress, depression, cheer, altruism, empathy, social awareness, squad. Then diplomacy.elevate_ui", params = { "limit=15" } },
+    ["diplomacy.scroll_ui"] = { read = false, description = "Scroll the candidate list to a unit (diplomacy.elevate_ui does this and then clicks them)", params = { "unit_id" } },
     ["diplomacy.items"] = { read = true, description = "What a request category covers", params = { "category" } },
     ["diplomacy.request"] = { read = false, description = "Have next year's caravan prioritize a whole category (Wood, Bars, Cloth, Clothing, ...) the fort needs, at a high markup: priority 0 (none) to 4 (default)", params = { "category", "priority" } },
 }

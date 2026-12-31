@@ -2866,6 +2866,11 @@ def test_diplomacy():
     if not status.get("waiting"):
         call("diplomacy.meet_ui", expect_ok=False)
     call("diplomacy.finish_ui", expect_ok=False)
+    # choosing a baron needs a meeting the test world cannot stage: tests/test_fixtures.py
+    call("diplomacy.offer_ui", {"answer": "accept"}, expect_ok=False)
+    call("diplomacy.candidates", expect_ok=False)
+    call("diplomacy.scroll_ui", {"unit_id": 1}, expect_ok=False)
+    call("diplomacy.elevate_ui", {"unit_id": 1}, expect_ok=False)
 
 
 def test_every_op_has_a_passing_call():

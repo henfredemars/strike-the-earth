@@ -336,6 +336,10 @@ M["military.assign"] = function(args, ctx)
             and ' (a resident: listed with citizens, but only citizens can serve)' or '')
     end
     if not dfhack.units.isAlive(u) then return nil, 'unit ' .. uid .. ' is not alive' end
+    local title = require('dfctl.ops.nobles')._noble_title(u)
+    if title then
+        return nil, ('unit %d is the %s: nobles stay out of the military'):format(uid, title:lower())
+    end
     local s = find_squad(sid)
     if not s then return nil, 'no fort squad with id ' .. sid end
     if u.military.squad_id ~= -1 and u.military.squad_id ~= sid then

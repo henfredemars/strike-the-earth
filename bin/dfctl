@@ -615,6 +615,10 @@ def dialogue_text(screen: list) -> str:
                              for line in screen[top + 1:button - 1]).split())
 
 
+# the answers to a liaison's offer, as their buttons read
+OFFER = {"accept": "I have some recommendations", "decline": "rather maintain our distance"}
+
+
 def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
     """Open the DIPLOMACY box and page through the liaison's dialogue."""
     data = ui.data
@@ -627,6 +631,38 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
         page = dialogue_text(ui.lines())
         if page and page not in said:
             said.append(page)
+
+    def offer_text() -> str | None:
+        """The liaison's offer to make the fort a barony, if that is on the screen."""
+        lines = ui.lines()
+        at = next((i for i, line in enumerate(lines) if OFFER["accept"] in line), None)
+        if at is None:
+            return None
+        inside = (max(line.split("\u2502"), key=len).strip() for line in lines[:at] if "\u2502" in line)
+        return " ".join(t for t in inside if re.search("[a-z]{3}", t))
+
+    def page_on() -> dict:
+        """Read the dialogue up to the next thing to decide."""
+        for _ in range(8):
+            status = data("diplomacy.status")
+            if status.get("choosing_land_holder"):
+                return {"ok": True, "data": {"said": said, "choosing_land_holder": True,
+                                             "next_step": status["next_step"], **kept}}
+            if status.get("taking_requests"):
+                if not status.get("choosing_land_holder"):
+                    kept.update(keep_meeting(ui.container, pending, "liaison-meeting"))
+                return {"ok": True, "data": {"said": said, "categories": status["categories"],
+                                             "next_step": status["next_step"], **kept}}
+            if not status.get("screen_open"):
+                return {"ok": True, "data": {"said": said, "meeting_over": True, **kept}}
+            offer = offer_text()
+            if offer:
+                kept.update(keep_meeting(ui.container, pending, "land-holder"))
+                return {"ok": True, "data": {"said": said, "offer": offer, **kept,
+                                             "next_step": "diplomacy.offer_ui answer=accept|decline"}}
+            read_page()
+            ui.press("\u2502 Okay", offset=5)
+        raise RuntimeError("the dialogue did not reach a request page; finish it in the browser view")
 
     try:
         status = data("diplomacy.status")
@@ -643,23 +679,28 @@ def run_meeting_macro(ui: Ui, op: str, args: dict) -> dict:
                     except (RuntimeError, OSError) as exc:
                         kept["fixture_error"] = str(exc)   # the meeting matters more
                 ui.press("DIPLOMACY", "DIPL")   # the second when an overlay covers the end
-            for _ in range(8):
-                status = data("diplomacy.status")
-                if status.get("choosing_land_holder"):
-                    copy = keep_meeting(ui.container, pending, "land-holder")
-                    raise RuntimeError(status["next_step"] + ". A copy of the fort from before this "
-                                       f"meeting: {copy.get('fixture_saved') or 'not made'}")
-                if status.get("taking_requests"):
-                    kept.update(keep_meeting(ui.container, pending, "liaison-meeting"))
-                    return {"ok": True, "data": {"said": said, "categories": status["categories"],
-                                                 "next_step": status["next_step"], **kept}}
-                if not status.get("screen_open"):
-                    return {"ok": True, "data": {"said": said, "meeting_over": True, **kept}}
-                read_page()
-                ui.press("\u2502 Okay", offset=5)
-            raise RuntimeError("the dialogue did not reach a request page; finish it in the browser view")
+            return page_on()
         if not status.get("screen_open"):
             raise RuntimeError("the meeting screen is not open")
+        if op == "diplomacy.offer_ui":
+            answer = str(args.get("answer"))
+            if answer not in OFFER:
+                raise RuntimeError("answer must be accept or decline")
+            if not offer_text():
+                raise RuntimeError("the liaison is not waiting for an answer to an offer")
+            ui.press(OFFER[answer])
+            ui.until(lambda: offer_text() is None)
+            return page_on()
+        if op == "diplomacy.elevate_ui":
+            name = data("diplomacy.scroll_ui", {"unit_id": args.get("unit_id")})["name"]
+            ui.press(re.split(r' "|,', name)[0])
+            if not ui.until(lambda: not data("diplomacy.status").get("choosing_land_holder")):
+                raise RuntimeError(f"clicked {name}, but the game still asks whom to elevate")
+            result = page_on()
+            result["data"].update(elevated=name, note="the title is announced some weeks later (nobles.list)")
+            return result
+        if status.get("choosing_land_holder") or offer_text():
+            raise RuntimeError("answer the liaison first: diplomacy.status")
         requested = status.get("requested") or []
         if status.get("taking_requests"):
             ui.press("Done")
@@ -835,6 +876,8 @@ MACROS = {
     "zone.assign_role_ui": run_role_macro,
     "zone.recognize_high_priest_ui": run_high_priest_macro,
     "diplomacy.meet_ui": run_meeting_macro,
+    "diplomacy.offer_ui": run_meeting_macro,
+    "diplomacy.elevate_ui": run_meeting_macro,
     "diplomacy.finish_ui": run_meeting_macro,
     "petitions.answer_ui": run_petition_macro,
 }

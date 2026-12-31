@@ -65,6 +65,7 @@ BLOCKED = {"core.pulse", "core.save"}
 # Host-side UI macros that bin/dfctl runs itself, so they are not in the catalog.
 BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
            "petitions.answer_ui", "diplomacy.meet_ui", "diplomacy.finish_ui",
+           "diplomacy.offer_ui", "diplomacy.elevate_ui",
            "nobles.rooms_ui", "zone.assign_role_ui", "zone.recognize_high_priest_ui"}
 # Alert groups worth naming; weather, masterpieces and the like would bury them.
 ALERTS = ("COMBAT", "UNDERGROUND", "MOOD", "AGREEMENT", "TRADE", "NOBLE", "MILITARY")
@@ -79,7 +80,8 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "wo
                  "units.apply_preset", "units.set_slaughter", "units.set_gelding", "units.set_adoption",
                  "units.set_training",
                  "kitchen.set_cooking", "trade.haul", "trade.call_broker", "trade.offer_ui",
-                 "petitions.answer_ui", "diplomacy.request", "diplomacy.finish_ui")
+                 "petitions.answer_ui", "diplomacy.request", "diplomacy.finish_ui",
+                 "diplomacy.offer_ui", "diplomacy.elevate_ui")
 
 
 # If one of these fails or warns, the fort may be less safe than the plan assumed,

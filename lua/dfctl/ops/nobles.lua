@@ -129,6 +129,11 @@ M["nobles.list"] = function(args, ctx)
         end
     end
     table.sort(out, function(x, y) return x.assignment_id < y.assignment_id end)
+    for _, row in ipairs(vacant_only and {} or M._land_holders()) do
+        local b = assignment_brief(row.civ, row.a, row.def)
+        b.assignment_id, b.land_holder = nil, true
+        out[#out + 1] = b
+    end
     return { entity_id = e.id, count = #out, assignments = out }
 end
 
@@ -443,6 +448,35 @@ local function thing(item_type, item_subtype, mat_type, mat_index)
     return util.utf8(table.concat(words, ' '))
 end
 
+M._thing = thing
+
+local TITLES = { BARON = true, COUNT = true, DUKE = true }
+
+-- A fort's baron, count or duke is a post of the parent civilization, not of the
+-- fort, so it is missing from the fort's own assignments.
+function M._land_holders()
+    local out = {}
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    if not civ then return out end
+    local _, defs = position_defs(civ)
+    for _, a in ipairs(civ.positions.assignments) do
+        local def = defs[a.position_id]
+        local u = def and TITLES[def.code] and a.histfig ~= -1 and unit_for_hf(a.histfig)
+        if u then out[#out + 1] = { civ = civ, a = a, def = def, unit = u } end
+    end
+    return out
+end
+
+-- The title that makes this unit too important to risk as a soldier, if any.
+function M._noble_title(u)
+    for _, row in ipairs(M._land_holders()) do
+        if row.unit.id == u.id then return row.def.code end
+    end
+    for _, p in ipairs(dfhack.units.getNoblePositions(u) or {}) do
+        if p.position.code == 'MAYOR' then return 'MAYOR' end
+    end
+end
+
 -- the game counts these timers once every 10 ticks
 local function days_left(o) return math.max(0, math.floor((o.timeout_limit - o.timeout_counter) * 10 / 1200)) end
 
@@ -463,11 +497,14 @@ function M._demands()
     end
     local e = util.fort_entity()
     if not e then return out end
-    local defs = {}
+    local defs, posts = {}, {}
     for _, def in ipairs(e.positions.own) do defs[def.id] = def end
     for _, a in ipairs(e.positions.assignments) do
-        local def = defs[a.position_id]
-        local u = a.histfig ~= -1 and unit_for_hf(a.histfig)
+        posts[#posts + 1] = { def = defs[a.position_id], unit = a.histfig ~= -1 and unit_for_hf(a.histfig) }
+    end
+    for _, row in ipairs(M._land_holders()) do posts[#posts + 1] = row end
+    for _, post in ipairs(posts) do
+        local def, u = post.def, post.unit
         if def and u then
             for _, room in ipairs(ROOMS) do
                 local need = def[room.required]

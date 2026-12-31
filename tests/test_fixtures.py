@@ -86,8 +86,37 @@ def liaison_meeting():
 
 def land_holder():
     assert call("diplomacy.status")["waiting"], "the saved fort has no meeting waiting"
-    r = call("diplomacy.meet_ui", expect_ok=False)
-    assert "land holder" in json.dumps(r).lower(), r
+    met = call("diplomacy.meet_ui")
+    assert "official land" in met["offer"] and "offer_ui" in met["next_step"], met
+    call("diplomacy.finish_ui", expect_ok=False)
+    call("diplomacy.candidates", expect_ok=False)
+    call("diplomacy.offer_ui", {"answer": "maybe"}, expect_ok=False)
+    assert call("diplomacy.offer_ui", {"answer": "accept"})["choosing_land_holder"]
+    rows = call("diplomacy.candidates", {"limit": 500})["candidates"]
+    assert len(rows) > 15 and all("likes_items" in r for r in rows), rows[:2]
+    call("diplomacy.elevate_ui", {"unit_id": 999999}, expect_ok=False)
+    soldier = next((r for r in rows if r.get("in_squad")), None)
+    if soldier:
+        call("diplomacy.elevate_ui", {"unit_id": soldier["unit_id"]}, expect_ok=False)
+    # far down the list, so that it has to be scrolled to
+    chosen = max((r for r in rows if not r.get("in_squad")), key=lambda r: r["index"])
+    done = call("diplomacy.elevate_ui", {"unit_id": chosen["unit_id"]})
+    assert done["elevated"] == chosen["name"] and done["categories"], done
+    call("diplomacy.finish_ui")
+    baron = lambda: [a for a in call("nobles.list")["assignments"] if a.get("land_holder")]
+    for _ in range(300):   # the title is announced some weeks later
+        if baron():
+            break
+        call("ui.dismiss_popup")
+        call("core.pulse", {"ticks": 1200, "seconds": 5, "bail_on_notice": False})
+        while call("core.pulse_state")["active"]:
+            time.sleep(0.25)
+    held = baron()
+    assert held and held[0]["position"] == "BARON" and held[0]["unit_id"] == chosen["unit_id"], held
+    squads = call("military.squads")["squads"]
+    if squads:
+        refused = call("military.assign", {"unit_id": chosen["unit_id"], "squad_id": squads[0]["id"]}, expect_ok=False)
+        assert "noble" in str(refused), refused
 
 
 def guildhall_asked():

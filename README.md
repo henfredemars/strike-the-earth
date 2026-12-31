@@ -288,10 +288,9 @@ make another).
 ## Known gaps
 
 - Trading and petitions still depend on clicking the screen in places.
-- The liaison's meeting has commands (`diplomacy.*`), but none can choose a land
-  holder (baron and up) in the rare meetings that ask for one, and that case is
-  untested. A meeting that asks is saved as the `land-holder` test fixture
-  (see below) to implement and test it on.
+- Making the fort a barony works and is tested on a saved meeting
+  (`tests/test_fixtures.py land-holder`). The later elevations, to county and duchy,
+  have not been seen.
 - The automated tests cannot reach the ten worshippers and temple values
   required to recognize a priest or high priest; both were verified by hand on
   the test fort with cheats.
