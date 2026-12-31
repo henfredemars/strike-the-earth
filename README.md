@@ -78,7 +78,8 @@ and reading a dwarf's room requirements.
 
 The repository ships a skill, `skills/df-self-improvement/`, that teaches an
 agent to play: it batches a whole turn into one call, keeps priorities and fort
-notes, and learns from surprises between sessions. After [setup](#setup), link
+notes, and learns from surprises between sessions. It aims for economic
+productivity first and a fort that looks good second. After [setup](#setup), link
 it into your agent's skill folder from the project root:
 
 ```bash
@@ -93,7 +94,8 @@ Then ask the agent to run the DF self-improvement skill.
 - Rootless Podman, Python 3, Bash, curl and git.
 - A web browser (recommended) to watch or interact.
 - About 1.5 GB of disk for the image and downloads, plus room for saves,
-  screenshots and logs.
+  screenshots and logs. Snapshots in `backups/` add up: a late-game one can be
+  about 90 MB, so delete old ones now and then.
 
 The game, its display and screen reading all run inside the container (Debian
 trixie).
@@ -128,7 +130,25 @@ For a real fort, run `bin/df-up`, then either create the world and embark
 yourself in the browser view (`bin/df-url`) and save, or let
 `python3 tests/create_test_fort.py --main` do it for you. From then on, load it
 with `bin/df-up && bin/df-open`. Copy the note templates once with
-`mkdir -p notes && cp -n docs/templates/* notes/`.
+`mkdir -p notes && cp -n docs/templates/* notes/`. Run `bin/df-fixtures on` to
+collect [test fixtures](#test-fixtures) as you play.
+
+### Starting a new fort
+
+Move the old fort's saves and notes aside first. Otherwise the new world is made
+beside the old one, and the old checkpoint is read as the new fort's.
+
+```bash
+bin/df-down
+bin/df-save                       # snapshot the old fort
+old=backups/old-fort-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$old" && mv saves notes "$old"/
+bin/df-up
+python3 tests/create_test_fort.py --main
+mkdir -p notes && cp docs/templates/* notes/
+```
+
+Copy back any lessons or playtest findings that still apply.
 
 ## Browser view
 

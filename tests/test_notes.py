@@ -18,9 +18,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         notes = pathlib.Path(tmp) / "notes"
         notes.mkdir()
-        plan, lessons = notes / "EXPANSION_PLAN.md", notes / "LESSONS.md"
+        plan, lessons = notes / "PLAYTEST.md", notes / "LESSONS.md"
         plan.write_text("# Plan\n\n## Checkpoint (old)\n- old state\n\n## Status\n- stale\n\n"
-                        "## Friction Queue\n- a tool\n")
+                        "## Friction Queue\n- a tool\n\n## What I learned\n- a finding\n")
         lessons.write_text("# Lessons\n\n" + "".join(f"## lesson {i}\n" + "- x\n" * 20 for i in range(12)))
 
         too_long = run(tmp, "checkpoint", "- x\n" * 26)
@@ -29,8 +29,8 @@ def main():
         ok = run(tmp, "checkpoint", "- new state\n")
         assert ok.returncode == 0, ok
         text = plan.read_text()
-        assert "new state" in text and "a tool" in text and "old state" not in text and "stale" not in text, text
-        old = (notes / "EXPANSION_PLAN_ARCHIVE.md").read_text()
+        assert "new state" in text and "a tool" in text and "a finding" in text and "old state" not in text and "stale" not in text, text
+        old = (notes / "PLAYTEST_ARCHIVE.md").read_text()
         assert "old state" in old and "stale" in old, old
 
         kept, moved = lessons.read_text(), (notes / "LESSONS_ARCHIVE.md").read_text()

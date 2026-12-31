@@ -1,11 +1,14 @@
 ---
 name: df-self-improvement
-description: Play the real Dwarf Fortress game in this project through bin/dfctl and get better at it over time. Use when asked to play, continue, check on, or improve at Dwarf Fortress, or to improve its dfctl tools. Gives a one-call turn loop that batches commands, a priority list, and a short lesson habit.
+description: Play the real Dwarf Fortress game in this project through bin/dfctl harness and get better at it over time. Use when asked to play, continue, check on, or improve at Dwarf Fortress, or to improve its dfctl tools. Gives a one-call turn loop that batches commands, a priority list, and a short lesson habit.
 ---
 
 # Dwarf Fortress: play, learn, repeat
 
 Goal: a fort that **grows, stays happy, and survives**, played better each session.
+Make it **economically productive** first, and **aesthetically pleasing** second:
+tidy, symmetrical layouts, smoothed and engraved halls, statues where dwarves gather.
+
 Work in the project root, two folders above the one holding this file. That
 folder is often a symlink, so resolve it with `-P`:
 
@@ -25,7 +28,7 @@ during a pulse.
    Never run `reveal hell` anywhere.
 2. **Let time pass only with `turn.py` (below).** Never loop it from a script of your
    own: read every report yourself.
-3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, then the wiki.
+3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, the lessions learned, online..
 4. **Keep playing until the user says stop or hold.** Saving or reporting is not a
    reason to stop. If you need a decision, make a safe, reversible choice, write
    it in `notes/QUESTIONS.md`, and continue. On "hold": check `paused: true`, then
@@ -46,16 +49,16 @@ wrong one), and run `bin/dfctl core.status` to see where the game really is.
    should, follow `reference/embark.md`. Then start at stage 1 of the curriculum.
    Then `bin/df-fixtures on`, always: while you play, it saves forts that the
    tests need and cannot stage.
-2. `mkdir -p notes && cp -n docs/templates/* notes/`, then `head -60 notes/EXPANSION_PLAN.md` for where the fort stands and what is next.
+2. `mkdir -p notes && cp -n docs/templates/* notes/`, then `head -60 notes/PLAYTEST.md` for where the fort stands and what is next.
    Notes go stale: if they disagree with the game, trust the game.
 3. `bin/dfctl fort.status` for the full picture (long; once per session or season).
-4. Open `reference/curriculum.md` and read **only your current stage**.
+4. For ideas on what comes next, read your current stage in `reference/curriculum.md`.
 5. Keep `reference/commands.md` handy: copy commands from it, don't guess them.
 
-## The turn loop: one call per turn
+## The turn loop
 
 Commands are instant; stopping to think between them is what costs time. So plan a
-whole turn, then send it as **one call** to `turn.py`. It does the steps, lets time
+whole turn and send it as one call to `turn.py`. It does the steps, lets time
 pass, and reports what changed and what needs attention.
 
 ```bash
@@ -88,44 +91,31 @@ EOF
 - When the report says `CHECKPOINT DUE`, do "Every season" (below) before the next turn.
 - `for="Dig"` waits for the whole fort's new Dig jobs, so it won't end beside a bulk dig.
 
-**1. PICK** from the last report (first turn: run it with `--days 0` and no steps).
-Take the first line that is true, then add work for the lines below it too:
+### Choosing what to do
 
-| # | If you see | Do |
-| --- | --- | --- |
-| 1 | Attack, death, injury, flooding, someone going berserk | Emergency: see below |
-| 2 | A warning or a "cancels" notice | Look it up in `reference/troubleshooting.md` |
-| 2b | Wounded, a petition waiting, or the squad small or without gear | Deal with it this turn: `reference/commands.md` (People, Build) |
-| 3 | Drink is low | Brew. Needs plants **and** an empty barrel or pot. |
-| 4 | Food is low | Plant or `designate.gather`; hens with nest boxes add a steady supply. Don't cook seeds or crops. |
-| 5 | More beds needed | Make and place beds |
-| 6 | Worst mood is unhappy | Check `fort.vitals` and fix the top need |
-| 7 | Dwarves are idle | Queue crafts, digging or hauling |
-| 8 | None of the above | Next unfinished items in your curriculum stage |
+Use your judgment. These usually come first, roughly in this order:
 
-**2. PREDICT** in one sentence: "When this returns, ___ will be done."
+1. Danger: attack, injury, flooding, someone going berserk.
+2. Warnings and cancelled jobs (`reference/troubleshooting.md`).
+3. Wounded, waiting petitions, an under-equipped squad (`reference/commands.md`).
+4. Drink (needs plants **and** an empty barrel or pot), then food (don't cook seeds or
+   crops), beds and mood.
+5. Growth: keep idle dwarves busy and pursue your own goals or the curriculum's.
 
-**3. SEND** the turn. If it says `STOPPED`, time has stopped too: deal with the
-reason first. Fix and resend the `NOT DONE` lines that still make sense. A `FAIL`
-line skips only itself and what depends on it. `WAIT ... still unfinished` is not
-an error: read the job lines under it. `COULD DO NEXT` is work for this turn.
+Experiments and longer projects are welcome when the fort can afford them. On the first
+turn, run `--days 0` with no steps to see where things stand.
 
-`UNFINISHED` lists things started and not completed: finish or remove them.
+### Reading the report
 
-**4. COMPARE** with your prediction. Wrong: find out why and write a lesson (below).
-Routine notices are cleared once reported. Clear others you have dealt with, by id, with
-`core.clear_announcements`.
+`STOPPED` means time stopped: deal with the reason first. Resend the `NOT DONE` lines
+that still make sense; a `FAIL` skips only itself and what depends on it.
+`WAIT ... still unfinished` is not an error: read the job lines under it. Finish or
+remove what's under `UNFINISHED`. If something surprised you, find out why. Clear
+notices you have dealt with, by id, with `core.clear_announcements`.
 
-**How big should a turn be?** Start with about 5 steps and `--days 2`. Two correct
-predictions in a row: go bigger, up to 20 steps and `--days 6`. A wrong prediction
-or a stop: halve it. Unrelated jobs belong in the same turn.
-
-**Emergency.** Any notice that isn't routine stops the clock at once, so you can
-react. Stay paused and think. Then use small turns, 1-3 steps with `--days 0.1`,
-until it is over. Do the same whenever you raise a bridge or open a cavern.
-
-**Stuck?** If the same fix fails twice, stop repeating it. Use
-`reference/troubleshooting.md`, then the wiki, then try something different.
+Size turns to your confidence: bigger when things are calm and predictable, smaller
+when they aren't. In an emergency, or when raising a bridge or opening a cavern, use
+1-3 steps with `--days 0.1`. If a fix fails twice, try something different.
 
 ## Let the fort run itself
 
@@ -206,7 +196,7 @@ Losing is fine; losing the same way twice is not.
 
 ## Missing a tool?
 
-Add one line to the Friction Queue in `notes/EXPANSION_PLAN.md` and play on. Only
+Add one line to the Friction Queue in `notes/PLAYTEST.md` and play on. Only
 stop to build tools when play is blocked, or the queue has 3 or more items that
 keep costing you time. Then follow `reference/tool-building.md`.
 

@@ -1,4 +1,4 @@
-# Fort plan and checkpoint
+# Playtest notes, fort plan and checkpoint
 
 ## Checkpoint (25 lines at most; replace each season)
 

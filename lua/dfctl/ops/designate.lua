@@ -129,6 +129,43 @@ local function is_tree_trunk(pos, tt)
     return false
 end
 
+-- Smoothing or engraving a plot strips the soil or mud that the crops grow in.
+local function is_farm_plot(pos)
+    local building = dfhack.buildings.findAtTile(pos)
+    return building ~= nil and building:getType() == df.building_type.FarmPlot
+end
+
+-- Smoothed floor can't be planted, so smoothing beside a plot can block its growth.
+local FARM_MARGIN = 3
+
+-- Floor tiles in the box that smoothing would change within FARM_MARGIN of a plot.
+local function floors_near_farms(p1, p2)
+    local plots = df.global.world.buildings.other.FARM_PLOT
+    local function near(x, y, z)
+        for _, b in ipairs(plots) do
+            if b.z == z and x >= b.x1 - FARM_MARGIN and x <= b.x2 + FARM_MARGIN
+                and y >= b.y1 - FARM_MARGIN and y <= b.y2 + FARM_MARGIN then return true end
+        end
+        return false
+    end
+    local n = 0
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                local pos = { x = x, y = y, z = z }
+                local flags = near(x, y, z) and dfhack.maps.getTileFlags(pos)
+                if flags and not flags.hidden and flags.smooth == 0 and not is_farm_plot(pos) then
+                    local attrs = df.tiletype.attrs[dfhack.maps.getTileType(pos)]
+                    if attrs.shape == df.tiletype_shape.FLOOR and attrs.special ~= df.tiletype_special.SMOOTH then
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
 -- Mark one tile, or say why it cannot be. flags.dig holds the dig kind (also used
 -- to gather shrubs); flags.smooth is 1 to smooth (or carve a fortification into an
 -- already smooth wall) and 2 to engrave.
@@ -159,6 +196,7 @@ local function apply_mode(pos, flags, mode, start_pos, check_reach)
     end
     if mode == 'smooth' then
         if flags.hidden then return false, 'hidden' end
+        if is_farm_plot(pos) then return false, 'farm plot' end
         if shape ~= df.tiletype_shape.WALL and shape ~= df.tiletype_shape.FLOOR then
             return false, 'not a wall or floor'
         end
@@ -178,6 +216,7 @@ local function apply_mode(pos, flags, mode, start_pos, check_reach)
     end
     if mode == 'engrave' then
         if flags.hidden then return false, 'hidden' end
+        if is_farm_plot(pos) then return false, 'farm plot' end
         if shape ~= df.tiletype_shape.WALL and shape ~= df.tiletype_shape.FLOOR then
             return false, 'not a wall or floor'
         end
@@ -264,6 +303,17 @@ local function do_rect(args, ctx, override_mode)
     if mode ~= 'clear' then
         priority, errf = util.integer(args.priority ~= nil and args.priority or 3, 'priority', { min = 1, max = 7 })
         if not priority then return nil, errf end
+    end
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return nil, ce end
+    if mode == 'smooth' and not confirm then
+        local near = floors_near_farms(p1, p2)
+        if near > 0 then
+            local msg = ('%d floor tile(s) are within %d tiles of a farm plot; smoothing them can block '
+                .. 'farm expansion. If you are sure, repeat with confirm=true'):format(near, FARM_MARGIN)
+            if not dry then return nil, msg .. ' (nothing was designated)' end
+            ctx.warn(msg)
+        end
     end
     local preflight = nil
     if DIG_MODES[mode] then
@@ -764,7 +814,7 @@ M["designate.progress"] = function(args, ctx)
 end
 
 M._meta = {
-    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, fortification (arrow slits in a smoothed wall), clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
+    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, fortification (arrow slits in a smoothed wall), clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "confirm", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
     ["designate.trees"] = { read = false, description = "Cut down N reachable unmarked trees nearest to x/y/z (or fort center); reports remaining reachable trees and warns when below warn_remaining (rationing); clear warning when area/embark has no trees", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true", "warn_remaining=5" } },
     ["designate.gather"] = { read = false, description = "Designate gathering N nearest reachable unmarked shrubs (fruits/plants) to x/y/z or fort center; reports remaining and handles no shrubs clearly", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true" } },
     ["designate.progress"] = { read = true, description = "How much of a rectangle is still marked or being worked (used by turn.py's wait for=$room)", params = { "x1", "y1", "z1", "x2", "y2", "z2" } },

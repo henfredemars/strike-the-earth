@@ -650,6 +650,17 @@ def test_build_and_jobs():
     assert fp_b.get("crops") and fp_b["crops"][1] and fp_b["crops"][3], fp_b
     # a built plot with nothing set for this season is warned about
     call("test.finish_building", {"id": fp["id"]})
+    for mode in ("smooth", "engrave"):  # either would strip the soil under the plot
+        res = call("designate.rect", {**{k: cave[k] for k in ("x", "y", "z", "width", "height")},
+                                      "mode": mode, "auto_reveal": False})["data"]
+        assert res["changed"] == 0 and res["skip_reasons"] == {"farm plot": 4}, res
+    ring = {"mode": "smooth", "x": x - 1, "y": y - 1, "z": z, "width": 4, "height": 4, "auto_reveal": False}
+    refused = call("designate.rect", ring, expect_ok=False)
+    assert "confirm=true" in refused["error"], refused
+    assert call("designate.rect", {**ring, "dry_run": True})["warnings"]
+    res = call("designate.rect", {**ring, "confirm": True})["data"]
+    assert res["changed"] > 0 and res["skip_reasons"]["farm plot"] == 4, res
+    call("designate.rect", {**ring, "mode": "clear"})
     call("build.farm_set_crop", {"id": fp["id"], "crop": "none"})
     warnings = call("fort.vitals")["data"]["warnings"]
     assert any(f"farm plot {fp['id']}: no crop set" in w for w in warnings), warnings

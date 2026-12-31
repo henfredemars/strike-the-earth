@@ -30,7 +30,7 @@ Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without
 without them the fort is never besieged and its defences are never tested. So plan
 for it: walls or a bridge to shut the way in, and a trained squad before the fort is rich.
 
-**What to prefer** (guidelines; say in `notes/EXPANSION_PLAN.md` what you chose and why):
+**What to prefer** (guidelines; say in `notes/PLAYTEST.md` what you chose and why):
 
 - A climate that favours survival: not a glacier or desert, trees, soil, flowing water.
 - Access to trade: dwarves at least, with a site within a few days' travel.

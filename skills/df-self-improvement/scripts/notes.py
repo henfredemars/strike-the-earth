@@ -9,8 +9,8 @@
   EOF_NOTE
   python3 skills/df-self-improvement/scripts/notes.py trim
 
-checkpoint replaces the checkpoint in notes/EXPANSION_PLAN.md, archives every
-section but the Friction Queue and open questions, then trims. trim moves the
+checkpoint replaces the checkpoint in notes/PLAYTEST.md, archives every
+section but the Friction Queue, open questions and playtest findings, then trims. trim moves the
 oldest lessons (they are added at the top) out of notes/LESSONS.md.
 """
 import os
@@ -22,7 +22,7 @@ CHECKPOINT_LINES = 25
 CHECKPOINT_CHARS = 3000
 QUEUE_LINES = 40
 LESSON_LINES = 150
-KEEP = re.compile(r"friction queue|open questions", re.I)
+KEEP = re.compile(r"friction queue|open questions|unsupported mechanics|harness bugs|what i learned", re.I)
 
 
 def split(text):
@@ -62,7 +62,7 @@ def checkpoint(notes, body):
                          "the next session needs")
     if any(x.startswith("## ") for x in lines):
         raise ValueError('leave out "## " headings; this command writes the heading')
-    path = notes / "EXPANSION_PLAN.md"
+    path = notes / "PLAYTEST.md"
     preamble, sections = split(path.read_text() if path.exists() else "# Fort plan and checkpoint")
     kept = [s for s in sections if KEEP.search(s.splitlines()[0])]
     archive(path, [s for s in sections if s not in kept])

@@ -723,7 +723,7 @@ Some ideas. Take one, change it or do better, and fit it to the ground you have:
 - **Gatehouse:** a room beside the tunnel near the way in, for a barracks or ambush.
 - **Long haul:** widen the tunnel to 5 where a general stockpile can sit beside it.
 
-Say in `notes/EXPANSION_PLAN.md` which you chose and why.
+Say in `notes/PLAYTEST.md` which you chose and why.
 
 How the digging works: `designate.rect mode=channel` on surface tiles (`z=Z`)
 removes their floor and leaves a ramp on the level below. Dig the rest at `Z-1`,
