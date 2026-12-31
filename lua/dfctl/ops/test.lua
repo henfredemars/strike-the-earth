@@ -252,6 +252,9 @@ M["test.set_health"] = function(args, ctx)
     local on, be = util.bool_arg(args.needs_diagnosis, 'needs_diagnosis', true)
     if on == nil then return nil, be end
     if not u.health then u.health = df.unit_health_info:new(); u.health.unit_id = u.id end
+    -- One entry per body part: the game indexes it without looking, and a record
+    -- left empty here segfaults it weeks of game time after the save is reloaded.
+    u.health.body_part_flags:resize(#u.body.components.body_part_status)
     u.health.flags.rq_diagnosis = on
     return { test_only = true, id = id, needs_diagnosis = on }
 end

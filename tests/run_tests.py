@@ -2656,6 +2656,9 @@ def test_attention():
     try:
         hurt = [u for u in call("fort.attention")["data"]["wounded"] if u["id"] == unit]
         assert hurt and "diagnosis" in hurt[0]["needs"], hurt
+        # an unsized record crashes the game much later: see test.set_health
+        assert lua_line(f"local u=df.unit.find({unit}) print(#u.health.body_part_flags == "
+                        "#u.body.components.body_part_status)") == "true"
     finally:
         call("test.set_health", {"id": unit, "needs_diagnosis": False})
     assert unit not in {u["id"] for u in call("fort.attention")["data"]["wounded"] or []}
