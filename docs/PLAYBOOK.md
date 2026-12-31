@@ -143,11 +143,11 @@ where possible.
   Charcoal: one log at a wood furnace (`BURN_WOOD`). Coke: smelt bituminous
   coal or lignite, which needs some fuel first.
 - Keep charcoal on a conditional order (the material token is `COAL:CHARCOAL`).
-- Metal weapons and armor are made through manager orders, not the forge's own
-  job list. The forge itself needs an iron anvil. Order gear with
-  `workorder.add job=MakeWeapon item_subtype=ITEM_WEAPON_SWORD_SHORT
-  material="INORGANIC:IRON"` (armor `MakeArmor item_subtype=ITEM_ARMOR_BREASTPLATE`,
-  helm `MakeHelm item_subtype=ITEM_HELM_HELM`); the manager approves it days later.
+- The forge needs an anvil to build. Its job list covers each metal you have a bar
+  of (`workshop.list_jobs building_id=N filter="iron pick"`, then `workshop.add_job`).
+  Manager orders also work (`workorder.add job=MakeWeapon
+  item_subtype=ITEM_WEAPON_SWORD_SHORT material="INORGANIC:IRON"`) but wait for
+  approval.
 - Make charcoal and smelt/forge in separate turns: a smelt or forge job with no
   charcoal/coke bar in stock cancels itself ("Needs refined coal").
 

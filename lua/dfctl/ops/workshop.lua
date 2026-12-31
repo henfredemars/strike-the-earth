@@ -309,6 +309,114 @@ local function carpenter_arms_defs(b)
     return defs
 end
 
+local function is_forge(b)
+    if b:getType() ~= df.building_type.Workshop then return false end
+    local st = b:getSubtype()
+    return st == df.workshop_type.MetalsmithsForge or st == df.workshop_type.MagmaForge
+end
+
+-- Metals the fort has a bar of, by inorganic index.
+local function metals_in_stock()
+    local found, out = {}, {}
+    for _, bar in ipairs(df.global.world.items.other.BAR) do
+        local mi = bar.mat_index
+        local f = bar.flags
+        if bar.mat_type == 0 and not found[mi]
+            and not (f.forbid or f.dump or f.trader or f.garbage_collect or f.removed) then
+            local m = dfhack.matinfo.decode(0, mi)
+            if m and m.material.flags.IS_METAL then
+                found[mi] = true
+                out[#out + 1] = { index = mi, flags = m.material.flags,
+                    name = m.material.state_name.Solid }
+            end
+        end
+    end
+    return out
+end
+
+-- DFHack's table has no forge entry at all. Each metal the fort has bars of gets
+-- the jobs that metal can make; the bars and fuel are what the game attaches when
+-- a manager order creates the same job (150 is one bar).
+local function forge_defs(b)
+    if not is_forge(b) then return {} end
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    local res, raws = civ.resources, df.global.world.raws.itemdefs
+    local magma = b:getSubtype() == df.workshop_type.MagmaForge
+    local defs = {}
+    for _, metal in ipairs(metals_in_stock()) do
+        local function add(name, job_type, bars, subtype)
+            local items = { { item_type = df.item_type.BAR, mat_type = 0, mat_index = metal.index,
+                quantity = 150 * bars, min_dimension = 150, vector_id = df.job_item_vector_id.BAR } }
+            if not magma then
+                items[2] = { item_type = df.item_type.BAR, mat_type = df.builtin_mats.COAL,
+                    quantity = 1, vector_id = df.job_item_vector_id.BAR }
+            end
+            defs[#defs + 1] = { name = ('make %s %s'):format(metal.name, name), items = items,
+                job_fields = { job_type = df.job_type[job_type], item_subtype = subtype,
+                    mat_type = 0, mat_index = metal.index } }
+        end
+        local flags = metal.flags
+        for _, sub in ipairs(res.weapon_type) do
+            local weapon = raws.weapons[sub]
+            if weapon.skill_ranged >= 0 and flags.ITEMS_WEAPON_RANGED
+                or weapon.skill_ranged < 0 and flags.ITEMS_WEAPON then
+                add(weapon.name, 'MakeWeapon', 1, sub)
+            end
+        end
+        if flags.ITEMS_DIGGER then
+            for _, sub in ipairs(res.digger_type) do add(raws.weapons[sub].name, 'MakeWeapon', 1, sub) end
+        end
+        if flags.ITEMS_AMMO then
+            for _, sub in ipairs(res.ammo_type) do add(raws.ammo[sub].name_plural, 'MakeAmmo', 1, sub) end
+        end
+        if flags.ITEMS_ARMOR then
+            for _, kind in ipairs({
+                { res.armor_type, raws.armor, 'MakeArmor' }, { res.helm_type, raws.helms, 'MakeHelm' },
+                { res.gloves_type, raws.gloves, 'MakeGloves', true }, { res.pants_type, raws.pants, 'MakePants', true },
+                { res.shoes_type, raws.shoes, 'MakeShoes', true },
+            }) do
+                local ids, list, job_type, pairs_of = table.unpack(kind)
+                for _, sub in ipairs(ids) do
+                    local def = list[sub]
+                    if def.props.flags.METAL then
+                        add(pairs_of and def.name_plural or def.name, job_type,
+                            math.max(1, def.material_size // 3), sub)
+                    end
+                end
+            end
+            for _, sub in ipairs(res.shield_type) do add(raws.shields[sub].name, 'MakeShield', 1, sub) end
+        end
+        if flags.ITEMS_ANVIL then add('anvil', 'ForgeAnvil', 3) end
+        if flags.ITEMS_HARD then
+            for _, t in ipairs({
+                { 'table', 'ConstructTable', 3 }, { 'throne', 'ConstructThrone', 3 }, { 'door', 'ConstructDoor', 3 },
+                { 'chest', 'ConstructChest', 3 }, { 'cabinet', 'ConstructCabinet', 3 },
+                { 'coffin', 'ConstructCoffin', 3 }, { 'statue', 'ConstructStatue', 3 },
+                { 'bin', 'ConstructBin', 3 }, { 'barrel', 'MakeBarrel', 3 }, { 'grate', 'ConstructGrate', 3 },
+                { 'floodgate', 'ConstructFloodgate', 3 }, { 'hatch cover', 'ConstructHatchCover', 3 },
+                { 'weapon rack', 'ConstructWeaponRack', 3 }, { 'armor stand', 'ConstructArmorStand', 3 },
+                { 'cage', 'MakeCage', 3 }, { 'pipe section', 'MakePipeSection', 3 },
+                { 'splint', 'ConstructSplint', 3 }, { 'crutch', 'ConstructCrutch', 3 },
+                { 'blocks', 'ConstructBlocks', 1 }, { 'animal trap', 'MakeAnimalTrap', 1 },
+                { 'bucket', 'MakeBucket', 1 }, { 'chain', 'MakeChain', 1 }, { 'crafts', 'MakeCrafts', 1 },
+                { 'goblets', 'MakeGoblet', 1 }, { 'flask', 'MakeFlask', 1 }, { 'coins', 'MintCoins', 1 },
+            }) do
+                add(t[1], t[2], t[3])
+            end
+            for i = 0, #raws.tools - 1 do
+                local id = raws.tools[i].id
+                if id == 'ITEM_TOOL_NEST_BOX' or id == 'ITEM_TOOL_LARGE_POT' then
+                    add(raws.tools[i].name, 'MakeTool', 1, i)
+                end
+            end
+            for _, sub in ipairs(res.trapcomp_type) do add(raws.trapcomps[sub].name, 'MakeTrapComponent', 1, sub) end
+        end
+    end
+    return defs
+end
+
+local NO_METAL = 'the forge lists jobs for metals the fort has a bar of, and there is none: smelt ore first'
+
 local find_raw_reaction   -- defined with the other reaction helpers below
 
 -- DFHack lists every reaction for a building, including ones this fort's menu
@@ -342,7 +450,7 @@ local function job_defs_for(b)
     for _, d in ipairs(clothier_defs(b)) do
         defs[#defs + 1] = d
     end
-    for _, extra in ipairs({ plain_workshop_defs, glass_defs, husbandry_and_archery_defs }) do
+    for _, extra in ipairs({ plain_workshop_defs, glass_defs, husbandry_and_archery_defs, forge_defs }) do
         for _, d in ipairs(extra(b)) do
             defs[#defs + 1] = d
         end
@@ -937,6 +1045,7 @@ M["workshop.list_jobs"] = function(args, ctx)
         workshop_type = b:getType() == df.building_type.Workshop and tostring(df.workshop_type[b:getSubtype()]) or tostring(df.furnace_type[b:getSubtype()]),
         count = #out,
         jobs = out,
+        note = (is_forge(b) and next(defs) == nil) and NO_METAL or nil,
     }
 end
 
@@ -958,6 +1067,10 @@ M["workshop.add_job"] = function(args, ctx)
     local defs, derr = job_defs_for(b)
     if not defs then return nil, derr end
     local def, key = resolve_def(defs, selector)
+    if not def and is_forge(b) then   -- hundreds of names: point at the list instead
+        if next(defs) == nil then return nil, NO_METAL end
+        return nil, ('unknown job %q for this forge; search with workshop.list_jobs building_id=%d filter=WORD'):format(tostring(selector), id)
+    end
     if not def then
         local names = {}
         for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end

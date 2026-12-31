@@ -840,6 +840,40 @@ def test_build_and_jobs():
     assert not bad["ok"]
 
 
+def test_forge_jobs():
+    """The forge offers jobs for the metals in stock, and the game carries them out."""
+    stock_materials()
+    call("test.create_item", {"item": "ANVIL", "material": "INORGANIC:IRON"})
+    x, y = find_spot(3, 3)
+    forge = call("build.workshop", {"type": "MetalsmithsForge", "x": x, "y": y, "z": ov_z()})["data"]["id"]
+    try:
+        call("test.finish_building", {"id": forge})
+        call("test.create_item", {"item": "BAR", "material": "INORGANIC:IRON", "count": 8})
+        call("test.create_item", {"item": "BAR", "material": "COAL:CHARCOAL", "count": 4})
+        names = {j["name"] for j in call("workshop.list_jobs", {"building_id": forge})["data"]["jobs"]}
+        assert {"make iron pick", "make iron short sword", "make iron breastplate", "make iron table",
+                "make iron anvil", "make iron bolts"} <= names, sorted(names)[:40]
+        assert not any(" gold " in n for n in names), "offers a metal the fort has no bar of"
+        bad = call("workshop.add_job", {"building_id": forge, "job": "make cheese"}, expect_ok=False)
+        assert "filter=" in bad["error"], bad
+        for name in ("make iron pick", "make iron table"):
+            added = call("workshop.add_job", {"building_id": forge, "job": name})["data"]
+            assert added["preflight"]["ready"], added
+
+        def queue():
+            return [j for j in call("jobs.list", {"building_id": forge})["data"]["jobs"]
+                    if j["job_type"] != "ConstructBuilding"]
+
+        def tables():
+            return call("items.list", {"type": "TABLE", "limit": 100,
+                                       "where": "mat_type=0"})["data"]["matched"]
+
+        assert play(lambda: not queue(), 12000), queue()
+        assert tables(), "no metal table was made"
+    finally:
+        call("build.remove", {"id": forge})
+
+
 def test_workshop_brew_and_nobles():
     # a new chief medical dwarf gets the doctor's labors, which the game leaves off
     doctor = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
@@ -2989,6 +3023,7 @@ def main() -> int:
         ("designations", test_designations),
         ("stockpile/zone/burrow", test_stockpile_and_zone),
         ("build/jobs/workorders", test_build_and_jobs),
+        ("forge jobs", test_forge_jobs),
         ("workshop brew/nobles", test_workshop_brew_and_nobles),
         ("items", test_items),
         ("bookkeeper", test_bookkeeper),
