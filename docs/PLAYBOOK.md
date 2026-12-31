@@ -69,6 +69,10 @@ where possible.
   add workshops.
 - Carpenters have `make barrel`. The "make wooden X" crafting reactions in the raws
   are adventure-mode only; fort shields and training weapons are ordinary jobs.
+- Some workshops (Ashery, Leatherworks) need an **empty barrel** to finish
+  building; if brewing has reserved every empty barrel the build cancels
+  ("Needs empty barrel" / "unable to complete the Ashery"). Do not queue brew
+  while those blueprints are unfinished; retry `build.workshop` once one is free.
 - Keep one or two general haulers (`HAUL_*`), or construction jobs sit unclaimed.
 - `units.apply_preset replace=true` wipes other labors. Keep
   `BUILD_CONSTRUCTION` on civilians.
@@ -103,9 +107,13 @@ where possible.
   `zone.create` does this. A temple needs about 25 clear tiles.
 - A hospital is `zone.create type=MeetingHall location=hospital`. It wants beds,
   a table, a traction bench, thread, cloth, soap and clean water.
-- A hospital needs a doctor appointed to it (`zone.assign_role ... role=DOCTOR`).
-  The chief medical dwarf is a different job and does not count; appoint one
-  first, since the hospital's posts need it.
+- A hospital needs a doctor appointed to it (`zone.assign_role location=ID
+  role=DOCTOR unit_id=UNIT`); the chief medical dwarf is a different job and
+  does NOT make the hospital functional. Appoint the chief medical dwarf first,
+  then fill the DOCTOR post; verify `zone.locations` shows `staff` non-empty
+  and the wounded/diagnosis alert clears. Beds + chief medical dwarf alone leave
+  a wounded dwarf resting untreated and the game calling the hospital
+  non-functional.
 - Creating a new hospital location does not remove an existing
   one; check `zone.list` for multiple `HOSPITAL` locations. One hospital is
   usually enough for a fort — extra locations add walking for little value.
@@ -160,6 +168,9 @@ where possible.
   is there. `trade.status` names the next step.
 - A broker who keeps hauling: cancel the current hauling job. The Haulers work
   detail overrides labor toggles.
+- `trade.haul` marks every matching item and dwarves carry only a few per day;
+  haul early or cap it with `value=`, and trade in batches as goods reach the
+  depot instead of waiting for one huge haul.
 - Aim for at least 50% trader profit; low offers are refused or countered.
 - Check weight as well as value ("cannot possibly haul such a load"). Container
   contents add value. Light goods (crafts, gems) trade best.
