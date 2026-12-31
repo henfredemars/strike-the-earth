@@ -991,7 +991,23 @@ local function add_job_from_def(b, def)
     return out
 end
 
-local function resolve_def(defs, selector)
+local STRIP_WORDS = {
+    wood = { 'wooden', 'wood' },
+    rock = { 'rock', 'stone' },
+}
+
+local function synonym_key(name, strip_words)
+    local s = name:lower():gsub('_', ' '):gsub('%s+', ' '):gsub('^%s+', ''):gsub('%s+$', '')
+    s = s:gsub('^make ', 'construct ')
+    if strip_words then
+        for _, w in ipairs(strip_words) do
+            s = s:gsub(' ' .. w .. ' ', ' ')
+        end
+    end
+    return s
+end
+
+local function resolve_def(defs, selector, b)
     -- selector may be numeric index or a case-insensitive name/job type.
     local num = tonumber(selector)
     if num and defs[num] then return defs[num], num end
@@ -1003,6 +1019,22 @@ local function resolve_def(defs, selector)
         if selector == jt then by_type = by_type or { def, idx } end
     end
     if by_type then return by_type[1], by_type[2] end
+    -- Forgiving fallback for single-material shops: treat make/construct alike
+    -- and drop redundant material words ("make wooden barrel" -> "make barrel",
+    -- "construct rock statue" -> "construct statue"). Only accept a unique match.
+    local kind = b and b:getType() == df.building_type.Workshop
+        and SHOP_MATERIAL[df.workshop_type[b:getSubtype()]]
+    local strip = kind and STRIP_WORDS[kind]
+    if strip then
+        local want_key = synonym_key(want, strip)
+        local match, match_idx, count = nil, nil, 0
+        for idx, def in pairs(defs) do
+            if def.name and synonym_key(def.name, strip) == want_key then
+                match, match_idx, count = def, idx, count + 1
+            end
+        end
+        if count == 1 then return match, match_idx end
+    end
     return nil, nil
 end
 
@@ -1066,7 +1098,7 @@ M["workshop.add_job"] = function(args, ctx)
     if exclude_trader == nil then return nil, 'exclude_trader/owned_only must be boolean' end
     local defs, derr = job_defs_for(b)
     if not defs then return nil, derr end
-    local def, key = resolve_def(defs, selector)
+    local def, key = resolve_def(defs, selector, b)
     if not def and is_forge(b) then   -- hundreds of names: point at the list instead
         if next(defs) == nil then return nil, NO_METAL end
         return nil, ('unknown job %q for this forge; search with workshop.list_jobs building_id=%d filter=WORD'):format(tostring(selector), id)
@@ -1139,7 +1171,7 @@ M["workshop.preflight"] = function(args, ctx)
     if exclude_trader == nil then return nil, 'exclude_trader/owned_only must be boolean' end
     local defs, derr = job_defs_for(b)
     if not defs then return nil, derr end
-    local def, key = resolve_def(defs, selector)
+    local def, key = resolve_def(defs, selector, b)
     if not def then
         local names = {}
         for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end

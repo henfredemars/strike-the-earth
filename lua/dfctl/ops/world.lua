@@ -165,7 +165,7 @@ local BUILDING_CHARS = {
 local MAP_LEGEND = {
     ['?'] = 'unrevealed', ['#'] = 'wall', ['.'] = 'floor', [' '] = 'open air', ['^'] = 'ramp',
     ['v'] = 'ramp top', ['<'] = 'up stair', ['>'] = 'down stair', ['X'] = 'up/down stair',
-    ['T'] = 'tree', ['"'] = 'shrub or sapling', ['~'] = 'water', ['!'] = 'magma',
+    ['T'] = 'tree', ['"'] = 'shrub or sapling', ['~'] = 'shallow water (<3)', ['≈'] = 'deep water (3+)', ['!'] = 'magma',
     ['d'] = 'marked for digging', ['@'] = 'citizen', ['*'] = 'other building',
 }
 for name, ch in pairs(BUILDING_CHARS) do MAP_LEGEND[ch] = name end
@@ -185,7 +185,8 @@ local function map_char(pos, citizens)
         return BUILDING_CHARS[enum_name(df.building_type, b:getType())] or '*'
     end
     if info.flow_size and info.flow_size > 0 then
-        return info.liquid_type == df.tile_liquid.Magma and '!' or '~'
+        if info.liquid_type == df.tile_liquid.Magma then return '!' end
+        return info.flow_size >= 3 and '≈' or '~'
     end
     local shape = info.shape
     if shape == 'RAMP' then return '^' end

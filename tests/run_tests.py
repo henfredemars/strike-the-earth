@@ -616,6 +616,10 @@ def test_build_and_jobs():
     assert mdetail["required_items"], mdetail
     assert any("WOOD" == (it.get("item_type") or "") for it in mdetail["required_items"]), mdetail
     call("jobs.cancel", {"id": made_id})
+    # Synonyms for single-material shops: drop redundant material word, make/construct alike.
+    syn = call("workshop.add_job", {"building_id": w["id"], "job": "make wooden barrel"})["data"]
+    assert syn["added"] == 1 and syn["job_type"] == "MakeBarrel", syn
+    call("jobs.cancel", {"id": syn["jobs"][0]["id"]})
     # A queue holds 10: ask for more than fits and get what fits.
     call("workshop.add_job", {"building_id": w["id"], "job": "make wooden shield", "count": 4})
     part = call("workshop.add_job", {"building_id": w["id"], "job": "make wooden training axe", "count": 8})["data"]
