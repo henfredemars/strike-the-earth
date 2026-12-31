@@ -102,8 +102,11 @@ where possible.
 - A temple or library zone only counts with a location attached;
   `zone.create` does this. A temple needs about 25 clear tiles.
 - A hospital is `zone.create type=MeetingHall location=hospital`. It wants beds,
-  a table, a traction bench, thread, cloth, soap, clean water and a chief
-  medical dwarf. Creating a new hospital location does not remove an existing
+  a table, a traction bench, thread, cloth, soap and clean water.
+- A hospital needs a doctor appointed to it (`zone.assign_role ... role=DOCTOR`).
+  The chief medical dwarf is a different job and does not count; appoint one
+  first, since the hospital's posts need it.
+- Creating a new hospital location does not remove an existing
   one; check `zone.list` for multiple `HOSPITAL` locations. One hospital is
   usually enough for a fort — extra locations add walking for little value.
 - Traction bench: `construct traction bench` at a Mechanics workshop (table,
@@ -141,7 +144,12 @@ where possible.
   coal or lignite, which needs some fuel first.
 - Keep charcoal on a conditional order (the material token is `COAL:CHARCOAL`).
 - Metal weapons and armor are made through manager orders, not the forge's own
-  job list. The forge itself needs an iron anvil.
+  job list. The forge itself needs an iron anvil. Order gear with
+  `workorder.add job=MakeWeapon item_subtype=ITEM_WEAPON_SWORD_SHORT
+  material="INORGANIC:IRON"` (armor `MakeArmor item_subtype=ITEM_ARMOR_BREASTPLATE`,
+  helm `MakeHelm item_subtype=ITEM_HELM_HELM`); the manager approves it days later.
+- Make charcoal and smelt/forge in separate turns: a smelt or forge job with no
+  charcoal/coke bar in stock cancels itself ("Needs refined coal").
 
 ## Trade
 

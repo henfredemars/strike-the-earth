@@ -2632,6 +2632,18 @@ def test_attention():
     leave_menus()
     a = call("fort.attention")["data"]
     assert isinstance(a["hospital"], bool), a
+    assert not a["hospitals_without_doctor"] or a["hospital"], a
+
+    # a hospital is staffed by its own doctor, not by the chief medical dwarf
+    x, y = find_spot(3, 3)
+    call("zone.create", {"type": "MeetingHall", "location": "hospital", "x": x, "y": y, "z": ov_z(),
+                         "width": 3, "height": 3})
+    hospital = max(l["id"] for l in call("zone.locations")["data"]["locations"] if l["type"] == "HOSPITAL")
+    medic = call("units.list")["data"]["units"][0]["id"]
+    call("nobles.assign", {"position": "CHIEF_MEDICAL_DWARF", "unit_id": medic})
+    assert hospital in call("fort.attention")["data"]["hospitals_without_doctor"]
+    call("zone.assign_role", {"location": hospital, "role": "DOCTOR", "unit_id": medic})
+    assert hospital not in (call("fort.attention")["data"]["hospitals_without_doctor"] or [])
     assert a["hostiles"] >= 0 and a["stressed"] >= 0, a
     citizens = call("units.list", {"limit": 2000})["data"]["units"]
     squad = {u["id"] for u in citizens if u.get("squad_id", -1) >= 0}

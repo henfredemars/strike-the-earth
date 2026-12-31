@@ -658,6 +658,10 @@ def attention_lines(before, now):
         todo.append(f"{len(hurt)} wounded: {some(hurt, state)}"
                     + ("" if now.get("hospital") else
                        ". There is no hospital: zone.create type=MeetingHall location=hospital"))
+    if now.get("hospitals_without_doctor"):
+        where = ", ".join(str(i) for i in now["hospitals_without_doctor"])
+        todo.append(f"no doctor at hospital location {where} (the chief medical dwarf does not count): "
+                    "zone.assign_role location=N role=DOCTOR unit_id=N")
     if now.get("petitions_pending"):
         def petition(p):
             wants = (p.get("wants") or p.get("kind") or "?").replace("_", " ").lower()

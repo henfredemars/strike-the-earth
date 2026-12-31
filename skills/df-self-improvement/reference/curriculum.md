@@ -146,7 +146,7 @@ for stone").
 - [ ] Consider smoothing bedroom stone before the furniture goes in, and engraving it once
       there is a skilled engraver and an army to guard the added wealth (same section)
 - [ ] Hospital: beds, table, traction bench, thread, cloth, soap, clean water, chief
-      medical dwarf
+      medical dwarf, and a DOCTOR appointed to the hospital
 - [ ] One of each core workshop, plus some cloth, leather, gems, bone, bars and wood,
       ready for strange moods
 - [ ] Nobles' rooms, demands and mandates met (`nobles.demands`; `commands.md`,

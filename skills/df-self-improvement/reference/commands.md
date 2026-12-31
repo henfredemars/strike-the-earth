@@ -480,7 +480,8 @@ A guild that petitions again for a hall you already have was probably never told
 
 `zone.assign_role` fills a location's post: TAVERN_KEEPER, SCHOLAR, SCRIBE, and in a
 hospital (once there is a chief medical dwarf) DOCTOR, DIAGNOSTICIAN, SURGEON or
-BONE_DOCTOR. A dwarf holds one such post at a time. Performers are the exception:
+BONE_DOCTOR. A hospital needs a DOCTOR (or all three specialists); the chief medical
+dwarf is not one. A dwarf holds one such post at a time. Performers are the exception:
 `zone.assign_role_ui ... role=PERFORMER`.
 
 **Artifacts on display:** an unplaced artifact can be stolen. Artifact furniture is

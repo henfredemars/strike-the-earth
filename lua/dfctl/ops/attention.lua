@@ -255,6 +255,19 @@ local function diplomat()
     end
 end
 
+-- The medical dwarf does not staff a hospital: it needs a doctor appointed to it,
+-- or each of the three specialists.
+local function has_doctor(location_id)
+    local held = {}
+    for _, o in ipairs(df.global.world.occupations.all) do
+        if o.location_id == location_id and o.site_id == df.global.plotinfo.site_id and o.unit_id >= 0 then
+            local u = util.unit_by_id(o.unit_id)
+            if u and dfhack.units.isAlive(u) then held[df.occupation_type[o.type]] = true end
+        end
+    end
+    return held.DOCTOR or (held.DIAGNOSTICIAN and held.SURGEON and held.BONE_DOCTOR) or false
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -269,16 +282,17 @@ M["fort.attention"] = function(args, ctx)
             unequipped[#unequipped + 1] = unarmed(u)
         end
     end
-    local hospital = false
+    local hospital, no_doctor = false, {}
     for _, loc in ipairs(df.global.world.world_data.active_site[0].buildings) do
         if loc:getType() == df.abstract_building_type.HOSPITAL and not loc.flags.DOES_NOT_EXIST then
             hospital = true
+            if not has_doctor(loc.id) then no_doctor[#no_doctor + 1] = loc.id end
         end
     end
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
-        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hostiles = hostiles(), stressed = stressed,
+        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = hostiles(), stressed = stressed,
         petitions_pending = #pending, petitions = require('dfctl.ops.petitions')._pending(),
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         unpastured_grazers = unpastured(), zones_off = zones_off(),
