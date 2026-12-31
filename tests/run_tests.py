@@ -2842,6 +2842,7 @@ def test_attention():
     """fort.attention against fixtures: a patient, a loose artifact, soldiers without gear."""
     leave_menus()
     a = call("fort.attention")["data"]
+    assert isinstance(a["stranded"], (list, dict)), a   # warn-stranded loads and answers
     assert isinstance(a["hospital"], bool), a
     assert not a["hospitals_without_doctor"] or a["hospital"], a
 

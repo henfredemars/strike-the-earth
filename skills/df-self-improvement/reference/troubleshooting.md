@@ -209,6 +209,10 @@ below). Only if it is really safe, or really meant, add `confirm=true`.
 When a miner strikes damp or warm stone, the turn stops and `turn.py` clears the
 dig marks within 5 tiles. Find out what is behind the rock before marking again.
 
+A `STRANDED` line is DFHack's warning that citizens cannot walk to the largest
+group. Either side may be the one without food or drink: check both, and give
+them a way through before anything else.
+
 **Warning: fluids are very dangerous, magma most of all, and can easily lose the
 fort.** Before any dig, channel or pump that touches them: know the source, where
 the fluid will go, and how to stop it, and get everyone clear.

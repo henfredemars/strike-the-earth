@@ -268,6 +268,20 @@ local function has_doctor(location_id)
     return held.DOCTOR or (held.DIAGNOSTICIAN and held.SURGEON and held.BONE_DOCTOR) or false
 end
 
+-- DFHack's own "citizens are stranded" notification, which the player sees on screen.
+-- It decides who counts; the largest connected group is never listed.
+local function stranded()
+    local groups, _, main = reqscript('warn-stranded').getStrandedGroups()
+    local out = {}
+    for _, g in ipairs(groups) do
+        local names = {}
+        for _, u in ipairs(g.units) do names[#names + 1] = util.unit_name(u) end
+        local x, y, z = dfhack.units.getPosition(g.units[1])
+        out[#out + 1] = { count = #g.units, names = names, x = x, y = y, z = z }
+    end
+    return out
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -299,7 +313,7 @@ M["fort.attention"] = function(args, ctx)
         loose_artifacts = loose_artifacts(),
         unhonoured_dead = require('dfctl.ops.memorial')._unhonoured(),
         crimes = require('dfctl.ops.justice')._open(),
-        alerts = alerts(),
+        alerts = alerts(), stranded = stranded(),
         stone = stone(citizens),
         brewing = brewing(), population = #citizens,
         nobles = require('dfctl.ops.nobles')._demands(), agreements = agreements(), kitchen = kitchen(), diplomat = diplomat(),
@@ -307,7 +321,7 @@ M["fort.attention"] = function(args, ctx)
 end
 
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone and craft capacity", params = {} },
+    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone, craft capacity and stranded citizens", params = {} },
 }
 
 return M

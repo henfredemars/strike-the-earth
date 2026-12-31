@@ -412,6 +412,8 @@ def attention_is_put_into_words():
                  "Inod (body armour, shield)", "iron battle axe", "outside", "3 new combat reports"):
         assert part in text, (part, text)
     assert open_alerts == "COMBAT 5", open_alerts
+    cut = dict(quiet, stranded=[{"count": 2, "names": ["Urist", "Inod"], "x": 1, "y": 2, "z": 3}])
+    assert "STRANDED: 2 citizens" in turn.attention_lines(quiet, cut)[0][0]
     empty = turn.attention_lines(quiet, dict(quiet, hospitals_without_doctor=[7]))[0]
     assert len(empty) == 1 and "no doctor at hospital location 7" in empty[0], empty
 

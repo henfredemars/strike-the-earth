@@ -670,6 +670,9 @@ def attention_lines(before, now):
         return f"{n} {word}{'' if n == 1 else 's'}"
 
     todo = []
+    for g in now.get("stranded") or []:
+        todo.append(f"STRANDED: {count(g['count'], 'citizen')} cut off from the largest group, near "
+                    f"{g['x']},{g['y']},{g['z']} ({some(g['names'], str)}). They may have no way to food or drink")
     for m in now.get("moods") or []:
         who = f"{m['name']} is in a {m['mood'].lower()} mood"
         if m.get("days"):
