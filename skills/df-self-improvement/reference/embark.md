@@ -25,12 +25,16 @@ the lowest match, e.g. "Embark" or "Confirm"). `bin/df-wait "Play now"` waits fo
 Right click zooms out (`bin/dfctl ui.click x=COL y=ROW button=right`). Without
 `--choose-site` the script picks open, farmable ground itself, which suits the test fort.
 
+**Required: goblins among the neighbours.** `embark.info` must list `Goblins` under
+`Neighbors:`; if it does not, choose another site. They are always at war with us, and
+without them the fort is never besieged and its defences are never tested. So plan
+for it: walls or a bridge to shut the way in, and a trained squad before the fort is rich.
+
 **What to prefer** (guidelines; say in `notes/EXPANSION_PLAN.md` what you chose and why):
 
 - A climate that favours survival: not a glacier or desert, trees, soil, flowing water.
 - Access to trade: dwarves at least, with a site within a few days' travel.
-- No neighbour at war with us nearby. Goblins always are, so the farther the better;
-  the same for necromancer towers.
+- Avoid necromancer towers nearby.
 - Good to have: metal ore, flux stone. An aquifer is fine (we drain it).
 
 A dangerous site is allowed, but we have no guidance for playing one yet: expect

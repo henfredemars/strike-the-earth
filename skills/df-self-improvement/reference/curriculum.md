@@ -8,14 +8,15 @@ the first time you reach it, and add what you learn to `docs/PLAYBOOK.md`.
 
 ## Stage 0: Choose a site (new forts only)
 
-How to look around and choose: `embark.md`. These are preferences, not rules:
-choose otherwise if you have a reason, and write it down.
+How to look around and choose: `embark.md`. Apart from the goblins, these are
+preferences: choose otherwise if you have a reason, and write it down.
 
 - [ ] Same world as the last fort, unless there is a good reason
 - [ ] A climate that favours survival; access to trade (dwarves at least)
-- [ ] No civilisation at war with us nearby. Goblins always are: keep away from
-      them and from necromancer towers. A dangerous site is allowed, but we have no
-      guidance for one yet: expect attacks early
+- [ ] **Required:** `Goblins` among the neighbours (`embark.info`), so defences get
+      tested; choose another site without them. Expect attacks: walls or a bridge,
+      and soldiers in training early
+- [ ] No necromancer towers nearby
 - [ ] Not a glacier, desert or evil biome
 - [ ] Has trees, soil, and running or underground water
 - [ ] Metal ore, ideally flux stone; note any aquifer (we may drain it)
