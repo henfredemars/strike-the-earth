@@ -199,3 +199,85 @@ before they hurt others. Send them back after (`military.cancel_orders`).
 violent on their own: they are still a citizen, and killing one deliberately can
 cause serious loyalty and retaliation trouble. A stationed squad deals with them
 by itself once they are a threat.
+
+## Flooding
+
+A dig or construction removal close to water (3/7 or deeper) or any magma is refused: nothing is marked,
+and the turn stops there. Look first (`world.map`, this level and those above and
+below). Only if it is really safe, or really meant, add `confirm=true`.
+
+When a miner strikes damp or warm stone, the turn stops and `turn.py` clears the
+dig marks within 5 tiles. Find out what is behind the rock before marking again.
+
+**Warning: fluids are very dangerous, magma most of all, and can easily lose the
+fort.** Before any dig, channel or pump that touches them: know the source, where
+the fluid will go, and how to stop it, and get everyone clear.
+
+The order of priorities is in `docs/STRATEGY.md`. Use 1-3 step turns with `--days 0.1`.
+
+**1. Get everyone out.** The safe burrow must be somewhere the water can't reach
+(higher is safer), with a dry route to it. Keep nobody assigned to it.
+
+```bash
+bin/dfctl burrow.list
+bin/dfctl burrow.create name="Safe"
+bin/dfctl burrow.add_rect name="Safe" x1=X1 y1=Y1 z1=Z x2=X2 y2=Y2 z2=Z
+bin/dfctl burrow.civalert name="Safe" enabled=true
+bin/dfctl burrow.civalert active=true      # active=false once it is over
+```
+
+Soldiers, or anyone the alert doesn't move: station their squad somewhere dry
+(`military.station`). A temporary squad also works for civilians
+(`military.squad_create`, `military.assign`); release its members afterwards with
+`military.unassign`. Check positions to confirm people actually left.
+
+**2. Contain.** Close the water off from the dry side (`build.construction
+type=Wall`), without sealing anyone in. Check that levels below aren't filling.
+
+A built wall or floor is not a building any more: `build.remove` can't touch it. Use
+`designate.rect mode=remove_construction` (add `dry_run=true` to look first), and
+check what water it is holding back before you do.
+
+**3. Recover, if wanted.** Screw pumps lift the water back out. First confirm the
+source is stopped, or you are pumping a river.
+
+**Plan where the water goes before you build.** It does not vanish: it pours out
+beside the pump, on the pump's level, one level above the water. Without a place
+for it, it floods somewhere else or backs up until the pump stops moving anything.
+
+- **Pick a destination:** a sealed, dug-out tank or an unused level below the outlet
+  (channel or stairs down to it), the outdoors, or back into the river it came from
+  if that is safe.
+- **Big enough:** each tile holds 7/7. As a rough check, give it at least as many
+  tiles as there are flooded tiles, counting depth; spread thinly over a floor,
+  water slowly evaporates.
+- **Keep it apart:** no open route from the destination back to the cleared area,
+  the stairwell or anywhere anyone lives. Wall or door off the outlet first.
+- **A higher destination** needs another pump per level.
+
+**Then place and run it.** The pump is two tiles in a line. `x,y,z` is the input
+tile, where the operator stands, and `from=` is the side it draws from. For
+`from=north`:
+
+```
+y-1   open space (channel it), water one level down   <- source
+y     input: the operator stands here, on dry floor   <- x,y,z
+y+1   output: blocks the way
+y+2   where the water pours out                        <- outlet, leads to the destination
+```
+
+```bash
+bin/dfctl workshop.add_job building_id=CARPENTER job="make wooden pipe section"
+bin/dfctl workshop.add_job building_id=CARPENTER job="make enormous wooden corkscrew"
+# the third part is one block (a mason's or carpenter's "construct blocks")
+bin/dfctl build.screw_pump x=X y=Y z=Z from=north     # reply shows source and outlet; read the warnings
+bin/dfctl build.pump id=PUMP manual=true              # once built; manual=false stops it
+```
+
+Run 1-3 step turns. Each time, `build.list type=ScrewPump` shows the depth at the
+source and outlet; also check the destination and the levels below with `world.map`.
+Stop (`manual=false`) if water appears anywhere unplanned. A source under 2/7 can't
+be pumped; what is left evaporates. **Don't pump magma with `dfctl` yet.**
+It needs a block, corkscrew and pipe section that are all magma-safe, and
+`build.screw_pump` takes whatever parts are free. Powering pumps
+with water wheels or windmills is not supported by `dfctl` yet.

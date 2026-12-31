@@ -134,6 +134,56 @@ function M.pos_str(p)
     return ('(%d,%d,%d)'):format(p.x or 0, p.y or 0, p.z or 0)
 end
 
+-- A tile's liquid_type is a boolean here, while df.tile_liquid.Magma is the
+-- number 1: comparing the two calls all magma water.
+function M.is_magma(liquid_type)
+    return liquid_type == true or liquid_type == df.tile_liquid.Magma
+end
+
+-- Water or magma the player can see close to a dig: within FLUID_MARGIN tiles on
+-- its own levels, and beside it on the level above and below. Unseen tiles are not
+-- read, so this never gives away what is hidden.
+local FLUID_MARGIN = 3
+local SHALLOW_WATER = 2   -- water this deep or less is ignored; magma never is
+
+-- Is there enough liquid on a tile to matter to digging there?
+function M.risky_liquid(flags)
+    return flags.flow_size > SHALLOW_WATER or (flags.flow_size > 0 and M.is_magma(flags.liquid_type))
+end
+
+function M.fluid_warnings(p1, p2)
+    local found = {}
+    for z = p1.z - 1, p2.z + 1 do
+        local pad = (z >= p1.z and z <= p2.z) and FLUID_MARGIN or 1
+        for x = p1.x - pad, p2.x + pad do
+            for y = p1.y - pad, p2.y + pad do
+                local f = dfhack.maps.isValidTilePos(x, y, z) and dfhack.maps.getTileFlags(x, y, z)
+                if f and not f.hidden and M.risky_liquid(f) then
+                    local magma = M.is_magma(f.liquid_type)
+                    local kind = magma and 'MAGMA' or 'WATER'
+                    local w = found[kind] or { n = 0, depth = 0 }
+                    found[kind] = w
+                    w.n = w.n + 1
+                    -- report the deepest tile: that is the one worth looking at
+                    if f.flow_size > w.depth then w.depth, w.at = f.flow_size, { x = x, y = y, z = z } end
+                end
+            end
+        end
+    end
+    local out = {}
+    for _, kind in ipairs({ 'MAGMA', 'WATER' }) do
+        local w = found[kind]
+        if w then
+            out[#out + 1] = ('%s NEARBY: %d tile(s) close to this dig, up to %d/7 deep at %s. Digging into it floods '
+                .. 'the fort; look with world.map first'):format(kind, w.n, w.depth, M.pos_str(w.at))
+        end
+    end
+    return out
+end
+
+-- What a refusal for nearby liquid starts with; turn.py stops the turn on it.
+M.FLUID_REFUSED = 'REFUSED, liquid nearby'
+
 function M.require_map()
     if not dfhack.isWorldLoaded() then return nil, 'no world loaded' end
     if not dfhack.isMapLoaded() then return nil, 'no map loaded' end

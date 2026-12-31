@@ -136,6 +136,23 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - A dig can open into a cavern or cave, and things climb up. Check seals and open
   routes after mining.
 
+## Flooding
+
+**Warning: fluids are very dangerous, magma most of all. Messing with them can
+easily lose the run.** Don't move, tap or breach water or magma without a plan
+for where it goes and how to stop it. Magma can be pumped only by a pump whose
+parts are all magma-safe.
+
+In this order:
+
+1. **Save lives.** Get units out of the way as fast as possible. Prefer a
+   civilian alert with a safe burrow; a temporary squad stationed somewhere dry
+   also works. Commands: `troubleshooting.md` in the play skill, "Flooding".
+2. **Contain** the water.
+3. **Recover** the flooded area, only if it is wanted. Screw pumps can return the
+   water once nothing is refilling it. A breach into something like a river may
+   simply mean the area is lost.
+
 ## Fair information
 
 - Use only what the player could see. Don't consult item or terrain listings from

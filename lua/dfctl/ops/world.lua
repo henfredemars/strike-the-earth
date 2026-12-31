@@ -160,7 +160,7 @@ end
 local BUILDING_CHARS = {
     Bed = 'B', Door = 'D', Table = 'A', Chair = 'C', Cabinet = 'N', Box = 'O', Coffin = 'K',
     Workshop = 'W', Furnace = 'F', Stockpile = '=', FarmPlot = 'P', Trap = 'L', Bridge = 'G',
-    Hatch = 'H', TradeDepot = 'M', TractionBench = 'R', Construction = 'c',
+    Hatch = 'H', TradeDepot = 'M', TractionBench = 'R', Construction = 'c', ScrewPump = 'S',
 }
 local MAP_LEGEND = {
     ['?'] = 'unrevealed', ['#'] = 'wall', ['.'] = 'floor', [' '] = 'open air', ['^'] = 'ramp',
@@ -185,7 +185,7 @@ local function map_char(pos, citizens)
         return BUILDING_CHARS[enum_name(df.building_type, b:getType())] or '*'
     end
     if info.flow_size and info.flow_size > 0 then
-        if info.liquid_type == df.tile_liquid.Magma then return '!' end
+        if util.is_magma(info.liquid_type) then return '!' end
         return info.flow_size >= 3 and '≈' or '~'
     end
     local shape = info.shape
@@ -271,7 +271,7 @@ M["world.scan"] = function(args, ctx)
                 local pos = { x = x, y = y, z = z }
                 local info = tile_info(pos)
                 local cat = classify(info)
-                if info.flow_size and info.flow_size > 0 and info.liquid_type then cat = 'liquid' end
+                if info.flow_size and info.flow_size > 0 then cat = 'liquid' end
                 counts[cat] = (counts[cat] or 0) + 1
                 if not info.hidden then counts.visible = (counts.visible or 0) + 1 else counts.hidden = (counts.hidden or 0) + 1 end
                 if info.dig ~= 'No' then counts.designated = (counts.designated or 0) + 1 end

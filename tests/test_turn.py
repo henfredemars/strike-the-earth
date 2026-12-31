@@ -337,6 +337,41 @@ def an_aquifer_dig_holds_time_until_drained():
     assert problem is None and not left and t.waits == 1, (problem, left)
 
 
+def a_dig_refused_for_liquid_stops_the_turn():
+    class Near(Fake):
+        def op(self, name, args=None, wait=False):
+            if name == "designate.rect":
+                return {"ok": False, "error": turn.FLUID_REFUSED + ": WATER NEARBY"}
+            return super().op(name, args, wait)
+
+    lines = ["designate.rect mode=mine x=1 y=1 z=1 width=2 height=2", "designate.trees count=1", "wait days=1"]
+    t = Near()
+    with contextlib.redirect_stdout(io.StringIO()):
+        problem, left = t.play(lines, ok_warnings=True)   # not something to wave through
+    assert "refused" in problem and t.waits == 0 and not t.ran and left == lines, (problem, left, t.ran)
+
+
+def damp_stone_clears_the_digging_around_it():
+    class Damp(turn.Turn):
+        def __init__(self):
+            super().__init__(ROOT, None)
+            self.cleared = []
+
+        def op(self, name, args=None, wait=False):
+            if name == "designate.rect":
+                self.cleared.append(args)
+                return {"ok": True, "data": {"changed": 4}}
+            return {"ok": True, "data": {"map_size": {"x": 100, "y": 100, "z": 50}}}
+
+    t = Damp()
+    said = t.stop_digging([{"text": "Digging designation cancelled: damp stone located.",
+                            "pos": {"x": 2, "y": 50, "z": 10}}])
+    assert "DIGGING STOPPED" in said and t.cleared == [
+        {"mode": "clear", "x1": 0, "x2": 7, "y1": 45, "y2": 55, "z1": 9, "z2": 11}], (said, t.cleared)
+    assert t.stop_digging([{"text": "A vile force of darkness has arrived!"}]) == "" and len(t.cleared) == 1
+    assert "NOTHING was cleared" in t.stop_digging([{"text": "warm stone located"}])
+
+
 def only_plain_waits_count_toward_the_day_limit():
     lines = ["wait days=6", 'wait days=4 for="Dig"', "wait"]
     assert turn.plain_days(Fake(), lines) == 8, turn.plain_days(Fake(), lines)
@@ -504,7 +539,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, only_plain_waits_count_toward_the_day_limit,
+TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, a_dig_refused_for_liquid_stops_the_turn, damp_stone_clears_the_digging_around_it, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, animals_growing_up_is_routine, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

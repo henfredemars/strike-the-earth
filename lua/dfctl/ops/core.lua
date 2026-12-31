@@ -192,7 +192,9 @@ local function collect_new_notices(snapshot, ignore_patterns)
                     if pat ~= '' and lower:find(tostring(pat):lower(), 1, true) then ignored = true; break end
                 end
                 if not ignored then
-                    out[#out + 1] = { id = a.id, text = text, type = tostring(a._type or ''), repeat_count = repeats }
+                    local at = nil -- where the player would be taken by clicking it
+                    if a.pos and a.pos.x >= 0 then at = { x = a.pos.x, y = a.pos.y, z = a.pos.z } end
+                    out[#out + 1] = { id = a.id, text = text, type = tostring(a._type or ''), repeat_count = repeats, pos = at }
                 end
             end
         end

@@ -8,7 +8,7 @@ local MODES = {
     mine = 'dig', channel = 'dig', upstair = 'dig', downstair = 'dig',
     updownstair = 'dig', ramp = 'dig', gather = 'dig',
     chop = 'chop', smooth = 'smooth', engrave = 'engrave', fortification = 'smooth',
-    clear = 'clear',
+    clear = 'clear', remove_construction = 'remove',
 }
 
 local DIG_ENUM = {
@@ -35,13 +35,18 @@ local function mark_block_designated(pos)
     pcall(function() dfhack.maps.getTileBlock(pos).flags.designated = true end)
 end
 
+-- The jobs a dig mark turns into; on a construction it is a removal.
+local function is_mark_job(j)
+    return j.job_type == df.job_type.Dig or j.job_type == df.job_type.RemoveConstruction
+end
+
 local function cancel_dig_jobs_at(pos)
     local canceled = 0
     local doomed = {}
     -- world.jobs.list is not always a plain next-linked list; utils.listpairs
     -- handles the actual container shape used by this DFHack build.
     for _, j in utils.listpairs(df.global.world.jobs.list) do
-        if j and j.job_type == df.job_type.Dig and j.pos
+        if j and is_mark_job(j) and j.pos
             and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
         then
             doomed[#doomed + 1] = j
@@ -54,14 +59,14 @@ local function cancel_dig_jobs_at(pos)
     -- game refuses to cancel a claimed job.
     local remaining = 0
     for _, j in utils.listpairs(df.global.world.jobs.list) do
-        if j and j.job_type == df.job_type.Dig and j.pos
+        if j and is_mark_job(j) and j.pos
             and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
         then
             pcall(dfhack.job.removeJob, j)
         end
     end
     for _, j in utils.listpairs(df.global.world.jobs.list) do
-        if j and j.job_type == df.job_type.Dig and j.pos
+        if j and is_mark_job(j) and j.pos
             and j.pos.x == pos.x and j.pos.y == pos.y and j.pos.z == pos.z
         then
             remaining = remaining + 1
@@ -169,7 +174,53 @@ end
 -- Mark one tile, or say why it cannot be. flags.dig holds the dig kind (also used
 -- to gather shrubs); flags.smooth is 1 to smooth (or carve a fortification into an
 -- already smooth wall) and 2 to engrave.
-local function apply_mode(pos, flags, mode, start_pos, check_reach)
+-- The game's "remove construction": marks a built one for a dwarf to take down,
+-- and cancels one not yet built at once.
+local function remove_construction(pos, flags, dry)
+    local b = dfhack.buildings.findAtTile(pos)
+    local planned = b and b:getType() == df.building_type.Construction
+    if planned and b:getBuildStage() >= b:getMaxBuildStage() then
+        -- until the next tick the game still holds the finished building, and
+        -- designateRemove says yes without marking anything
+        return false, 'finished this instant: let a little time pass'
+    end
+    if not planned then
+        if flags.hidden or not dfhack.constructions.findAtTile(pos) then return false, 'no construction' end
+        if flags.dig == df.tile_dig_designation.Default then return false, 'already designated' end
+    end
+    if dry then return true end
+    if not dfhack.constructions.designateRemove(pos) then return false, 'no construction' end
+    if not planned and dfhack.maps.getTileFlags(pos).dig ~= df.tile_dig_designation.Default then
+        return false, 'the game did not take the mark'
+    end
+    return true
+end
+
+-- Tiles of liquid the player can see beside or above the constructions in a box.
+local function liquid_beside_constructions(p1, p2)
+    local wet, n = {}, 0
+    for z = p1.z, p2.z do
+        for x = p1.x, p2.x do
+            for y = p1.y, p2.y do
+                if dfhack.constructions.findAtTile(x, y, z) then
+                    for _, d in ipairs({ { 0, 0, 0 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 } }) do
+                        local nx, ny, nz = x + d[1], y + d[2], z + d[3]
+                        local key = nx .. ',' .. ny .. ',' .. nz
+                        local f = not wet[key] and dfhack.maps.isValidTilePos(nx, ny, nz)
+                            and dfhack.maps.getTileFlags(nx, ny, nz)
+                        if f and not f.hidden and util.risky_liquid(f) then
+                            wet[key] = true
+                            n = n + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
+local function apply_mode(pos, flags, mode, start_pos, check_reach, dry)
     if check_reach and mode ~= 'clear' then
         local reachable, why = util.reachable_from_fort(pos, start_pos)
         if not reachable then return false, why or 'unreachable' end
@@ -227,6 +278,7 @@ local function apply_mode(pos, flags, mode, start_pos, check_reach)
         flags.smooth = 2
         return true
     end
+    if mode == 'remove_construction' then return remove_construction(pos, flags, dry) end
     if mode == 'clear' then
         local changed = false
         if flags.dig ~= df.tile_dig_designation.No then flags.dig = df.tile_dig_designation.No; changed = true end
@@ -315,6 +367,22 @@ local function do_rect(args, ctx, override_mode)
             ctx.warn(msg)
         end
     end
+    -- A dig or removal close to liquid marks nothing unless confirm=true says to.
+    local risks = {}
+    if mode == 'remove_construction' then
+        local wet = liquid_beside_constructions(p1, p2)
+        if wet > 0 then
+            risks[1] = ('WATER OR MAGMA: %d tile(s) of liquid are beside or above these constructions; '
+                .. 'removing a wall or floor that holds it back lets it through'):format(wet)
+        end
+    elseif DIG_MODES[mode] then
+        risks = util.fluid_warnings(p1, p2)
+    end
+    if #risks > 0 and not confirm and not dry then
+        return nil, ('%s: %s. NOTHING was designated. If you have looked and still want it, repeat with confirm=true')
+            :format(util.FLUID_REFUSED, table.concat(risks, '; '))
+    end
+    for _, risk in ipairs(risks) do ctx.warn(risk) end
     local preflight = nil
     if DIG_MODES[mode] then
         local wet = aquifer_near(p1, p2)
@@ -397,7 +465,7 @@ local function do_rect(args, ctx, override_mode)
                     -- A dry run makes the mark to learn whether it would take, then puts it back.
                     if dry then
                         local before_dig, before_smooth = flags.dig, flags.smooth
-                        local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach)
+                        local ok, reason = apply_mode(pos, flags, mode, start_pos, per_tile_reach, true)
                         if ok then
                             changed = changed + 1
                             if #samples < limit then samples[#samples + 1] = { x = x, y = y, z = z } end
@@ -778,7 +846,7 @@ end
 
 local DESIGNATION_JOBS = {}
 for _, name in ipairs({ 'Dig', 'CarveUpwardStaircase', 'CarveDownwardStaircase', 'CarveUpDownStaircase',
-    'CarveRamp', 'DigChannel', 'RemoveStairs', 'FellTree', 'GatherPlants', 'SmoothWall', 'SmoothFloor',
+    'CarveRamp', 'DigChannel', 'RemoveStairs', 'RemoveConstruction', 'FellTree', 'GatherPlants', 'SmoothWall', 'SmoothFloor',
     'DetailWall', 'DetailFloor', 'CarveFortification' }) do
     DESIGNATION_JOBS[df.job_type[name]] = true
 end
@@ -814,7 +882,7 @@ M["designate.progress"] = function(args, ctx)
 end
 
 M._meta = {
-    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, fortification (arrow slits in a smoothed wall), clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "confirm", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
+    ["designate.rect"] = { read = false, description = "Designate a map rectangle (x1..z2 corners, or x,y,z,width,height on one level): mine, channel, stairs, ramp, chop, gather, smooth, engrave, fortification (arrow slits in a smoothed wall), remove_construction (take down built walls, floors, stairs...; cancels unbuilt ones at once), clear; supports priority (1-7; default 3 for main digs, 7 for general rock/ore, 1 for emergencies), dig preflight warnings (MINE labor + pickaxes), refuses digs and removals close to visible water or magma unless confirm=true, dry_run and reachability validation", params = { "mode", "x1", "y1", "z1", "x2", "y2", "z2", "x", "y", "z", "width", "height", "dry_run", "confirm", "check_reachability", "priority=3", "auto_reveal", "sample_limit" } },
     ["designate.trees"] = { read = false, description = "Cut down N reachable unmarked trees nearest to x/y/z (or fort center); reports remaining reachable trees and warns when below warn_remaining (rationing); clear warning when area/embark has no trees", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true", "warn_remaining=5" } },
     ["designate.gather"] = { read = false, description = "Designate gathering N nearest reachable unmarked shrubs (fruits/plants) to x/y/z or fort center; reports remaining and handles no shrubs clearly", params = { "count=1", "x", "y", "z", "radius=100", "dry_run", "check_reachability=true" } },
     ["designate.progress"] = { read = true, description = "How much of a rectangle is still marked or being worked (used by turn.py's wait for=$room)", params = { "x1", "y1", "z1", "x2", "y2", "z2" } },

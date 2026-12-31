@@ -185,7 +185,7 @@ local function ground(x, y, z)
     if flags.hidden then return 'unknown', flags end
     local tt = dfhack.maps.getTileType(x, y, z)
     local attrs = df.tiletype.attrs[tt]
-    if flags.flow_size > 0 then return flags.liquid_type == df.tile_liquid.Magma and 'magma' or 'water', flags end
+    if flags.flow_size > 0 then return util.is_magma(flags.liquid_type) and 'magma' or 'water', flags end
     local shape = df.tiletype_shape[attrs.shape] or ''
     if attrs.material == df.tiletype_material.ROOT and shape == 'WALL' then return 'root', flags end
     if tostring(df.tiletype[tt]):find('TreeTrunk', 1, true) then return 'tree', flags end
@@ -691,6 +691,27 @@ M["plan.apply"] = function(args, ctx)
     local ordering, oe = util.bool_arg(args.order, 'order', true)
     if ordering == nil then return nil, oe end
     local report, order, items, links = examine(plan)
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return nil, ce end
+    if not auto and not (confirm or plan.confirm) then
+        local lo, hi
+        for _, t in ipairs(order) do
+            if t.dig then
+                lo = lo or { x = t.x, y = t.y, z = plan.z }
+                hi = hi or { x = t.x, y = t.y, z = plan.z }
+                lo.x, lo.y = math.min(lo.x, t.x), math.min(lo.y, t.y)
+                hi.x, hi.y = math.max(hi.x, t.x), math.max(hi.y, t.y)
+            end
+        end
+        local risks = lo and util.fluid_warnings(lo, hi) or {}
+        if #risks > 0 then
+            return nil, ('%s: %s. NOTHING was applied. If you have looked and still want it, repeat with confirm=true')
+                :format(util.FLUID_REFUSED, table.concat(risks, '; '))
+        end
+    end
+    local newly_confirmed = confirm and not plan.confirm
+    if confirm then plan.confirm = true end
+    if newly_confirmed and plan.saved then save(plan) end
     if not plan.saved then
         if #report.problems > 0 and not force then
             return nil, 'not applied; fix these or give force=true: ' .. table.concat(report.problems, '; ')
@@ -711,7 +732,7 @@ M["plan.apply"] = function(args, ctx)
     local function mark()   -- one call for each stretch of a row
         if not run then return end
         local _, err = designate({ x1 = run.x, y1 = run.y, z1 = z, x2 = run.x + run.n - 1, y2 = run.y, z2 = z,
-            mode = run.mode, check_reachability = false }, ctx)
+            mode = run.mode, check_reachability = false, confirm = plan.confirm }, ctx)
         if err then wait(err) else marked = marked + run.n end
         run = nil
     end
@@ -757,7 +778,7 @@ M["plan.apply"] = function(args, ctx)
         local set = mode == 'mine' and flags.dig ~= df.tile_dig_designation.No or mode ~= 'mine' and flags.smooth ~= 0
         if set or job_at(t.x, t.y) then return true end
         local _, err = designate({ x1 = t.x, y1 = t.y, z1 = z, x2 = t.x, y2 = t.y, z2 = z,
-            mode = mode, check_reachability = false }, ctx)
+            mode = mode, check_reachability = false, confirm = plan.confirm }, ctx)
         if err then wait(err) else marked = marked + 1 end
         return not err
     end
@@ -937,7 +958,7 @@ end
 
 M._meta = {
     ["plan.check"] = { read = true, description = "Check a drawing for faults (digging, sky, tree roots, seal when bridges rise, wagon route to the depot) and count what is left", params = { "name", "x", "y", "z", "rows (first time)", "raise" } },
-    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now, ordering missing furniture and zoning bedrooms; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "force=false", "auto=false (place and link only; mark no digging)", "order=true (queue orders for missing furniture and mechanisms)" } },
+    ["plan.apply"] = { read = false, description = "Dig and build a drawing, as far as it can now, ordering missing furniture and zoning bedrooms; run again with just the name until done=true", params = { "name", "x", "y", "z", "rows (first time)", "raise", "force=false", "confirm=false (dig although water or magma is close)", "auto=false (place and link only; mark no digging)", "order=true (queue orders for missing furniture and mechanisms)" } },
     ["plan.list"] = { read = true, description = "Saved drawings for this fort and whether each is finished", params = {} },
     ["plan.drop"] = { read = false, description = "Forget a saved drawing, so turns stop carrying it on", params = { "name" } },
 }

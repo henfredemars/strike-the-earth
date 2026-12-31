@@ -92,6 +92,15 @@ GUARDED = ("military.", "burrow.", "build.pull_lever", "build.lock_door", "world
 FURNITURE = (("BED", "beds"), ("DOOR", "doors"), ("TABLE", "tables"), ("CHAIR", "chairs"))
 
 
+# how a dig close to water or magma is refused (util.FLUID_REFUSED in the Lua)
+FLUID_REFUSED = "REFUSED, liquid nearby"
+
+
+# the game's notices when a miner uncovers water or magma behind the rock
+STRUCK = ("damp stone located", "warm stone located")
+STRUCK_RADIUS = 5
+
+
 def guarded(op, args):
     return op.startswith(GUARDED) or (op == "designate.rect" and args.get("mode") == "clear")
 
@@ -108,6 +117,8 @@ def summary(parsed, days):
             text = "fell trees"
         elif op == "designate.gather":
             text = "gather plants"
+        elif op.startswith("designate.") and raw.get("mode") == "remove_construction":
+            text = "remove constructions"
         elif op.startswith("designate.") and raw.get("mode") != "clear" and op != "designate.progress":
             text = "dig"
         elif op in ("build.remove", "build.rename", "build.list", "build.pull_lever", "build.link_lever"):
@@ -352,6 +363,10 @@ class Turn:
             except (Stop, ValueError) as e:
                 print(f"  FAIL {line}\n       {e}")
                 not_done.append(line)
+                if FLUID_REFUSED in str(e):
+                    # not overridden by --ok-warnings: the rest of the turn assumed this dig
+                    rest = [x for x in todo[i + 1:] if x in lines]
+                    return f"'{op}' was refused: liquid nearby. No time has passed since", not_done + rest
                 if guarded(op, raw):
                     hold = f"'{op}' failed"
         return halted, not_done
@@ -455,8 +470,9 @@ class Turn:
             self.ticks += ran
             left -= max(ran, 1)
             if res.get("reason") == "notice":
-                texts = [x["text"] for x in res.get("notices") or []]
-                raise Stop("NOTICE: " + brief_notice(texts))
+                notices = res.get("notices") or []
+                texts = [x["text"] for x in notices]
+                raise Stop("NOTICE: " + brief_notice(texts) + self.stop_digging(notices))
             v, _ = self.look()
             self.advance_plans()
             self.sample(v, ran)
@@ -478,6 +494,33 @@ class Turn:
             raise Unfinished(f"it is still unfinished after {days:g} days")
         if job:
             raise Unfinished(f"'{job}' jobs are still unfinished after {days:g} days")
+
+    def stop_digging(self, notices):
+        """On damp or warm stone, take the dig marks away around it. The game drops only
+        the one tile, and the miners would carry on beside it. Returns what was done."""
+        struck = [n for n in notices if any(s in n["text"].lower() for s in STRUCK)]
+        if not struck:
+            return ""
+        size = (self.op("core.status").get("data") or {}).get("map_size") or {}
+        done = []
+        for n in struck:
+            p = n.get("pos")
+            if not p or not size:
+                done.append("the spot is unknown, so NOTHING was cleared: stop the dig with mode=clear")
+                continue
+            r = STRUCK_RADIUS
+            reply = self.op("designate.rect", {
+                "mode": "clear",
+                "x1": max(0, p["x"] - r), "x2": min(size["x"] - 1, p["x"] + r),
+                "y1": max(0, p["y"] - r), "y2": min(size["y"] - 1, p["y"] + r),
+                "z1": max(0, p["z"] - 1), "z2": min(size["z"] - 1, p["z"] + 1)})
+            where = f"{p['x']},{p['y']},{p['z']}"
+            if reply.get("ok"):
+                done.append(f"DIGGING STOPPED: {reply['data'].get('changed', 0)} mark(s) within {r} tiles of {where} "
+                            "cleared. Look with world.map before marking there again")
+            else:
+                done.append(f"could NOT clear the dig marks near {where}: {reply.get('error')}")
+        return " | " + "; ".join(done)
 
     def clear_screen(self):
         """Time can't pass behind a message box, the trade screen or an open menu."""

@@ -306,6 +306,15 @@ local function carpenter_arms_defs(b)
     for _, sub in ipairs(civ.resources.training_weapon_type) do
         add(df.job_type.MakeWeapon, sub, raws.weapons[sub].name)
     end
+    -- two of a screw pump's parts, which DFHack's table lacks too
+    add(df.job_type.MakePipeSection, -1, 'pipe section')
+    for i = 0, #raws.trapcomps - 1 do
+        if raws.trapcomps[i].id == 'ITEM_TRAPCOMP_ENORMOUSCORKSCREW' then
+            defs[#defs + 1] = { name = 'make enormous wooden corkscrew', items = { log },
+                job_fields = { job_type = df.job_type.MakeTrapComponent, item_subtype = i,
+                    material_category = { wood = true } } }
+        end
+    end
     return defs
 end
 

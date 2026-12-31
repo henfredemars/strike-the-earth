@@ -602,6 +602,8 @@ def test_build_and_jobs():
     assert "make wooden barrel" not in offered, offered
     assert offered["make wooden shield"] == "MakeShield", offered
     assert offered["make wooden training axe"] == "MakeWeapon", offered
+    assert offered["make wooden pipe section"] == "MakePipeSection", offered
+    assert offered["make enormous wooden corkscrew"] == "MakeTrapComponent", offered
     assert pf.get("exclude_trader") is True and isinstance(pf.get("trader_items_excluded"), int), pf
     pf_all = call("workshop.preflight", {"building_id": w["id"], "job": "make barrel",
                                          "exclude_trader": False})["data"]
@@ -1167,6 +1169,177 @@ def test_caged_animal_release():
             call("zone.assign_animal", {"unit_id": beast["id"]}, expect_ok=not row().get("caged"))
             call("zone.remove", {"id": pen})
         call("build.remove", {"id": cage})
+
+
+def test_fluid_warning():
+    """A dig near water or magma the player can see is refused unless confirmed."""
+    x, y = find_spot(7, 3)
+    z = ov_z()
+
+    def liquid(depth, kind="Water", hidden="false"):
+        lua_line(f"local b=dfhack.maps.getTileBlock({x + 4},{y + 1},{z}); local d=b.designation[{(x + 4) % 16}][{(y + 1) % 16}]; "
+                 f"d.flow_size={depth}; d.liquid_type=df.tile_liquid.{kind}; d.hidden={hidden}; print('ok')")
+
+    def dig():
+        args = {"mode": "channel", "x": x + 1, "y": y + 1, "z": z, "width": 1, "height": 1, "dry_run": True}
+        out = cli([DFCTL, "--profile", PROFILE, "designate.rect", json.dumps(args)]).stdout
+        assert json.loads(out)["ok"], out
+        return out
+
+    def refused(op, args):
+        return call(op, args, expect_ok=False)["error"]
+
+    spot = {"mode": "channel", "x": x + 1, "y": y + 1, "z": z, "width": 1, "height": 1}
+    drawing = {"name": "t-wet", "x": x + 4, "y": y + 1, "z": z - 1, "rows": ["."]}   # right under the liquid
+
+    def saved():
+        return [p["name"] for p in call("plan.list")["data"]["plans"]]
+
+    for name in set(saved()) & {"t-wet", "t-magma"}:   # drawings outlive a restored test world
+        call("plan.drop", {"name": name})
+    try:
+        assert "NEARBY" not in dig()
+        liquid(2)   # shallow water is ignored
+        assert "NEARBY" not in dig()
+        liquid(3)
+        assert "WATER NEARBY" in dig()
+        liquid(1, "Magma")   # magma never is
+        assert "MAGMA NEARBY" in dig()
+        liquid(5)   # three tiles away
+        near = dig()
+        assert "WATER NEARBY" in near and "5/7" in near and '"changed": 1' in near, near
+        tile = {"x1": x + 4, "y1": y + 1, "z1": z, "x2": x + 4, "y2": y + 1, "z2": z}
+        found = call("world.scan", {**tile, "find": "liquid"})["data"]
+        assert found["counts"].get("liquid") == 1, found   # plain water counts
+        liquid(7, "Magma")
+        assert "MAGMA NEARBY" in dig()
+        drawn = call("world.map", {**tile, "x2": x + 5})["data"]
+        assert "!" in str(drawn["rows"]), drawn
+        plan = call("plan.check", {"name": "t-magma", "x": x + 4, "y": y + 1, "z": z, "rows": ["."]})["data"]
+        assert any("magma" in p for p in plan["problems"] + plan["notes"]), plan
+        error = refused("designate.rect", spot)
+        assert "REFUSED, liquid nearby" in error and "confirm=true" in error, error
+        assert not call("designate.progress", {"x1": x + 1, "y1": y + 1, "z1": z,
+                                               "x2": x + 1, "y2": y + 1, "z2": z})["data"]["remaining"]
+        # under the liquid's level counts too, and a drawing is refused whole
+        assert "REFUSED, liquid nearby" in refused("plan.apply", drawing)
+        assert "t-wet" not in saved()
+        assert call("designate.rect", {**spot, "confirm": True})["data"]["changed"] == 1
+        call("designate.rect", {**spot, "mode": "clear"})
+        liquid(7, hidden="true")
+        assert "NEARBY" not in dig(), "gave away a hidden tile"
+    finally:
+        liquid(0)
+
+
+def test_remove_construction():
+    """Built walls and floors are taken down by a dwarf; unbuilt ones are cancelled."""
+    stock_materials()
+    x, y = find_spot(5, 3)
+    z = ov_z()
+    wall, floor, plan = (x, y + 1), (x + 2, y + 1), (x + 4, y + 1)
+
+    def at(tile, **more):
+        return {"mode": "remove_construction", "x": tile[0], "y": tile[1], "z": z, "width": 1, "height": 1, **more}
+
+    def exists(tile):
+        return lua_line(f"print(dfhack.constructions.findAtTile({tile[0]},{tile[1]},{z}) ~= nil)") == "true"
+
+    def pending(tile):
+        return call("designate.progress", {"x1": tile[0], "y1": tile[1], "z1": z,
+                                           "x2": tile[0], "y2": tile[1], "z2": z})["data"]["remaining"]
+
+    def water(depth):
+        lua_line(f"local b=dfhack.maps.getTileBlock({wall[0] + 1},{wall[1]},{z}); "
+                 f"b.designation[{(wall[0] + 1) % 16}][{wall[1] % 16}].flow_size={depth}; print('ok')")
+
+    for tile, kind in ((wall, "Wall"), (floor, "Floor")):
+        made = call("build.construction", {"type": kind, "x": tile[0], "y": tile[1], "z": z})["data"]
+        call("test.finish_building", {"id": made["id"]})
+    early = call("designate.rect", at(wall))["data"]   # no time has passed since it was built
+    assert early["changed"] == 0 and any("instant" in r for r in early["skip_reasons"]), early
+    assert play(lambda: not call("build.list", {"type": "Construction"})["data"]["buildings"], 100)
+    none = call("designate.rect", at((x + 1, y + 1)))["data"]
+    assert none["changed"] == 0 and "no construction" in none["skip_reasons"], none
+
+    water(3)
+    try:
+        dry = cli([DFCTL, "--profile", PROFILE, "designate.rect", json.dumps(at(wall, dry_run=True))])
+        assert "WATER OR MAGMA" in dry.stdout, dry.stdout
+        assert "REFUSED" in call("designate.rect", at(wall), expect_ok=False)["error"]
+    finally:
+        water(0)
+    assert not pending(wall), "a dry run left a mark"
+    assert call("designate.rect", at(wall))["data"]["changed"] == 1
+    assert pending(wall)
+    assert call("designate.rect", at(wall, mode="clear"))["data"]["changed"] == 1
+    assert not pending(wall)
+
+    for tile in (wall, floor):
+        assert call("designate.rect", at(tile))["data"]["changed"] == 1, tile
+    assert play(lambda: not exists(wall) and not exists(floor), 6000), "not taken down"
+    assert not pending(wall) and not pending(floor)
+
+    call("build.construction", {"type": "Wall", "x": plan[0], "y": plan[1], "z": z})
+    assert call("designate.rect", at(plan))["data"]["changed"] == 1
+    assert play(lambda: not call("build.list", {"type": "Construction"})["data"]["buildings"], 100)
+    assert not exists(plan)
+
+
+def test_screw_pump():
+    """A pump is placed from real parts, a dwarf works it, and the water moves."""
+    stock_materials()
+    x, y = find_spot(3, 6)
+    z = ov_z()
+    col = x + 1
+    pump = {"x": col, "y": y + 2, "z": z, "from": "north"}   # source one down at y+1, outlet y+4
+
+    # a full 1x1 cistern under an open shaft, beside the input tile
+    def tile(tz, shape, depth):
+        lua_line(f"local b=dfhack.maps.getTileBlock({col},{y + 1},{tz}); local i,j={col}%16,{y + 1}%16; "
+                 f"b.tiletype[i][j]=df.tiletype.{shape}; local d=b.designation[i][j]; d.flow_size={depth}; "
+                 "d.liquid_type=df.tile_liquid.Water; d.hidden=false; "
+                 "dfhack.maps.enableBlockUpdates(b,true,true); print('ok')")
+
+    def built():
+        return next(b for b in call("build.list", {"type": "ScrewPump"})["data"]["buildings"] if b["id"] == made)
+
+    def working():
+        return any(j["job_type"] == "OperatePump" for j in call("jobs.list", {"limit": 1000})["data"]["jobs"])
+
+    shapes = [lua_line(f"print(df.tiletype[dfhack.maps.getTileType({col},{y + 1},{tz})])") for tz in (z, z - 1)]
+    tile(z, "OpenSpace", 0)
+    tile(z - 1, "StoneFloor1", 7)
+    made = None
+    try:
+        bad = call("build.screw_pump", {**pump, "from": "up"}, expect_ok=False)
+        assert "north" in bad["error"], bad
+        call("test.create_item", {"item": "BLOCKS", "material": "GRANITE", "count": 3})   # other sites may claim some
+        for item, mat in (("PIPE_SECTION", "PLANT:OAK:WOOD"),
+                          ("TRAPCOMP:ITEM_TRAPCOMP_ENORMOUSCORKSCREW", "PLANT:OAK:WOOD")):
+            call("test.create_item", {"item": item, "material": mat})
+        placed = call("build.screw_pump", pump)["data"]
+        made = placed["id"]
+        assert placed["from"] == "north" and placed["source"]["depth"] == 7, placed
+        assert placed["output"]["y"] == y + 3 and placed["outlet"]["y"] == y + 4, placed
+        early = call("build.pump", {"id": made, "manual": True}, expect_ok=False)
+        assert "fully built" in early["error"], early
+        assert play(lambda: built()["build_stage"] == built()["max_build_stage"], 6000), built()
+        call("build.pump", {"id": made}, expect_ok=False)
+        on = call("build.pump", {"id": made, "manual": True})["data"]
+        assert on["pump_manually"] and not on["was_manual"], on
+        assert play(lambda: built()["outlet"].get("depth", 0) > 0, 6000), built()
+        off = call("build.pump", {"id": made, "manual": False})["data"]
+        assert off["was_manual"] and not off["pump_manually"], off
+        assert play(lambda: not working(), 3000), "the Operate Pump job stayed after manual=false"
+    finally:
+        if made is not None:
+            call("build.remove", {"id": made})
+        for tz, shape in zip((z, z - 1), shapes):
+            tile(tz, shape, 0)
+        # what was pumped out spreads; later tests expect dry ground
+        lua_line(f"for x={x - 2},{x + 4} do for y={y - 2},{y + 8} do local b=dfhack.maps.getTileBlock(x,y,{z}); "
+                 "b.designation[x%16][y%16].flow_size=0 end end; print('ok')")
 
 
 def test_plan_walls():
@@ -3037,6 +3210,9 @@ def main() -> int:
         ("squad orders", test_squad_orders),
         ("animals", test_animals),
         ("caged animals", test_caged_animal_release),
+        ("screw pump", test_screw_pump),
+        ("remove construction", test_remove_construction),
+        ("fluid warning", test_fluid_warning),
         ("plan walls", test_plan_walls),
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),

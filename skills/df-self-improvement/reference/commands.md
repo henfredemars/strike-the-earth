@@ -85,6 +85,7 @@ Priority: **1 is most urgent, 7 is least.** Use 3 for rooms, 7 for bulk stone.
 ```bash
 bin/dfctl designate.rect mode=mine x=X y=Y z=Z width=5 height=5 priority=3
 bin/dfctl designate.rect mode=clear x1=X y1=Y z1=Z x2=X2 y2=Y2 z2=Z
+bin/dfctl designate.rect mode=remove_construction x=X y=Y z=Z width=1 height=3   # take down built walls, floors, stairs
 bin/dfctl designate.trees count=5
 bin/dfctl designate.gather count=20
 bin/dfctl designate.progress x1=X y1=Y z1=Z x2=X2 y2=Y2 z2=Z   # still marked or being worked
@@ -521,6 +522,8 @@ bin/dfctl build.trap type=Lever x=X y=Y z=Z name="Entry Bridge Lever"
 bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare; a dwarf does it
 bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
+bin/dfctl build.screw_pump x=X y=Y z=Z from=north        # read troubleshooting.md "Flooding" first
+bin/dfctl build.pump id=PUMP manual=true                 # plan where the water goes; false stops
 bin/dfctl build.trade_depot x=X y=Y z=Z            # 5x5 of clear floor
 bin/dfctl world.depot_access                           # want wagons: true
 # a lowered bridge does not block wagons (it can even be their way across); a raised one can

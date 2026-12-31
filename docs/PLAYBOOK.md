@@ -127,6 +127,22 @@ where possible.
   Leave the civilian-alert burrow with nobody assigned, cover every safe room,
   and use `burrow.civalert` to activate it.
 
+## Water and magma
+
+Preventing a flood is far easier than fighting one (`STRATEGY.md`, "Flooding").
+
+- Before designating near water or magma, map the whole dig plus a margin, on its
+  level and the ones above and below (`world.map`). Keep at least 3 solid tiles
+  away (an untested margin), and treat unseen ground near a river or brook as suspect.
+- A damp stone or "Dangerous terrain" notice near water means stop: clear the
+  remaining marks (`designate.rect mode=clear`) and look before letting time run.
+- Give a wing that digs near water one narrow entrance that can be walled off,
+  well away from the main stairwell.
+- Never open a new way down, a drain included, without knowing where the water
+  will go. A drain stair into an inhabited level drowns people.
+- Before walling water off, check who is on the far side: a wall can shut dwarves
+  in with it.
+
 ## Defense
 
 - Bridge width runs along x and height along y; the direction picks the edge it
