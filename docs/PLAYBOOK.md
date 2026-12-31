@@ -142,6 +142,13 @@ Preventing a flood is far easier than fighting one (`STRATEGY.md`, "Flooding").
   will go. A drain stair into an inhabited level drowns people.
 - Before walling water off, check who is on the far side: a wall can shut dwarves
   in with it.
+- Never keep the still and all the drink in one spot that a flood can reach. Put
+  drink on the main living level, and a second source of water there (a well).
+- After a flood or a new wall, check that every group of dwarves can still walk to
+  drink and water (a `STRANDED` line; the drink count alone says nothing). A full
+  stock under water helps nobody.
+- A civilian alert holds dwarves in its burrow. Make sure the burrow has something
+  to drink, and lift the alert once they are safe.
 
 ## Defense
 
