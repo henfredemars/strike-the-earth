@@ -151,4 +151,4 @@ These too apply only to the agent actively playing the game.
   rules, `docs/DFHACK.md` internals.
 - `skills/df-self-improvement/` is the source of truth for the play skill. Edit
   it here; other locations only link to it.
-- Commit only when the player asks, and don't push without asking.
+- Don't push without asking.

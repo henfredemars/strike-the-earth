@@ -43,7 +43,7 @@ If you aren't confident in Lua, leave it in the Friction Queue and keep playing.
    Lua (`bin/df-down && bin/df-up && bin/df-open`), and try the new operation
    there, as a player would.
 7. **Record it:** remove the queue item, add the command to `reference/commands.md`,
-   note which calls it replaces. Commit only if the user asked you to.
+   note which calls it replaces.
 
 ## Every operation must
 

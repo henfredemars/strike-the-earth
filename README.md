@@ -27,10 +27,10 @@ over the seven-dwarf outpost it was building.*
 
 - Vitals, supplies, wealth and a season-by-season history.
 - Decisions (`fort.attention`): wounded, petitions, squad size and gear,
-  unpastured animals, zones left switched off, unburied dead, unsolved crimes
-  and more.
+  unpastured animals, zones left switched off, unburied dead, unsolved crimes,
+  stranded citizens, hospitals short of a doctor or supplies, and more.
 - Notices and reports, jobs, buildings, units, items, stockpiles and zones.
-- Text map rendering and supply-chain tracing (`jobs.explain`).
+- Text map rendering (with water depth) and supply-chain tracing (`jobs.explain`).
 - By default, the camera automatically follows what the agent views or changes.
 - Agent activity and goal visibility integrated directly into the UI.
 
@@ -40,10 +40,12 @@ over the seven-dwarf outpost it was building.*
   making, and archery (ranges, squad ammunition, fortifications).
 - Dig, fell trees and gather plants; place workshops, furniture, constructions,
   bridges, traps and levers; lay out farms, stockpiles, zones and burrows.
+- Build wells and screw pumps, and take down built walls, floors and stairs.
 - Queue workshop jobs and manager orders, including standing orders.
 - Draw rooms as a grid of characters: `plan.check` finds faults, and
   `plan.apply` digs and builds them, ordering furniture and zoning bedrooms.
-- Set labors and work details, dedicate a dwarf to theirs, and appoint positions.
+- Set labors and work details, dedicate a dwarf to theirs, and appoint positions,
+  including location posts such as a hospital's doctor.
 - Form, equip and train squads, give them move and kill orders, and raise a
   civilian alert.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
@@ -63,7 +65,11 @@ over the seven-dwarf outpost it was building.*
 - The skill's `turn.py` runs a whole turn in one call, making the game practical
   for text-based AI agents.
 - Time runs in bounded pulses and stops on a notice or danger. Turns of over 6
-  days, up to 28, run in the background and only while the fort is stable.
+  days, up to 28, run in the background and only while the fort is stable. A
+  job cancellation stops time once; for two weeks its repeats are only listed.
+- Digging, removals and room plans near deep water or any magma are refused
+  unless confirmed, and on damp or warm stone `turn.py` clears the nearby dig
+  marks.
 - A `goal ...` line and a summary of the turn are shown on the game screen for
   whoever is watching. To hide the box, turn off `agent-note.note` in DFHack's
   control panel.
@@ -93,9 +99,10 @@ Then ask the agent to run the DF self-improvement skill.
 - Linux on x86_64 (the game and DFHack are x86_64 builds).
 - Rootless Podman, Python 3, Bash, curl and git.
 - A web browser (recommended) to watch or interact.
-- About 1.5 GB of disk for the image and downloads, plus room for saves,
-  screenshots and logs. Snapshots in `backups/` add up: a late-game one can be
-  about 90 MB, so delete old ones now and then.
+- About 1 GB of disk for the image and downloads, plus room for saves and logs:
+  a late-game fort's saves take about 100 MB. Snapshots in `backups/` add up, at
+  about 90 MB each late in a game (a few days of play can reach 3 GB), so delete
+  old ones now and then.
 
 The game, its display and screen reading all run inside the container (Debian
 trixie).
@@ -177,7 +184,7 @@ step aside before making changes.
 | `bin/` | Host commands |
 | `lua/` | The `dfctl` operations, run inside DFHack |
 | `container/`, `Containerfile` | Image definition |
-| `tests/` | `run_tests.py` (operations), `test_bin.py` (host commands), `test_fixtures.py` (saved forts) and others |
+| `tests/` | `run_tests.py` (operations), `test_bin.py` (host commands), `test_fixtures.py` (saved forts), `bench/score.py` (score a finished fort) and others |
 | `skills/df-self-improvement/` | Agent skill: the turn loop, commands, troubleshooting |
 | `docs/` | Strategy, game rules, DFHack internals, note templates |
 | `notes/` | Your own fort's notes (not committed) |
@@ -213,11 +220,11 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 | `fort` | Vitals, attention (pending decisions), status, season-by-season history |
 | `world` | Text map, tile inspection, scans, pathing, aquifer draining, depot access |
 | `units` | Dwarves, skills/roster, labors and work details, animals and slaughter |
-| `designate` | Dig rectangles, fell trees, gather plants, designation progress |
+| `designate` | Dig rectangles, remove constructions, fell trees, gather plants, designation progress |
 | `plan` | Check, apply, list and drop character-grid room plans |
-| `build` | Workshops, furniture, constructions, farms, bridges, traps, levers, doors |
+| `build` | Workshops, furniture, constructions, farms, bridges, traps, levers, doors, wells, screw pumps |
 | `stockpile` | Create, list, remove, presets, containers, links, contents |
-| `zone` | Activity zones, bedrooms, pastures, locations/temples, priests |
+| `zone` | Activity zones, bedrooms, pastures, locations/temples and their posts, priests |
 | `burrow` | Create burrows, assign units, raise civilian alerts |
 | `jobs` | List, inspect, cancel or suspend jobs, explain stuck jobs (`jobs.explain`) |
 | `workorder` | Manager work orders and preset order sets |
@@ -332,8 +339,11 @@ make another).
   work too: recognizing the priesthood (`zone.assign_priest`) fulfills them,
   verified by hand on a copy of a real fort.
 - Wanted, not supported yet: weapon traps (`build.trap` refuses them), setting
-  what triggers a pressure plate, wells, screw pumps, minecart tracks and siege
-  engines. Levers, bridges, stone-fall and cage traps are supported.
+  what triggers a pressure plate, minecart tracks and siege engines. Levers,
+  bridges, stone-fall and cage traps are supported.
+- Screw pumps are worked by hand only: powering them with water wheels or
+  windmills is not supported, and they should not yet be used on magma, since
+  `build.screw_pump` does not pick magma-safe parts.
 - Also wanted:
   - `fort.secure`: with the chosen bridges raised, can anything walk from
     outside to the stairs (show the way in), and is each lever safe and quick to
