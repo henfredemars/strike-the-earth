@@ -91,6 +91,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 
 - Farm indoors. A 3x3 plot is only a starter; plan 3x12 or more.
 - Consider disabling the cooking of tallow and oil until there is plenty of soap.
+- Caravans never sell soap, so it must be made.
 - Stone pots save wood when trees are scarce; wooden barrels are faster.
 - When trees run low, ration wood. Beds usually come first.
 - Clothes wear out, so home-made clothing matters by year three. Grow pig tails
