@@ -32,7 +32,7 @@ for it: walls or a bridge to shut the way in, and a trained squad before the for
 
 **What to prefer** (guidelines; say in `notes/PLAYTEST.md` what you chose and why):
 
-- A climate that favours survival: not a glacier or desert, trees, soil, flowing water.
+- A climate that favours survival: trees, soil, flowing water.
 - Access to trade: dwarves at least, with a site within a few days' travel.
 - Avoid necromancer towers nearby.
 - Good to have: metal ore, flux stone. An aquifer is fine (we drain it).
