@@ -1310,7 +1310,9 @@ def test_well():
         assert "mode=channel" in call("build.furniture", {"type": "Well", **hole}, expect_ok=False)["error"]
         tile(z, open_id, 0)
         tile(z - 1, floor_id, 7)
+        call("test.create_item", {"item": "TRAPPARTS", "material": "INORGANIC:PLATINUM"})
         well = call("build.well", hole)["data"]
+        assert any("platinum" in p["item"] for p in well["parts"]) and len(well["parts"]) == 4, well
         assert well["type"] == "Well" and well["water"]["found"] and well["water"]["depth"] == 7, well
         listed = [b for b in call("build.list", {"type": "Well"})["data"]["buildings"] if b["id"] == well["id"]]
         assert listed and listed[0]["water"]["z"] == z - 1, listed
@@ -1491,7 +1493,8 @@ def test_glass_husbandry_archery():
                                                    "make clear glass window", "make crystal glass table"}),
                 ("build.workshop", "Farmers", {"milk creature", "shear creature", "make cheese", "spin thread"}),
                 ("build.workshop", "Craftsdwarfs", {"make wooden bolts", "make bone bolts", "make rock nest box",
-                                                    "make rock hive", "make bone crafts"}),
+                                                    "make rock hive", "make bone crafts",
+                                                    "make wooden nest box", "make wooden hive"}),
                 ("build.workshop", "Bowyers", {"make wooden crossbow", "make bone crossbow"})):
             made = shop(op, kind)
             assert wanted <= jobs(made), (kind, wanted - jobs(made))
@@ -1504,6 +1507,19 @@ def test_glass_husbandry_archery():
                          "print(dfhack.items.moveToContainer(sand,bag))")
                 ready = call("workshop.preflight", {"building_id": made, "job": "make green glass door"})["data"]
                 assert ready["ready"], ready
+            if kind == "Farmers":
+                farmers = made
+            if kind == "Craftsdwarfs":
+                lost = call("workshop.add_job", {"building_id": farmers, "job": "make nest box"}, expect_ok=False)
+                assert f'"make wooden nest box" at building_id={made}' in lost["error"], lost
+                call("test.create_item", {"item": "WOOD", "material": "PLANT:OAK:WOOD", "count": 2})
+                boxes = lambda: int(lua_line(
+                    "local n=0; for _,i in ipairs(df.global.world.items.other.TOOL) do "
+                    "if i.subtype.id=='ITEM_TOOL_NEST_BOX' and dfhack.matinfo.decode(i).material.flags.WOOD "
+                    "then n=n+1 end end; print(n)"))
+                before = boxes()
+                call("workshop.add_job", {"building_id": made, "job": "make wooden nest box"})
+                assert play(lambda: boxes() > before, 6000), jobs(made)   # a dwarf makes it
     finally:
         for made in built:
             call("build.remove", {"id": made})

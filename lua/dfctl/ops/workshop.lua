@@ -267,6 +267,8 @@ local function husbandry_and_archery_defs(b)
             if id == 'ITEM_TOOL_NEST_BOX' or id == 'ITEM_TOOL_HIVE' then
                 add('make rock ' .. raws.tools[i].name, { stone },
                     { job_type = df.job_type.MakeTool, item_subtype = i, mat_type = 0 })
+                add('make wooden ' .. raws.tools[i].name, { wood },
+                    { job_type = df.job_type.MakeTool, item_subtype = i, material_category = { wood = true } })
             end
         end
     elseif st == df.workshop_type.Bowyers then
@@ -414,7 +416,7 @@ local function forge_defs(b)
             end
             for i = 0, #raws.tools - 1 do
                 local id = raws.tools[i].id
-                if id == 'ITEM_TOOL_NEST_BOX' or id == 'ITEM_TOOL_LARGE_POT' then
+                if id == 'ITEM_TOOL_NEST_BOX' or id == 'ITEM_TOOL_HIVE' or id == 'ITEM_TOOL_LARGE_POT' then
                     add(raws.tools[i].name, 'MakeTool', 1, i)
                 end
             end
@@ -496,6 +498,30 @@ local function def_items_summary(def, defaults)
         out[#out + 1] = table.concat(parts, ' ')
     end
     return out
+end
+
+-- A job asked of the wrong workshop: list what this one does, and where else in
+-- the fort a job of that name is offered.
+local function unknown_job(selector, b, defs)
+    local names = {}
+    for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end
+    table.sort(names)
+    local msg = ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
+    local want = tostring(selector):lower():gsub('^make ', ''):gsub('^construct ', ''):gsub('^forge ', '')
+    local elsewhere = {}
+    for _, other in ipairs(df.global.world.buildings.all) do
+        local t = other:getType()
+        if other.id ~= b.id and (t == df.building_type.Workshop or t == df.building_type.Furnace) then
+            for _, d in pairs(job_defs_for(other) or {}) do
+                local name = d.name and d.name:lower()
+                if name and #elsewhere < 8 and name:find(want, 1, true) then
+                    elsewhere[#elsewhere + 1] = ('%q at building_id=%d'):format(util.utf8(d.name), other.id)
+                end
+            end
+        end
+    end
+    if #elsewhere > 0 then msg = msg .. '. Offered elsewhere: ' .. table.concat(elsewhere, ', ') end
+    return msg
 end
 
 local function find_workshop(id)
@@ -1113,10 +1139,7 @@ M["workshop.add_job"] = function(args, ctx)
         return nil, ('unknown job %q for this forge; search with workshop.list_jobs building_id=%d filter=WORD'):format(tostring(selector), id)
     end
     if not def then
-        local names = {}
-        for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end
-        table.sort(names)
-        return nil, ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
+        return nil, unknown_job(selector, b, defs)
     end
     -- A queue holds 10. Add what fits and say how many did not.
     local room = 10 - #b.jobs
@@ -1182,10 +1205,7 @@ M["workshop.preflight"] = function(args, ctx)
     if not defs then return nil, derr end
     local def, key = resolve_def(defs, selector, b)
     if not def then
-        local names = {}
-        for _, d in pairs(defs) do if d.name then names[#names + 1] = d.name end end
-        table.sort(names)
-        return nil, ('unknown job %q for this workshop; choices: %s'):format(tostring(selector), table.concat(names, ', '))
+        return nil, unknown_job(selector, b, defs)
     end
     local preflight = preflight_def(def, { exclude_trader = exclude_trader })
     preflight.building_id = id

@@ -30,7 +30,7 @@ during a pulse.
    line to the Friction Queue.
 2. **Let time pass only with `turn.py` (below).** Never loop it from a script of your
    own: read every report yourself.
-3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, the lessions learned, online..
+3. **Unsure? Stay paused.** Pausing is free. Search `docs/`, `notes/` and this skill's `reference/`, or online.
 4. **Keep playing until the user says stop or hold.** Saving or reporting is not a
    reason to stop. If you need a decision, make a safe, reversible choice, write
    it in `notes/QUESTIONS.md`, and continue. On "hold": check `paused: true`, then
@@ -136,7 +136,7 @@ Check materials before a deep queue: ten jobs with no wood is ten cancellations.
 **Before anything new** (first bridge, first squad, first trade...), spend a minute:
 
 ```bash
-grep -n -i -A6 "bridge" docs/*.md notes/*.md   # what we already know
+grep -n -i -A6 "bridge" docs/*.md notes/*.md skills/df-self-improvement/reference/*.md   # what we already know
 ```
 
 If that isn't enough, read the page on `https://dwarffortresswiki.org/`. Then ask:

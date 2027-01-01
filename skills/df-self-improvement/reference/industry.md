@@ -14,12 +14,19 @@ time in a fort is walking.
 | Wood goods | cut trees -> `Carpenters`: `construct bed`, `make barrel`, `construct bin`, `make bucket`, `construct splint`, `construct crutch`, `make wooden shield`, `make wooden training axe` |
 | Stone goods | mine stone -> `Masons`: `construct door`, `construct table`, `construct throne`, `construct chest`, `construct cabinet`, `construct coffin`, `construct blocks`, `construct weapon rack`, `construct armor stand` |
 | Trade goods | mine stone -> `Craftsdwarfs` `make rock crafts` -> `trade.haul goods=crafts` when a caravan is here |
+| Cut gems | rough gems (from mining) -> `Jewelers` `cut gems`, labor `CUT_GEM`. Cheap to start and light to trade: `trade.haul type=SMALLGEM`. `encrust ... with gems` (setting) adds value to goods and furniture. With a skilled cutter and setter, cutting and setting can greatly raise export value: enable `CUT_GEM` and `ENCRUST_GEM` only on your best |
 | Traps, levers, bridge links | mine stone -> `Mechanics` `construct mechanisms` |
 | Cloth | farm pig tails -> `Farmers` `process plants` -> `Loom` `weave plant thread cloth` -> `Clothiers` `Make cloth shirt`, `Make cloth trousers`, `Make pair of cloth shoes`, `Make cloth bag` |
 | Leather | animal hide -> `Tanners` `tan a hide` -> `Leatherworks` `construct backpack`, `construct quiver`, `construct waterskin` |
 | Fuel | wood -> `WoodFurnace` `make charcoal` (or `Smelter` `make coke from lignite` / `make coke from bituminous coal`) |
 | Metal bars | ore + fuel -> `Smelter` `smelt hematite` (and other `smelt ...` jobs) |
 | Weapons, armour | bars + fuel -> `MetalsmithsForge`. Job names depend on your bars: read `workshop.list_jobs` once you have some. |
+
+**What to export:** rock crafts are among the best, as stone is nearly free, but not
+the only choice. Sell any real surplus: mechanisms, goblets, cloth and clothes,
+leather goods, cut gems, glass, wood or metal goods, and prepared meals. Ask the
+liaison's wishes: requested goods fetch more. `trade.haul goods=crafts` takes only
+trinkets, toys, instruments and goblets; send the rest with `type=` or `ids=`.
 
 **Buy what the fort needs and can't make**, checking stocks first (an anvil only if you have none): see the Trade section of `commands.md`.
 
@@ -62,7 +69,9 @@ Start small, once farms and drink are safe.
 | Eggs | `build.furniture type=NestBox` in the pasture, one per hen; no male needed. Cook them in a `Kitchen`. For chicks, see "Egg layers" below |
 | Honey, wax | make a hive, then `build.furniture type=Hive` outdoors. A beekeeper (`BEEKEEPING`) fills it from a wild honey bee colony, if the map has one (untested) |
 
-- Nest boxes and hives: `Craftsdwarfs` `make rock nest box`, `make rock hive`.
+- Nest boxes and hives: `Craftsdwarfs` `make rock nest box`, `make wooden nest box`,
+  `make rock hive`, `make wooden hive`. Stone or wood is enough: don't spend metal
+  bars on them.
 - Cages and animal traps: `Carpenters` `make cage`, `make animal trap`.
 - Labors: `MILK`, `MAKE_CHEESE`, `SHEARER`, `SPINNER`, `BUTCHER`, `TANNER`, `ANIMALTRAIN`.
 - Milking can be a repeating manager order: `workorder.add job=MilkCreature frequency=Daily`.
@@ -86,7 +95,7 @@ It then appears in `units.animals`, `caged`.
 **Setting them up:**
 
 1. `zone.create type=Pen`, 3x3 is enough for a few birds, somewhere safe.
-2. Make nest boxes, one per hen (`Craftsdwarfs` `make rock nest box`), and place them
+2. Make nest boxes, one per hen (`Craftsdwarfs` `make rock nest box` or `make wooden nest box`), and place them
    inside the pen (`build.furniture type=NestBox`).
 3. `zone.assign_animal id=PEN unit_ids=...`. Caged birds too: a dwarf carries the cage
    over and lets them out. Building or removing the cage yourself does not free them.

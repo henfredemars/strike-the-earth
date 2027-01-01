@@ -147,6 +147,9 @@ Preventing a flood is far easier than fighting one (`STRATEGY.md`, "Flooding").
   in with it.
 - Have a water source that does not freeze (a well) before anyone gets hurt. A
   patient who cannot walk drinks only water, and surface pools freeze in winter.
+- Swimming creatures can climb a well into the fort. Feed it through a grate from
+  open water, or shut it behind a door. Build it from the most valuable parts you
+  have.
 - Never keep the still and all the drink in one spot that a flood can reach. Put
   drink on the main living level, and a second source of water there (a well).
 - After a flood or a new wall, check that every group of dwarves can still walk to
@@ -213,6 +216,8 @@ The caverns hold dangerous creatures, some of which fly or break doors.
 - Aim for at least 50% trader profit; low offers are refused or countered.
 - Check weight as well as value ("cannot possibly haul such a load"). Container
   contents add value. Light goods (crafts, gems) trade best.
+- Looking for new income or food (gems, glass, eggs, breeding, cloth)? Read
+  `skills/df-self-improvement/reference/industry.md`.
 
 ## Controls
 

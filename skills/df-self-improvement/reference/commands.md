@@ -15,7 +15,10 @@ and so on are ids: take real ones from your own fort.
 cannot walk is given water only, never booze.
 
 1. Parts: an empty bucket, a chain (forge, "make iron chain") or rope (clothier), a
-   block (mason) and a mechanism (mechanic).
+   block (mason) and a mechanism (mechanic). Make them first from the most valuable
+   materials you have (a gold, silver or steel chain; metal blocks or a fine
+   mechanism): dwarves enjoy a fine well. `build.well` uses the most valuable free
+   one of each and lists them as `parts`.
 2. Find water: a pool, brook or cavern lake, seen with `world.map depth=true`; 3/7
    or deeper. Not salt water, and not stagnant if you can help it.
 3. Make the hole on a floor tile straight above the water, beside floor you can
@@ -24,6 +27,12 @@ cannot walk is given water only, never booze.
    too). If water is one level down the dig is refused until `confirm=true`: look
    first that it cannot rise above the floor you stand on.
 4. `build.well x=X y=Y z=Z`, then check `build.list type=Well` shows `water` found.
+
+**Swimming creatures can come up a well** into the fort. Where the water could
+hold any (caverns, rivers, lakes), put the well in a small room with a lockable
+door, or better, fill a cistern of your own through a wall grate in
+the supply tunnel (`build.furniture type=GrateWall`). A floor grate, bars or
+hatch under the well stops the bucket, and a building destroyer can break a grate.
 
 Over a cavern, treat the shaft as a breach (`PLAYBOOK.md`, "Caverns"): put it in a
 small walled room with a lockable door, away from the main stairwell.
@@ -194,7 +203,8 @@ bin/dfctl workshop.preflight building_id=BLD job="make rock crafts"   # want rea
 bin/dfctl workshop.add_job building_id=BLD job="make rock crafts" count=3
 ```
 
-Job names, exactly as typed:
+Common job names, exactly as typed. This is not the full list: for what each
+industry can make (trade goods, gems, animals, glass) see `industry.md`.
 
 | Workshop | `job=` |
 | --- | --- |
@@ -658,7 +668,7 @@ afterwards. The seal and wagon checks look at this level only.
 ```bash
 bin/dfctl nobles.assign position=BROKER unit_id=UNIT   # once; pick someone not busy
 bin/dfctl trade.goods brief=true                       # what you can sell, dearest first
-bin/dfctl trade.haul goods=crafts                      # or type=GEM, or ids=[1,2]; value=2000 stops there
+bin/dfctl trade.haul goods=crafts                      # or type=SMALLGEM (cut gems), or ids=[1,2]; value=2000 stops there
 bin/dfctl trade.call_broker                            # then let a day or two pass
 bin/dfctl trade.open_ui                                   # once trade.status says broker_at_depot: true
 bin/dfctl trade.list side=theirs brief=true limit=500  # their goods; side=ours for yours; type=BAR narrows

@@ -726,6 +726,30 @@ M["build.construction"] = function(args, ctx)
     return out
 end
 
+-- The most valuable free item for each part of an unbuilt building that a dwarf
+-- at `from` can walk to, or nil unless every part has one. A well's value is what
+-- its parts are worth, and a player picks them when placing it.
+local function best_parts(bld, from)
+    local pool, parts = free_items(), {}
+    for _, need in ipairs(still_needed(bld)) do
+        local best, best_value, at
+        for i, it in ipairs(pool) do
+            local x, y, z = dfhack.items.getPosition(it)
+            if not it.flags.owned and suits(need.filter, it)
+                    and (it:getType() ~= df.item_type.BUCKET or #dfhack.items.getContainedItems(it) == 0) then
+                local value = dfhack.items.getValue(it)
+                if (not best or value > best_value) and dfhack.maps.canWalkBetween(xyz2pos(x, y, z), from) then
+                    best, best_value, at = it, value, i
+                end
+            end
+        end
+        if not best then return nil end
+        table.remove(pool, at)
+        parts[#parts + 1] = best
+    end
+    return parts
+end
+
 -- A well hangs over a hole: open space beside a floor, with water somewhere below.
 M["build.well"] = function(args, ctx)
     local okf, errf = util.require_fort()
@@ -744,16 +768,32 @@ M["build.well"] = function(args, ctx)
     local beside = false
     for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
         local tt = dfhack.maps.getTileType(pos.x + d[1], pos.y + d[2], pos.z)
-        if tt and df.tiletype_shape[df.tiletype.attrs[tt].shape] == 'FLOOR' then beside = true end
+        if tt and df.tiletype_shape[df.tiletype.attrs[tt].shape] == 'FLOOR' then
+            beside = beside or xyz2pos(pos.x + d[1], pos.y + d[2], pos.z)
+        end
     end
     if not beside then return nil, 'a well needs a floor next to it (north, south, east or west)' end
     local water = water_below(pos)
     if water.why == 'magma' then return nil, ('there is magma below, at z=%d'):format(water.z) end
     local okreach, reacherr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, reacherr end
-    local bld, err = construct(ctx, 'well', { type = df.building_type.Well, pos = pos, width = 1, height = 1 })
+    local info = { type = df.building_type.Well, pos = pos, width = 1, height = 1 }
+    local bld, err = construct(ctx, 'well', info)
     if not bld then return nil, err end
+    local parts = best_parts(bld, beside)
+    if parts then
+        dfhack.buildings.deconstruct(bld)
+        info.items = parts
+        bld, err = construct(ctx, 'well', info)
+        if not bld then return nil, err end
+    end
     local out = building_brief(bld)
+    if parts then
+        out.parts = {}
+        for _, it in ipairs(parts) do
+            out.parts[#out.parts + 1] = { item_id = it.id, item = dfhack.items.getDescription(it, 0, true) }
+        end
+    end
     if not water.found then
         ctx.warn(('no water to draw: the shaft meets %s at z=%d'):format(water.why, water.z))
     else

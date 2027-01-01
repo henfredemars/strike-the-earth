@@ -74,6 +74,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
   crafts and mugs trade well. Start metal once you find suitable ore.
 - Exports and wealth attract migrants. Treat steady trade goods (crafts,
   mechanisms, spare cloth) as a top goal, especially while short-handed.
+- Stone goods are among the best exports, not the only one: sell any real surplus.
 - Workshops are cheap; skill and time are not. In year one build up to five of
   each crafting workshop, about one more than you have workers, so nobody waits.
 - Prefer manager work orders for repeated or generic items: the manager spreads
