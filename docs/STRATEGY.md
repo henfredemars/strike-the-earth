@@ -119,6 +119,9 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Once you can, forge your own gear. One weapon type per squad. Swords and battle
   axes are good all-rounders; use the best metal for edges. War hammers are the
   fallback when no good edge metal exists, since their mass is what counts.
+- Copper is not recommended for edged weapons: it is soft, and soldiers may get
+  attached to their weapons over time, which makes replacing them later harder.
+- Training weapons are always a bad investment, because of that same attachment.
 - The first squad is always melee, never crossbows. Marksdwarves are a later,
   second squad.
 - Keep marksdwarves inside a pillbox or tower. In the open they can be used, but
