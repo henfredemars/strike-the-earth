@@ -957,7 +957,135 @@ M["units.set_training"] = function(args, ctx)
     return { unit_ids = ids_of(units), train = kind }
 end
 
+-- Labor ids from labors= (a name or a list), or an error naming the bad one.
+local function labor_ids(labors)
+    if type(labors) == 'string' then labors = { labors } end
+    if type(labors) ~= 'table' or #labors == 0 then return nil, 'labors must be a labor name or a list of them' end
+    local out = {}
+    for _, name in ipairs(labors) do
+        local lv, lname = labor_value(name)
+        if not lv then return nil, lname end
+        out[lv] = true
+    end
+    return out
+end
+
+-- Custom work details, as the Work Details tab's new, edit and delete buttons do.
+M["units.create_work_detail"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local name = args.name
+    if type(name) ~= 'string' or not name:match('%S') then return nil, 'name is required' end
+    local vec = work_details_vec()
+    if not vec then return nil, 'work details unavailable' end
+    if find_work_detail(name) or tonumber(name) then return nil, 'pick another name: ' .. name .. ' is taken or a number' end
+    local want, e = labor_ids(args.labors)
+    if not want then return nil, e end
+    local custom = 0
+    for i = 0, #vec - 1 do
+        if not vec[i].flags.no_modify then custom = custom + 1 end
+    end
+    local wd = df.work_detail:new()
+    wd.name = dfhack.utf2df(name)
+    for lv in pairs(want) do wd.allowed_labors[lv] = true end
+    wd.flags.mode = df.work_detail_mode.OnlySelectedDoesThis
+    wd.icon = df.work_detail_icon_type.CUSTOM_1 + custom % 8
+    vec:insert('#', wd)
+    local out = work_detail_brief(wd)
+    out.index = #vec - 1
+    return out
+end
+
+-- Take labors from those on a detail unless another detail still gives them.
+local function withdraw(labors, unit_ids)
+    local n = 0
+    for _, id in ipairs(unit_ids) do
+        local u = util.unit_by_id(id)
+        if u then
+            for lv in pairs(labors) do
+                if u.status.labors[lv] and not labor_granted(lv, id) then set_one(u, lv, false); n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
+local function custom_detail(args)
+    local detail = args.detail or args.work_detail or args.name
+    if detail == nil then return nil, 'detail (work detail name or index) is required' end
+    local wd, index = find_work_detail(detail)
+    if not wd then return nil, index end
+    if wd.flags.no_modify then return nil, util.utf8(wd.name) .. ' is built in; the game does not let it be edited' end
+    return wd, index
+end
+
+local function members(wd)
+    local out = {}
+    for i = 0, #wd.assigned_units - 1 do out[#out + 1] = wd.assigned_units[i] end
+    return out
+end
+
+local function detail_labors(wd)
+    local out = {}
+    for i = 0, #wd.allowed_labors - 1 do
+        if wd.allowed_labors[i] then out[i] = true end
+    end
+    return out
+end
+
+M["units.set_work_detail_labors"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local wd, index = custom_detail(args)
+    if not wd then return nil, index end
+    local want, e = labor_ids(args.labors)
+    if not want then return nil, e end
+    local dropped = detail_labors(wd)
+    for lv in pairs(want) do dropped[lv] = nil end
+    for i = 0, #wd.allowed_labors - 1 do wd.allowed_labors[i] = want[i] == true end
+    local ids = members(wd)
+    local mode = tostring(df.work_detail_mode[wd.flags.mode])
+    if mode ~= 'NobodyDoesThis' then
+        for _, id in ipairs(ids) do
+            local u = util.unit_by_id(id)
+            if u then for lv in pairs(want) do set_one(u, lv, true) end end
+        end
+    end
+    local out = work_detail_brief(wd)
+    out.index = index
+    out.labors_disabled = withdraw(dropped, ids)
+    return out
+end
+
+M["units.delete_work_detail"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local wd, index = custom_detail(args)
+    if not wd then return nil, index end
+    local vec = work_details_vec()
+    local labors, ids, name = detail_labors(wd), members(wd), util.utf8(wd.name)
+    -- a specialized dwarf with no other detail would be left with no work at all
+    for _, id in ipairs(ids) do
+        local u = util.unit_by_id(id)
+        local other = false
+        for i = 0, #vec - 1 do
+            if i ~= index then
+                for _, v in ipairs(vec[i].assigned_units) do other = other or v == id end
+            end
+        end
+        if u and u.flags4.only_do_assigned_jobs and not other then
+            return nil, ('unit %d is specialized in only this detail: units.set_dedicated unit_id=%d enabled=false first'):format(id, id)
+        end
+    end
+    vec:erase(index)
+    wd:delete()
+    return { deleted = name, units = ids, labors_disabled = withdraw(labors, ids) }
+end
+
 M._meta = {
+    ["units.create_work_detail"] = { read = false, description = "Make a custom work detail (only assigned dwarves do it), e.g. name=Smiths labors=[\"FORGE_WEAPON\",\"FORGE_ARMOR\"]; then units.assign_work_detail, and units.set_dedicated to specialize", params = { "name", "labors" } },
+    ["units.set_work_detail_labors"] = { read = false, description = "Replace a custom work detail's labors; its dwarves gain and lose them", params = { "detail", "labors" } },
+    ["units.delete_work_detail"] = { read = false, description = "Delete a custom work detail", params = { "detail" } },
     ["units.set_gelding"] = { read = false, description = "Mark male animals to be gelded (or unmark): gelded animals do not breed", params = { "unit_id or unit_ids", "enabled=true" } },
     ["units.set_adoption"] = { read = false, description = "Offer tame animals for dwarves to adopt as pets (pets can never be slaughtered)", params = { "unit_id or unit_ids", "enabled=true" } },
     ["units.set_training"] = { read = false, description = "Assign animals to war or hunting training (any trainer); train=none cancels. Needs a dwarf with the Animal Training labor", params = { "unit_id or unit_ids", "train=war|hunting|none" } },

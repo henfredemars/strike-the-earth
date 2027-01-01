@@ -687,6 +687,13 @@ def attention_lines(before, now):
     for g in now.get("stranded") or []:
         todo.append(f"STRANDED: {count(g['count'], 'citizen')} cut off from the largest group, near "
                     f"{g['x']},{g['y']},{g['z']} ({some(g['names'], str)}). They may have no way to food or drink")
+    for s in now.get("seedless") or []:
+        todo.append(f"{s['crop']}: {s['seeds']} seed(s) left for {s['tiles']} plot tiles. Stop cooking or eating them "
+                    "raw (kitchen.list), brew to get seeds back, buy some, or set another crop")
+    if now.get("thieves"):
+        todo.append("thieves about, and stolen goods can't be recovered: "
+                    + some(now["thieves"], lambda t: f"{t['name']} at {t['x']},{t['y']},{t['z']}")
+                    + ". Bring goods in, shut the way, or station soldiers")
     for m in now.get("moods") or []:
         who = f"{m['name']} is in a {m['mood'].lower()} mood"
         if m.get("days"):

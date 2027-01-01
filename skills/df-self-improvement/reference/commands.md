@@ -556,7 +556,8 @@ pick the religion with the most followers (10 are needed).
 bin/dfctl build.bridge x=X y=Y z=Z width=3 height=1 direction=up
 bin/dfctl build.trap type=Lever x=X y=Y z=Z name="Entry Bridge Lever"
 bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare; a dwarf does it
-bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there
+bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there; refused if it would catch someone
+bin/dfctl fort.secure x=X y=Y z=Z                         # from beside the stairs: can anything walk in?
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
 bin/dfctl build.screw_pump x=X y=Y z=Z from=north        # read troubleshooting.md "Flooding" first
 bin/dfctl build.pump id=PUMP manual=true                 # plan where the water goes; false stops
@@ -565,7 +566,24 @@ bin/dfctl world.depot_access                           # want wagons: true
 # a lowered bridge does not block wagons (it can even be their way across); a raised one can
 ```
 
-**Bridges kill.** Check that nobody stands on or beside one before pulling its lever.
+**Bridges kill.** `build.pull_lever` refuses to raise one while a dwarf is on or
+beside it, or would be shut away from the lever; move them, or add `confirm=true`.
+
+**Check the seal** with `fort.secure`, giving a tile inside (beside the stairs). It
+treats every lever-linked bridge as raised (`raised=[ids]` picks others, `[]` none),
+shows the `way_in` as the points where it turns, and says which levers are `inside`
+and how many `steps` away. It only knows walking over seen tiles: flyers, climbers,
+swimmers and door breakers can still get in.
+
+**Custom work details** let a smith, brewer or other craft be specialized:
+
+```bash
+bin/dfctl units.create_work_detail name=Smiths labors='["FORGE_WEAPON","FORGE_ARMOR"]'
+bin/dfctl units.assign_work_detail detail=Smiths unit_id=UNIT
+bin/dfctl units.set_dedicated unit_id=UNIT               # now they only smith
+bin/dfctl units.set_work_detail_labors detail=Smiths labors='["FORGE_WEAPON"]'
+bin/dfctl units.delete_work_detail detail=Smiths         # release specialized dwarves first
+```
 
 Civilian-alert burrow (keep **nobody assigned** to it; add new safe rooms as the fort grows):
 

@@ -940,6 +940,15 @@ M["build.pull_lever"] = function(args, ctx)
     end
     local now = util.bool(args.now, false)
     if now == nil then return nil, 'now must be boolean' end
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return nil, ce end
+    local effect = require('dfctl.ops.secure')._pull(b)
+    if effect.raises and not confirm and (#effect.shut_out > 0 or #effect.on_or_beside > 0) then
+        local why = {}
+        if #effect.on_or_beside > 0 then why[#why + 1] = 'on or beside the bridge: ' .. table.concat(effect.on_or_beside, ', ') end
+        if #effect.shut_out > 0 then why[#why + 1] = 'shut away from this lever: ' .. table.concat(effect.shut_out, ', ') end
+        return nil, 'raising now would catch dwarves; ' .. table.concat(why, '; ') .. '. Move them, or confirm=true'
+    end
     local ref = df.general_ref_building_holderst:new()
     ref.building_id = b.id
     local job = df.job:new()
@@ -957,6 +966,7 @@ M["build.pull_lever"] = function(args, ctx)
         now = now,
         job_id = job.id,
         queued = job.id ~= nil and job.id ~= -1,
+        nearest = effect.nearest,   -- the game picks who pulls; usually someone close
     }
     pcall(function() out.revealed = util.auto_reveal(args, { x = b.centerx, y = b.centery, z = b.z }) end)
     return out
@@ -1266,7 +1276,7 @@ M._meta = {
     ["build.rename"] = { read = false, description = "Rename a building (e.g. name levers and drawbridges clearly)", params = { "id", "name" } },
     ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up", "allow_unreachable" } },
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name", "allow_unreachable" } },
-    ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat", params = { "id", "now=false" } },
+    ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat. Refused if raising would catch or shut out a dwarf, unless confirm=true", params = { "id", "now=false", "confirm=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id", "lever", "target" } },
     ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind). item_id places that one; material=platinum places the most valuable free one of it. zone_id=N count=K fills free floor in that zone, e.g. beds in a dormitory", params = { "type", "x", "y", "z", "item_id", "material", "zone_id", "count", "allow_unreachable" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z", "kind", "allow_unreachable" } },

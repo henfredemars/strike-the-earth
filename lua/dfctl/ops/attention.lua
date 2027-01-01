@@ -217,6 +217,51 @@ local function hostiles()
     return n
 end
 
+-- Visible loose creatures that steal: their raws say they take items, food or drink.
+local function thieves()
+    local out = {}
+    for _, u in ipairs(df.global.world.units.active) do
+        if dfhack.units.isAlive(u) and not u.flags1.caged and not u.flags1.hidden_in_ambush
+                and dfhack.units.isVisible(u) and not dfhack.units.isTame(u) and not dfhack.units.isCitizen(u) then
+            local f = df.creature_raw.find(u.race).caste[u.caste].flags
+            if f.CURIOUS_BEAST_ITEM or f.CURIOUS_BEAST_EATER or f.CURIOUS_BEAST_GUZZLER then
+                local x, y, z = dfhack.units.getPosition(u)
+                out[#out + 1] = { id = u.id, name = util.utf8(dfhack.units.getReadableName(u)), x = x, y = y, z = z }
+            end
+        end
+    end
+    return out
+end
+
+-- Crops set for this season that have no seed, or too few to keep planting. Seeds
+-- already in the ground don't count.
+local function seedless()
+    local season = df.global.cur_season
+    local tiles = {}
+    for _, b in ipairs(df.global.world.buildings.other.FARM_PLOT) do
+        local plant = b.plant_id[season]
+        if plant >= 0 and b:getBuildStage() >= b:getMaxBuildStage() then
+            tiles[plant] = (tiles[plant] or 0) + (b.x2 - b.x1 + 1) * (b.y2 - b.y1 + 1)
+        end
+    end
+    local seeds = {}
+    for _, it in ipairs(df.global.world.items.other.SEEDS) do
+        local f = it.flags
+        if not (f.forbid or f.trader or f.dump or f.removed or f.garbage_collect or f.in_building) then
+            seeds[it.mat_index] = (seeds[it.mat_index] or 0) + it:getStackSize()
+        end
+    end
+    local out = {}
+    for plant, n in pairs(tiles) do
+        local have = seeds[plant] or 0
+        if have < 5 and have < n then
+            out[#out + 1] = { crop = util.utf8(df.global.world.raws.plants.all[plant].name), seeds = have, tiles = n }
+        end
+    end
+    table.sort(out, function(a, b) return a.crop < b.crop end)
+    return out
+end
+
 -- Temples and guildhalls promised, and how far the best one has got.
 local function agreements()
     local listed = require('dfctl.ops.petitions')['petitions.list']({}, {})
@@ -365,6 +410,7 @@ M["fort.attention"] = function(args, ctx)
         unhonoured_dead = require('dfctl.ops.memorial')._unhonoured(),
         crimes = require('dfctl.ops.justice')._open(),
         alerts = alerts(), stranded = stranded(),
+        thieves = thieves(), seedless = seedless(),
         stone = stone(citizens),
         brewing = brewing(), population = members,
         hospital_short = hospital and hospital_short() or {},
@@ -373,7 +419,7 @@ M["fort.attention"] = function(args, ctx)
 end
 
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone, craft capacity and stranded citizens", params = {} },
+    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone, craft capacity, stranded citizens, visible thieving creatures and crops short of seed", params = {} },
 }
 
 return M

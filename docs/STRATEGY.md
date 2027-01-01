@@ -130,7 +130,8 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 
 - Drawbridges are nearly unbreakable but kill anyone near them when moved. Doors
   only delay.
-- Test the seal about once a year, with nobody on or beside the bridges.
+- Check the seal with `fort.secure` after any digging or building near the entrance,
+  and test it about once a year, with nobody on or beside the bridges.
 - Get everyone inside before sealing if you can. In a real threat, sealing early
   and losing a few can be the right choice.
 - Turn automatic web collection off in the very first turn of a new fort: it sends

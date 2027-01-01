@@ -1679,6 +1679,121 @@ def test_dedicate():
     assert "dedicated" not in call("units.detail", {"id": who})["data"]
 
 
+def test_custom_work_detail():
+    """A custom detail gives its labors, lets a dwarf specialize, and takes them back."""
+    taken = {i for d in call("units.work_details")["data"]["work_details"] for i in d["assigned_units"] or []}
+    who = next(u["id"] for u in call("units.list", {"limit": 100})["data"]["units"] if u["id"] not in taken)
+
+    def labors():
+        return set(call("units.detail", {"id": who})["data"]["labors"])
+
+    call("units.set_labor", {"id": who, "labors": ["FORGE_WEAPON", "FORGE_ARMOR"], "enabled": False})
+    assert "built in" in call("units.delete_work_detail", {"detail": "Miners"}, expect_ok=False)["error"]
+    assert "unknown labor" in call("units.create_work_detail", {"name": "Bad", "labors": "NOPE"},
+                                   expect_ok=False)["error"]
+    made = call("units.create_work_detail", {"name": "Test smiths", "labors": ["FORGE_WEAPON"]})["data"]
+    try:
+        assert made["mode"] == "OnlySelectedDoesThis" and made["allowed_labors"] == ["FORGE_WEAPON"], made
+        assert "taken" in call("units.create_work_detail", {"name": "test smiths", "labors": "BREWER"},
+                               expect_ok=False)["error"]
+        call("units.assign_work_detail", {"detail": "Test smiths", "unit_id": who})
+        call("units.set_dedicated", {"unit_id": who})
+        assert "set_dedicated" in call("units.delete_work_detail", {"detail": "Test smiths"}, expect_ok=False)["error"]
+        r = call("units.set_work_detail_labors", {"detail": "Test smiths", "labors": "FORGE_ARMOR"})["data"]
+        assert r["labors_disabled"] == 1 and labors() == {"FORGE_ARMOR"}, (r, labors())
+        call("core.pulse", {"ticks": 100, "bail_on_notice": False})
+        pulse_over()
+        call("core.pause")
+        assert labors() == {"FORGE_ARMOR"}, labors()
+    finally:
+        call("units.set_dedicated", {"unit_id": who, "enabled": False})
+        gone = call("units.delete_work_detail", {"detail": "Test smiths"})["data"]
+    assert gone["units"] == [who] and "FORGE_ARMOR" not in labors(), (gone, labors())
+    assert "Test smiths" not in [d["name"] for d in call("units.work_details")["data"]["work_details"]]
+
+
+def test_secure():
+    """A walled yard is secure only with its bridge up, and the lever warns who it would shut out."""
+    stock_materials()
+    x, y = find_spot(7, 7)
+    z = ov_z()
+    wall = lua_line("print(df.tiletype.StoneWall)").strip()
+    ring = [(x + i, y + j) for i in range(1, 6) for j in range(1, 6) if i in (1, 5) or j in (1, 5)]
+    door = (x + 3, y + 1)
+    old = {}
+
+    def tile(t, tt):
+        return lua_line(f"local b=dfhack.maps.getTileBlock({t[0]},{t[1]},{z}); local i,j={t[0] % 16},{t[1] % 16}; "
+                        f"print(b.tiletype[i][j]); b.tiletype[i][j]={tt}; "
+                        "df.global.world.reindex_pathfinding=true").strip()
+
+    bridge = lever = None
+    for t in ring:
+        if t != door:
+            old[t] = tile(t, wall)
+    try:
+        bridge = call("build.bridge", {"x": door[0], "y": door[1], "z": z, "width": 1, "height": 1,
+                                       "direction": "up"})["data"]["id"]
+        lever = call("build.trap", {"type": "Lever", "x": x + 3, "y": y + 4, "z": z})["data"]["id"]
+        for i in (bridge, lever):
+            call("test.finish_building", {"id": i})
+        call("core.pulse", {"ticks": 1, "bail_on_notice": False})
+        pulse_over()
+        call("core.pause")
+        inside = {"x": x + 3, "y": y + 3, "z": z}
+        up = call("fort.secure", {**inside, "raised": [bridge]})["data"]
+        assert up["secure"] and up["raised"] == [bridge] and "way_in" not in up, up
+        down = call("fort.secure", {**inside, "raised": []})["data"]
+        assert not down["secure"] and len(down["way_in"]) >= 2, down
+        assert "not a built bridge" in call("fort.secure", {**inside, "raised": [lever]}, expect_ok=False)["error"]
+        call("build.link_lever", {"lever_id": lever, "target_id": bridge})
+        linked = lambda: call("fort.secure", inside)["data"]
+        assert play(lambda: linked()["raised"] == [bridge], 12000), linked()
+        assert linked()["levers"][0]["inside"] and linked()["levers"][0]["steps"] >= 1, linked()
+        refused = call("build.pull_lever", {"id": lever}, expect_ok=False)
+        assert "shut away" in refused["error"] and "confirm=true" in refused["error"], refused
+        r = call("build.pull_lever", {"id": lever, "confirm": True})["data"]
+        assert r["queued"], r
+        call("jobs.cancel", {"id": r["job_id"]})
+    finally:
+        for i in (lever, bridge):
+            if i is not None:
+                call("build.remove", {"id": i})
+        for t, tt in old.items():
+            tile(t, tt)
+
+
+def test_theft_and_seed_warnings():
+    """fort.attention names visible thieving creatures and crops with no seed left."""
+    def attention():
+        return call("fort.attention")["data"]
+
+    pet = lua_line("for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
+                   "dfhack.units.isVisible(u) and not dfhack.units.isCitizen(u) then print(u.id) break end end").strip()
+    assert pet, "no visible non-citizen on the map"
+    flip = (f"local u=df.unit.find({pet}); local f=df.creature_raw.find(u.race).caste[u.caste].flags; "
+            "local tame,was=u.flags1.tame,f.CURIOUS_BEAST_ITEM; ")
+    old = lua_line(flip + "u.flags1.tame=false; f.CURIOUS_BEAST_ITEM=true; print(tostring(tame)..','..tostring(was))").split(",")
+    try:
+        assert int(pet) in [t["id"] for t in attention()["thieves"]], attention()["thieves"]
+    finally:
+        lua_line(flip + f"u.flags1.tame={old[0]}; f.CURIOUS_BEAST_ITEM={old[1]}; print('ok')")
+
+    x, y = find_spot(3, 3)
+    plot = call("build.farm_plot", {"x": x, "y": y, "z": ov_z()})["data"]["id"]
+    try:
+        call("test.finish_building", {"id": plot})
+        # a crop nothing in stock can seed, set straight on the plot
+        name = lua_line(f"local b=df.building.find({plot}); local have={{}} for _,it in ipairs("
+                        "df.global.world.items.other.SEEDS) do have[it.mat_index]=true end "
+                        "for i,p in ipairs(df.global.world.raws.plants.all) do if not have[i] then "
+                        "b.plant_id[df.global.cur_season]=i; print((p.name:gsub(' ','_'))) break end end").replace("_", " ")
+        row = [s for s in attention()["seedless"] if s["crop"] == name]
+        assert row and row[0]["seeds"] == 0 and row[0]["tiles"] == 9, attention()["seedless"]
+    finally:
+        call("build.remove", {"id": plot})
+
+
 def test_agent_note():
     """The note is kept with the fort, and the overlay draws it on the map."""
     leave_menus()
@@ -3366,6 +3481,9 @@ def main() -> int:
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),
         ("dedicate", test_dedicate),
+        ("custom work detail", test_custom_work_detail),
+        ("secure", test_secure),
+        ("theft/seed warnings", test_theft_and_seed_warnings),
         ("agent note", test_agent_note),
         ("standing orders", test_standing_orders),
         ("fort vitals", test_fort_vitals),

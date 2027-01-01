@@ -50,6 +50,7 @@ end
 for _, name in ipairs({
     'dfctl.ops.world',
     'dfctl.ops.memorial',
+    'dfctl.ops.secure',
     'dfctl.ops.justice',
     'dfctl.ops.units',
     'dfctl.ops.designate',

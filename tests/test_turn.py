@@ -160,6 +160,13 @@ def a_missing_hospital_store_is_said():
     assert any("no water (build.well), soap" in x for x in todo), todo
 
 
+def thieves_and_missing_seed_are_said():
+    now = {"seedless": [{"crop": "plump helmet", "seeds": 1, "tiles": 187}],
+           "thieves": [{"id": 3, "name": "kea", "x": 1, "y": 2, "z": 3}]}
+    text = "\n".join(turn.attention_lines({}, now)[0])
+    assert "plump helmet: 1 seed(s) left for 187" in text and "kea at 1,2,3" in text, text
+
+
 def animals_growing_up_is_routine():
     assert any(r in "An animal has grown to become a Stray Horse." for r in turn.ROUTINE)
 

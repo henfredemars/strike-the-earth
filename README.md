@@ -28,7 +28,8 @@ over the seven-dwarf outpost it was building.*
 - Vitals, supplies, wealth and a season-by-season history.
 - Decisions (`fort.attention`): wounded, petitions, squad size and gear,
   unpastured animals, zones left switched off, unburied dead, unsolved crimes,
-  stranded citizens, hospitals short of a doctor or supplies, and more.
+  stranded citizens, hospitals short of a doctor or supplies, visible thieves,
+  crops short of seed, and more.
 - Notices and reports, jobs, buildings, units, items, stockpiles and zones.
 - Text map rendering (with water depth) and supply-chain tracing (`jobs.explain`).
 - By default, the camera automatically follows what the agent views or changes.
@@ -44,10 +45,13 @@ over the seven-dwarf outpost it was building.*
 - Queue workshop jobs and manager orders, including standing orders.
 - Draw rooms as a grid of characters: `plan.check` finds faults, and
   `plan.apply` digs and builds them, ordering furniture and zoning bedrooms.
-- Set labors and work details, dedicate a dwarf to theirs, and appoint positions,
-  including location posts such as a hospital's doctor.
+- Set labors and work details, make custom work details, dedicate a dwarf to
+  theirs, and appoint positions, including location posts such as a hospital's
+  doctor.
 - Form, equip and train squads, give them move and kill orders, and raise a
   civilian alert.
+- Check whether anything can walk in with the bridges raised, and refuse a lever
+  pull that would catch or shut out a dwarf.
 - Call the broker, haul goods to the depot, trade, and answer petitions.
 - Meet the outpost liaison, send trade requests and make the fort a barony.
 - Work crime cases: interrogate, read the reports and convict.
@@ -217,7 +221,7 @@ Replies are `{ok, op, data}` or `{ok: false, op, error}`, sometimes with
 | Group | Purpose |
 | --- | --- |
 | `core` | Catalog, pause/pulse/save, announcements, standing orders |
-| `fort` | Vitals, attention (pending decisions), status, season-by-season history |
+| `fort` | Vitals, attention (pending decisions), status, season-by-season history, defence check |
 | `world` | Text map, tile inspection, scans, pathing, aquifer draining, depot access |
 | `units` | Dwarves, skills/roster, labors and work details, animals and slaughter |
 | `designate` | Dig rectangles, remove constructions, fell trees, gather plants, designation progress |
@@ -344,21 +348,6 @@ make another).
 - Screw pumps are worked by hand only: powering them with water wheels or
   windmills is not supported, and they should not yet be used on magma, since
   `build.screw_pump` does not pick magma-safe parts.
-- Also wanted:
-  - `fort.secure`: with the chosen bridges raised, can anything walk from
-    outside to the stairs (show the way in), and is each lever safe and quick to
-    reach. Nothing checks this now: a real fort's second bridge can be walked
-    around through the depot hall.
-  - `build.pull_lever` raising a bridge: name who would be shut out or is on or
-    beside it and ask for `confirm=true`; say who will pull and how far they walk.
-  - `fort.attention`: visible thieving creatures, which take goods left outside.
-  - For all three: report only what the player can see. No ambushing or hidden
-    units, nothing on unrevealed tiles, and no answer that hints at them.
-- `units.set_dedicated` locks a dwarf to their work details. Crafts that are in no
-  default work detail (smithing, brewing and so on) cannot be dedicated to yet:
-  that needs commands to make custom work details.
-- Nothing warns when a crop set on a plot is out of seed: a fort with 187 plot
-  tiles had one plump helmet spawn left and its food fell behind.
 - The turn report names unburied dead but does not warn that there is no tomb
   after the first year.
 - Theft: a stolen item cannot be recovered through any command. The skill's
