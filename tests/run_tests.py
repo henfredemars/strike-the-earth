@@ -670,6 +670,17 @@ def test_build_and_jobs():
     call("build.farm_set_crop", {"id": fp["id"], "crop": "none"})
     warnings = call("fort.vitals")["data"]["warnings"]
     assert any(f"farm plot {fp['id']}: no crop set" in w for w in warnings), warnings
+    # nothing to set on a flooded plot
+    wet = f"dfhack.maps.getTileFlags({cave['x']},{cave['y']},{cave['z']}).flow_size="
+    lua_line(wet + "4; print('ok')")
+    try:
+        warnings = call("fort.vitals")["data"]["warnings"]
+        assert not any(f"farm plot {fp['id']}:" in w for w in warnings), warnings
+    finally:
+        lua_line(wet + "0; print('ok')")
+    blocked = call("build.construction", {"type": "Wall", "x": cave["x"], "y": cave["y"], "z": cave["z"]},
+                   expect_ok=False)
+    assert f"taken by FarmPlot {fp['id']}" in blocked["error"], blocked
     call("build.farm_set_crop", {"id": fp["id"], "crop": "turnip"})
     x, y = find_spot(1, 1)
     nest = call("build.furniture", {"type": "NestBox", "x": x, "y": y, "z": z}, expect_ok=False)
@@ -1230,6 +1241,37 @@ def test_fluid_warning():
         assert "NEARBY" not in dig(), "gave away a hidden tile"
     finally:
         liquid(0)
+
+
+def test_looking_without_lua():
+    """What the player sees of dwarves, depth and tiles, so nobody needs raw Lua."""
+    u = call("units.list")["data"]["units"][0]
+    lua_line(f"local u=df.unit.find({u['id']}); thirst=u.counters2.thirst_timer; u.counters2.thirst_timer=60000; print('ok')")
+    try:
+        seen = [r for r in call("units.list")["data"]["units"] if r["id"] == u["id"]][0]
+        assert "Dehydrated" in seen["conditions"], seen
+    finally:
+        lua_line(f"df.unit.find({u['id']}).counters2.thirst_timer=thirst; print('ok')")
+    p = u["position"]
+    there = call("world.reachable", p)["data"]
+    assert there["citizens_who_can"] >= 1, there
+    box = {"x1": p["x"], "y1": p["y"], "z1": p["z"], "x2": p["x"] + 1, "y2": p["y"] + 1, "z2": p["z"]}
+    rows = call("world.tile", box)["data"]["tiles"]
+    assert len(rows) == 4 and rows[0]["shape"], rows
+    assert call("world.tile", {**box, "count_by": "shape"})["data"]["counts"]
+    assert "limit 400" in call("world.tile", {**box, "x2": p["x"] + 30, "y2": p["y"] + 30}, expect_ok=False)["error"]
+    lua_line(f"dfhack.maps.getTileFlags({p['x']},{p['y']},{p['z']}).flow_size=3; print('ok')")
+    try:
+        deep = call("world.map", {**box, "depth": True})["data"]
+        assert "3" in deep["rows"][3]["row"] or "@" in deep["rows"][3]["row"], deep
+    finally:
+        lua_line(f"dfhack.maps.getTileFlags({p['x']},{p['y']},{p['z']}).flow_size=0; print('ok')")
+
+
+def test_long_reply_tip():
+    big = call("items.list", {"limit": 200})
+    assert "count_by=" in big.get("tip", ""), list(big)
+    assert "tip" not in call("items.list", {"limit": 200, "fields": "id"})
 
 
 def test_remove_construction():
@@ -2634,6 +2676,11 @@ def test_kitchen_nobles_locations():
              f"{{new=df.histfig_entity_link_memberst,entity_id={religion},link_strength=100}}) print('ok')")
     r = call("zone.assign_priest", {"location": tid, **priest}, expect_ok=False)
     assert "until it is a temple" in r["error"], r
+    holy = next(l for l in temples() if l["id"] == tid)["priesthood"]
+    assert dwarf["id"] in [f["unit_id"] for f in holy["eligible"]], holy
+    stranger = next(u for u in call("units.list")["data"]["units"] if u["id"] != dwarf["id"])
+    r = call("zone.assign_priest", {"location": tid, "unit_id": stranger["id"]}, expect_ok=False)
+    assert "these are: unit_id" in r["error"] and str(dwarf["id"]) in r["error"], r
     # ten worshippers are more than the test fort has: put the empty post there directly
     lua_line(f"local r=df.historical_entity.find({religion}) local a=df.entity_position_assignment:new() "
              "a.id=r.positions.next_assignment_id r.positions.next_assignment_id=a.id+1 "
@@ -3214,6 +3261,8 @@ def main() -> int:
         ("screw pump", test_screw_pump),
         ("remove construction", test_remove_construction),
         ("fluid warning", test_fluid_warning),
+        ("looking without lua", test_looking_without_lua),
+        ("long reply tip", test_long_reply_tip),
         ("plan walls", test_plan_walls),
         ("glass/husbandry/archery", test_glass_husbandry_archery),
         ("tool work detail", test_tool_work_detail),

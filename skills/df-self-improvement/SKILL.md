@@ -25,7 +25,9 @@ during a pulse.
 1. **Play fair on the real fort (`main`).** Only do what a normal player could.
    No spawning, teleporting, revealing the map, or editing stats. Only exception,
    in every fort: draining aquifers with `world.aquifer`. Cheats are for the `test` fort only.
-   Never run `reveal hell` anywhere.
+   Never run `reveal hell` anywhere. **No raw Lua** (`dfhack-run`) on `main`: it sees
+   and changes things a player cannot. Use `dfctl`; if it can't show something, add a
+   line to the Friction Queue.
 2. **Let time pass only with `turn.py` (below).** Never loop it from a script of your
    own: read every report yourself.
 3. **Unsure? Stay paused.** Pausing is free. Search `docs/` and `notes/`, the lessions learned, online..

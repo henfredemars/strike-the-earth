@@ -119,9 +119,44 @@ local function look_at(args, p1, p2)
     })
 end
 
+-- One short row per tile of a rectangle, so nobody loops over world.tile.
+local function tile_rows(args)
+    local p1, p2 = bounds_from_args(args)
+    if not p1 then return nil, p2 end
+    local sx, sy, sz = dfhack.maps.getTileSize()
+    p2.x, p2.y, p2.z = util.clamp(p2.x, 0, sx - 1), util.clamp(p2.y, 0, sy - 1), util.clamp(p2.z, 0, sz - 1)
+    local n = (p2.x - p1.x + 1) * (p2.y - p1.y + 1) * (p2.z - p1.z + 1)
+    if n > 400 then return nil, ('area too large (%d tiles; limit 400). world.map draws bigger areas'):format(n) end
+    look_at(args, p1, p2)
+    local out = {}
+    for z = p1.z, p2.z do
+        for y = p1.y, p2.y do
+            for x = p1.x, p2.x do
+                local pos = { x = x, y = y, z = z }
+                if util.require_tile(pos, 'tile') then
+                    local info = tile_info(pos)
+                    local row = { x = x, y = y, z = z, hidden = info.hidden and true or false,
+                        shape = info.shape, material = info.material, dig = info.dig ~= 'No' and info.dig or nil }
+                    if not info.hidden then
+                        if info.flow_size > 0 then
+                            row.liquid = util.is_magma(info.liquid_type) and 'magma' or 'water'
+                            row.depth = info.flow_size
+                        end
+                        local b = dfhack.buildings.findAtTile(pos)
+                        if b then row.building, row.building_id = enum_name(df.building_type, b:getType()), b.id end
+                    end
+                    out[#out + 1] = row
+                end
+            end
+        end
+    end
+    return { count = #out, tiles = out }
+end
+
 M["world.tile"] = function(args, ctx)
     local okf, errf = util.require_map()
     if not okf then return nil, errf end
+    if args.x2 ~= nil or args.x1 ~= nil then return tile_rows(args) end
     local p, err = util.pos(args)
     if not p then return nil, err end
     local okp, errp = util.require_tile(p, 'tile')
@@ -175,7 +210,7 @@ local SHAPE_CHARS = {
     fortification = '#',
 }
 
-local function map_char(pos, citizens)
+local function map_char(pos, citizens, depth)
     local info = tile_info(pos)
     if info.dig ~= 'No' then return 'd' end  -- the player's own mark, shown even if unrevealed
     if info.hidden then return '?' end
@@ -186,6 +221,7 @@ local function map_char(pos, citizens)
     end
     if info.flow_size and info.flow_size > 0 then
         if util.is_magma(info.liquid_type) then return '!' end
+        if depth then return tostring(info.flow_size) end
         return info.flow_size >= 3 and '≈' or '~'
     end
     local shape = info.shape
@@ -211,6 +247,8 @@ M["world.map"] = function(args, ctx)
         return nil, ('map area too large (%dx%d; limit 100x100)'):format(width, height)
     end
     look_at(args, p1, p2)
+    local depth, de = util.bool_arg(args.depth, 'depth', false)
+    if depth == nil then return nil, de end
     local citizens = {}
     for _, u in ipairs(dfhack.units.getCitizens()) do
         if u.pos.z == p1.z then citizens[u.pos.x .. ',' .. u.pos.y] = true end
@@ -230,8 +268,8 @@ M["world.map"] = function(args, ctx)
     for y = p1.y, p2.y do
         local line = {}
         for x = p1.x, p2.x do
-            local ch = map_char({ x = x, y = y, z = p1.z }, citizens)
-            used[ch] = MAP_LEGEND[ch]
+            local ch = map_char({ x = x, y = y, z = p1.z }, citizens, depth)
+            used[ch] = MAP_LEGEND[ch] or ('water, ' .. ch .. '/7 deep')
             line[#line + 1] = ch
         end
         rows[#rows + 1] = { y = y, row = table.concat(line) }
@@ -311,7 +349,21 @@ M["world.reachable"] = function(args, ctx)
     if not p then return nil, e end
     if not dfhack.maps.isValidTilePos(p) then return nil, 'tile position outside map' end
     local reachable, info = util.reachable_from_fort(p)
+    -- which citizens can walk to the tile or next to it
+    local can, cannot = 0, {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        local ok = false
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                local t = xyz2pos(p.x + dx, p.y + dy, p.z)
+                ok = ok or (dfhack.maps.isValidTilePos(t) and dfhack.maps.canWalkBetween(u.pos, t))
+            end
+        end
+        if ok then can = can + 1
+        elseif #cannot < 20 then cannot[#cannot + 1] = { unit_id = u.id, name = util.unit_name(u) } end
+    end
     return {
+        citizens_who_can = can, citizens_who_cannot = cannot,
         target = { x = p.x, y = p.y, z = p.z },
         reachable = reachable == true,
         access_pos = reachable and info and { x = info.x, y = info.y, z = info.z } or nil,
@@ -517,10 +569,10 @@ M["world.depot_access"] = function(args, ctx)
 end
 
 M._meta = {
-    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone, and on farmable floor the crops that grow there", params = { "x", "y", "z", "auto_reveal" } },
-    ["world.map"] = { read = true, description = "Draw one z-level rectangle as text with a legend (max 100x100); unrevealed tiles show as ?", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "auto_reveal" } },
+    ["world.tile"] = { read = true, description = "Inspect one tile: terrain, flags, building, civzone, and on farmable floor the crops that grow there; x1..z2 lists a short row per tile (max 400; takes where/fields/count_by)", params = { "x", "y", "z", "x1,y1,z1,x2,y2,z2", "auto_reveal" } },
+    ["world.map"] = { read = true, description = "Draw one z-level rectangle as text with a legend (max 100x100); unrevealed tiles show as ?; depth=true draws water as its depth 1-7", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "depth", "auto_reveal" } },
     ["world.scan"] = { read = true, description = "Scan a map region for terrain/feature counts and sample positions", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "find", "auto_reveal", "sample_limit" } },
-    ["world.reachable"] = { read = true, description = "Check whether citizens can path to a tile (or adjacent tile)", params = { "x", "y", "z" } },
+    ["world.reachable"] = { read = true, description = "Check whether citizens can path to a tile (or adjacent tile), and which of them cannot", params = { "x", "y", "z" } },
     ["world.find_spot"] = { read = true, description = "Find a clear reachable floor rectangle (no buildings/stockpiles/liquid) in bounds, with crop= only where it can be farmed; 1x1 may be inside a zone, larger areas not unless allow_zones=true; when none, rejected counts why", params = { "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "width=1", "height=1", "crop", "check_reachability=true", "allow_zones", "auto_reveal" } },
     ["world.aquifer"] = { read = false, description = "List or drain aquifer tiles in a bounded region (or all=true map-wide) with DFHack aquifer command; supports dry_run", params = { "action=list|drain", "x1,y1,z1,x2,y2,z2 OR x,y,z,radius", "all=false", "dry_run=false" } },
     ["world.depot_access"] = { read = true, description = "Query DFHack pathable plugin for Trade Depot accessibility by wagons (3-wide route from map edge) and pack animals", params = {} },

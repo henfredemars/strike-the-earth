@@ -11,6 +11,11 @@ and so on are ids: take real ones from your own fort.
 - **Several at once: put them in one `turn.py` call** (see `SKILL.md`), without
   `bin/dfctl`. Run one alone only to look something up.
 
+**Looking without raw Lua.** `units.list` gives each dwarf's `job` and `conditions`
+(Thirsty, Dehydrated, Hungry, Starving, Drowsy). `world.reachable x= y= z=` says who
+cannot walk there. `world.map ... depth=true` draws water as its depth. `world.tile
+x1= y1= z1= x2= y2= z2=` lists many tiles at once; never loop over single tiles.
+
 **Short output.** Add `brief=true` to any command to get plain tables, not JSON:
 `bin/dfctl units.list fields=id,name,profession brief=true`. No need to parse JSON
 yourself. For a summary of the whole fort, run `turn.py --days 0 </dev/null`.

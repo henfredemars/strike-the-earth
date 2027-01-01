@@ -57,6 +57,8 @@ ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on pu
            "cancels Update stockpile records: Need office",
            " is visiting.", "is visiting",
            "attracted no migrants this season", "You have struck ",
+           # arrivals the report names anyway; a caravan or liaison still stops the clock
+           "migrants have arrived", "are unloading their goods",
            "You have found ", "has created a masterpiece",
            "has formed a ", "has grown attached to ",
            # weather and seasons
@@ -894,6 +896,11 @@ def brief_notice(texts):
     return " | ".join(re.sub(r"^\[[\d,.]+\] ", "", x) for x in lines)
 
 
+def gone_since(a, b):
+    before = [d["unit_id"] for d in a["population"].get("recent_deaths") or []]
+    return [d["name"] for d in b["population"].get("recent_deaths") or [] if d["unit_id"] not in before]
+
+
 def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}), stale=None):
     d, s0, s1, o = b["date"], a["supplies"], b["supplies"], b["operations"]
     pop = b["population"]["alive"]
@@ -925,8 +932,7 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     if b["population"]["below_fail_threshold"]:
         todo.append("fewer than half of peak population is alive: the fort has FAILED")
     todo += [w for w in b["warnings"] if not w.startswith("excluded")]
-    before = [d["unit_id"] for d in a["population"].get("recent_deaths") or []]
-    gone = [d["name"] for d in b["population"].get("recent_deaths") or [] if d["unit_id"] not in before]
+    gone = gone_since(a, b)
     if gone:
         todo.append(f"GONE, died or left: {', '.join(gone)}. Find out why before the next turn")
     if trade:
@@ -980,6 +986,23 @@ def checkpoint_due(root, profile, date, now):
     record.write_text(json.dumps({"season": season, "since": since}))
     stamp = root / "notes" / ".checkpoint-stamp"
     return since > (stamp.stat().st_mtime if stamp.exists() else 0)
+
+
+def lesson_due(root, profile, gone, now):
+    """The names to learn from, from a death or departure until LESSONS.md is written."""
+    record = root / "run" / f"turn-lesson-{profile or 'main'}.json"
+    try:
+        old = json.loads(record.read_text())
+    except (OSError, ValueError):
+        old = {"since": 0, "names": []}
+    lessons = root / "notes" / "LESSONS.md"
+    if old["names"] and lessons.exists() and lessons.stat().st_mtime > old["since"]:
+        old = {"since": 0, "names": []}
+    if gone:
+        old = {"since": now, "names": (old["names"] + gone)[-10:]}
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(json.dumps(old))
+    return old["names"]
 
 
 def turn_files(root, profile):
@@ -1117,6 +1140,11 @@ def main():
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
+        gone = gone_since(before, after)
+        lost = lesson_due(root, ns.profile, gone, time.time())
+        if lost:
+            print(f"LESSON DUE ({', '.join(lost)} died or left): find the cause, then add it to notes/LESSONS.md\n"
+                  "  (see SKILL.md, \"Learning\"). A tool that hid it goes in the Friction Queue of notes/PLAYTEST.md")
         turn.advance_plans()
         print(goal_line(note))
         undone = turn.plan_lines() + turn.unfinished_work()

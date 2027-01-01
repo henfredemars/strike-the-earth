@@ -829,11 +829,22 @@ local function find_location(id)
     return nil, 'no location with id ' .. id .. ' (see zone.locations)'
 end
 
+local function followers(r)
+    local out = {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if dfhack.units.isAdult(u) and is_member(u, r) then
+            if #out == 15 then break end
+            out[#out + 1] = { unit_id = u.id, name = util.unit_name(u) }
+        end
+    end
+    return out
+end
+
 local function priesthood(l)
     local r, pos = religion_of(l)
     if not r then return nil end
     local out = { religion = util.english(r.name),
-        title = pos and util.utf8(pos.name[0]), members = members(r), priests = {} }
+        title = pos and util.utf8(pos.name[0]), members = members(r), priests = {}, eligible = followers(r) }
     for _, u in ipairs(dfhack.units.getCitizens()) do
         for _, held in ipairs(dfhack.units.getNoblePositions(u) or {}) do
             if held.entity.id == r.id and held.position.code == 'PRIEST' then
@@ -1086,7 +1097,10 @@ M['zone.assign_priest'] = function(args, ctx)
     local u = util.unit_by_id(uid)
     local hf = u and df.historical_figure.find(u.hist_figure_id)
     if not (u and hf and dfhack.units.isCitizen(u) and dfhack.units.isAdult(u) and is_member(u, r)) then
-        return nil, 'unit ' .. uid .. " is not an adult citizen who follows the temple's religion"
+        local ids = {}
+        for _, f in ipairs(followers(r)) do ids[#ids + 1] = f.unit_id end
+        return nil, 'unit ' .. uid .. " is not an adult citizen who follows the temple's religion; "
+            .. (#ids > 0 and ('these are: unit_id ' .. table.concat(ids, ', ')) or 'no adult citizen does')
     end
 
     local high = tostring(args.post or 'priest'):lower() == 'high_priest'

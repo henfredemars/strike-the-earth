@@ -375,11 +375,50 @@ local function shortage(bld)
     end
 end
 
+-- What a player would see standing in the way of a footprint.
+local function in_the_way(pos, width, height)
+    local out = {}
+    for x = pos.x, pos.x + width - 1 do
+        for y = pos.y, pos.y + height - 1 do
+            local p = xyz2pos(x, y, pos.z)
+            local why
+            local flags = dfhack.maps.isValidTilePos(p) and dfhack.maps.getTileFlags(p)
+            if not flags then why = 'off the map'
+            elseif flags.hidden then why = 'unexplored'
+            else
+                local b = dfhack.buildings.findAtTile(p)
+                local shape = df.tiletype_shape[df.tiletype.attrs[dfhack.maps.getTileType(p)].shape]
+                if b then why = ('taken by %s %d'):format(df.building_type[b:getType()], b.id)
+                elseif flags.flow_size > 0 then
+                    why = ('%s %d/7 deep'):format(util.is_magma(flags.liquid_type) and 'magma' or 'water', flags.flow_size)
+                elseif shape == 'WALL' then why = 'solid wall'
+                elseif shape == 'EMPTY' then why = 'open air'
+                elseif shape ~= 'FLOOR' and shape ~= 'BOULDER' and shape ~= 'PEBBLES' then
+                    why = shape:lower():gsub('_', ' ')
+                elseif flags.dig ~= df.tile_dig_designation.No then why = 'marked for digging'
+                end
+            end
+            if why then
+                if #out == 4 then return table.concat(out, '; ') .. '; and more' end
+                out[#out + 1] = ('%d,%d,%d is %s'):format(x, y, pos.z, why)
+            end
+        end
+    end
+    if #out == 0 then return 'the tiles look clear: check the footing and what is beside them' end
+    return table.concat(out, '; ')
+end
+
 -- Place a building, unless the fort lacks what it is made of.
 local function construct(ctx, what, info)
     local ok, bld, berr = pcall(dfhack.buildings.constructBuilding, info)
     if not ok then return nil, 'construct ' .. what .. ' failed: ' .. tostring(bld) end
-    if not bld then return nil, 'cannot place ' .. what .. ': ' .. tostring(berr) end
+    if not bld then
+        local at = info.pos or info
+        local sized, _, width, height = pcall(dfhack.buildings.getCorrectSize, info.width or 1, info.height or 1,
+            info.type, info.subtype or -1, info.custom or -1, info.direction or 0)
+        if not sized then width, height = info.width or 1, info.height or 1 end
+        return nil, ('cannot place %s: %s (%s)'):format(what, tostring(berr), in_the_way(at, width, height))
+    end
     -- plan.apply hands its placements to buildingplan, which waits for items
     local why = not ctx.will_wait and shortage(bld)
     if why then
@@ -559,7 +598,7 @@ local function chosen_item(args, btype, pos)
     end
     -- what the building takes is read off a throwaway placement
     local probe = dfhack.buildings.constructBuilding({ type = btype, pos = pos, width = 1, height = 1 })
-    if not probe then return nil, 'cannot place furniture here' end
+    if not probe then return nil, 'cannot place furniture here: ' .. in_the_way(pos, 1, 1) end
     local filter = probe.jobs[0].job_items.elements[0]
     local want = args.material and tostring(args.material):lower()
     local best, best_value

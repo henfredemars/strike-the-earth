@@ -273,6 +273,17 @@ function M.all_units()
     return out
 end
 
+-- The words the unit's own sheet shows, never the counters behind them.
+function M.unit_conditions(unit)
+    local out = {}
+    local c = unit.counters2
+    if not c then return out end
+    if c.thirst_timer > 50000 then out[#out + 1] = 'Dehydrated' elseif c.thirst_timer > 25000 then out[#out + 1] = 'Thirsty' end
+    if c.hunger_timer > 75000 then out[#out + 1] = 'Starving' elseif c.hunger_timer > 50000 then out[#out + 1] = 'Hungry' end
+    if c.sleepiness_timer > 57600 then out[#out + 1] = 'Drowsy' end
+    return out
+end
+
 function M.unit_brief(unit)
     local okp, px, py, pz = pcall(dfhack.units.getPosition, unit)
     local pos = (okp and px ~= nil) and { x = px, y = py, z = pz } or nil
@@ -297,6 +308,11 @@ function M.unit_brief(unit)
         position = pos and { x = pos.x, y = pos.y, z = pos.z } or nil,
         squad_id = squad_id,
         dedicated = unit.flags4.only_do_assigned_jobs or nil,
+        job = unit.job.current_job and M.utf8(dfhack.job.getName(unit.job.current_job)) or nil,
+        conditions = (function()
+            local list = M.unit_conditions(unit)
+            return #list > 0 and table.concat(list, ', ') or nil
+        end)(),
         mood = unit.mood >= 0 and df.mood_type[unit.mood] or nil,
     }
 end

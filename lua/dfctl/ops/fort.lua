@@ -519,7 +519,15 @@ M["fort.vitals"] = function(args, ctx)
                     end
                     -- a plot nobody set for this season lies idle without a word
                     local now = df.global.cur_season
-                    if b:getBuildStage() == b:getMaxBuildStage() and b.plant_id[now] < 0 then
+                    local flooded = false   -- nothing to set on a plot under water
+                    for x = b.x1, b.x2 do
+                        for y = b.y1, b.y2 do
+                            local f = dfhack.maps.getTileFlags(x, y, b.z)
+                            if f and f.flow_size > 2 then flooded = true end
+                        end
+                    end
+                    if flooded then bad, order = {}, {} end
+                    if not flooded and b:getBuildStage() == b:getMaxBuildStage() and b.plant_id[now] < 0 then
                         for _, p in ipairs(plants) do
                             if util.crop_grows(p, site, now) then
                                 dead_farms[#dead_farms + 1] = ('farm plot %d: no crop set for %s: build.farm_set_crop')
