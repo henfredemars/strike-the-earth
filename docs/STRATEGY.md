@@ -122,6 +122,8 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Copper is not recommended for edged weapons: it is soft, and soldiers may get
   attached to their weapons over time, which makes replacing them later harder.
 - Training weapons are always a bad investment, because of that same attachment.
+- Copper is limited in the military, so as soon as better metals are available,
+  work to replace the squads' copper items.
 - The first squad is always melee, never crossbows. Marksdwarves are a later,
   second squad.
 - Keep marksdwarves inside a pillbox or tower. In the open they can be used, but
