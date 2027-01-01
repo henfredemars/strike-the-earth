@@ -151,6 +151,21 @@ local function plain_workshop_defs(b)
 end
 
 local function patch_known_defs(b, defs)
+    -- DFHack leaves "non-economic" off the Mason's and Mechanic's stone filters
+    -- (commented out in workshops.lua), so their jobs would use up ore, fuel and
+    -- flux that the Stone use screen restricts.
+    local st = b:getType() == df.building_type.Workshop and b:getSubtype()
+    if st == df.workshop_type.Masons or st == df.workshop_type.Mechanics then
+        for _, d in pairs(defs) do
+            for _, f in ipairs(d.items or {}) do
+                if f.item_type == df.item_type.BOULDER then
+                    local flags2 = { non_economic = true }
+                    for k, v in pairs(f.flags2 or {}) do flags2[k] = v end
+                    f.flags2 = flags2
+                end
+            end
+        end
+    end
     -- DFHack 53.18-r1 workshops.lua names the mechanism item type
     -- df.item_type.MECHANISM (nil; the real enum is TRAPPARTS), leaving that
     -- filter unconstrained so any item could satisfy the traction bench job.
@@ -714,6 +729,9 @@ local function item_matches_filter(item, f, ji)
         if mt == nil or mt ~= f.mat_type then return false end
         if f.mat_index and f.mat_index ~= -1 and mi ~= f.mat_index then return false end
     end
+    -- DFHack's matcher lets restricted stone through.
+    if filter_flag(f, 'non_economic') and itype == df.item_type.BOULDER and mt == 0
+        and df.global.plotinfo.economic_stone[mi] == 1 then return false end
     if filter_flag(f, 'unrotten') then
         local ok, rotten = pcall(function() return item.flags.rotten == true end)
         if ok and rotten then return false end

@@ -2130,6 +2130,20 @@ def test_clothiers_and_trade_telemetry():
     finally:
         call("build.remove", {"id": cw["id"]})
 
+    # Mason's and Mechanic's jobs leave restricted stone (ore, fuel, flux) alone.
+    for shop, job in (("Masons", "construct blocks"), ("Mechanics", "construct mechanisms")):
+        x, y = find_spot(3, 3)
+        ws = call("build.workshop", {"type": shop, "x": x, "y": y, "z": z})["data"]
+        try:
+            ask = {"building_id": ws["id"], "job": job}
+            before = call("workshop.preflight", ask)["data"]["filters"][0]
+            assert "non_economic" in before["required"], before
+            call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:CASSITERITE"})
+            after = call("workshop.preflight", ask)["data"]["filters"][0]
+            assert after["matching_items"] == before["matching_items"], (before, after)
+        finally:
+            call("build.remove", {"id": ws["id"]})
+
 
 def test_invalid_usage_safety():
     """Invalid argument types, missing identifiers, and impossible targets must
