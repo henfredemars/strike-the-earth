@@ -335,20 +335,9 @@ make another).
 - The automated tests cannot reach the ten worshippers and temple values
   required to recognize a priest or high priest; both were verified by hand on
   the test fort with cheats.
-- Guildhall promises have been fulfilled in play: two real guild petitions were
-  satisfied once their halls were worth over 2,000 (platinum statues did most of
-  it). A faked guild's hall worth 2,259 still showed "No established guild", so
-  the test fort cannot stage this; the `guildhall-asked` and
-  `guildhall-uncounted` test fixtures remain for checking it. Temple promises
-  work too: recognizing the priesthood (`zone.assign_priest`) fulfills them,
-  verified by hand on a copy of a real fort.
 - Wanted, not supported yet: weapon traps (`build.trap` refuses them), setting
   what triggers a pressure plate, minecart tracks and siege engines. Levers,
   bridges, stone-fall and cage traps are supported.
 - Screw pumps are worked by hand only: powering them with water wheels or
   windmills is not supported, and they should not yet be used on magma, since
   `build.screw_pump` does not pick magma-safe parts.
-- The turn report names unburied dead but does not warn that there is no tomb
-  after the first year.
-- Theft: a stolen item cannot be recovered through any command. The skill's
-  troubleshooting notes cover prevention and response.
