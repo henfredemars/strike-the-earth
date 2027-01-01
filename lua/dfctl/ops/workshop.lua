@@ -241,7 +241,13 @@ local function husbandry_and_archery_defs(b)
     local bone = body_part('bone')
     local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
     local raws = df.global.world.raws.itemdefs
-    if st == df.workshop_type.Farmers then
+    if st == df.workshop_type.Jewelers then
+        -- DFHack's list lacks it: ordinary stone cut to cabochons, for practice
+        add('polish stones', { { item_type = df.item_type.BOULDER, mat_type = 0, quantity = 1,
+            vector_id = df.job_item_vector_id.BOULDER, flags2 = { non_economic = true },
+            flags3 = { hard = true } } },
+            { job_type = df.job_type.PolishStones, mat_type = 0 })
+    elseif st == df.workshop_type.Farmers then
         add('milk creature', {}, { job_type = df.job_type.MilkCreature })
         add('shear creature', {}, { job_type = df.job_type.ShearCreature })
         add('make cheese', { { item_type = -1, quantity = 1,

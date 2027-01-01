@@ -1495,7 +1495,9 @@ def test_glass_husbandry_archery():
                 ("build.workshop", "Craftsdwarfs", {"make wooden bolts", "make bone bolts", "make rock nest box",
                                                     "make rock hive", "make bone crafts",
                                                     "make wooden nest box", "make wooden hive"}),
-                ("build.workshop", "Bowyers", {"make wooden crossbow", "make bone crossbow"})):
+                ("build.workshop", "Bowyers", {"make wooden crossbow", "make bone crossbow"}),
+                ("build.workshop", "Jewelers", {"cut gems", "polish stones",
+                                                "encrust finished goods with gems"})):
             made = shop(op, kind)
             assert wanted <= jobs(made), (kind, wanted - jobs(made))
             if kind == "GlassFurnace":
@@ -1520,6 +1522,22 @@ def test_glass_husbandry_archery():
                 before = boxes()
                 call("workshop.add_job", {"building_id": made, "job": "make wooden nest box"})
                 assert play(lambda: boxes() > before, 6000), jobs(made)   # a dwarf makes it
+            if kind == "Jewelers":
+                call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE", "count": 2})
+                polished = lambda: int(lua_line(
+                    "local n=0; for _,i in ipairs(df.global.world.items.other.SMALLGEM) do "
+                    "if dfhack.matinfo.decode(i).material.flags.IS_STONE then n=n+1 end end; print(n)"))
+                before = polished()
+                call("workshop.add_job", {"building_id": made, "job": "polish stones"})
+                assert play(lambda: polished() > before, 6000), "no stone was polished"
+                # a setter can practise on what was polished
+                call("test.create_item", {"item": "FIGURINE", "material": "INORGANIC:GRANITE"})
+                decorated = lambda: int(lua_line(
+                    "local n=0; for _,i in ipairs(df.global.world.items.other.IN_PLAY) do "
+                    "local ok,m=pcall(function() return #i.improvements end); if ok then n=n+m end end; print(n)"))
+                before = decorated()
+                call("workshop.add_job", {"building_id": made, "job": "encrust finished goods with gems"})
+                assert play(lambda: decorated() > before, 6000), "nothing was set with the stone"
     finally:
         for made in built:
             call("build.remove", {"id": made})
