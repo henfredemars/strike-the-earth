@@ -50,7 +50,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 ## Living space
 
 - Start with an 8-bed dormitory and room to grow. Then give every adult a private
-  bedroom (door and bed; a chest helps), plus a spare. 1x3 rooms in rows along a
+  bedroom (door and bed; a chest helps), plus a spare (residents need none). 1x3 rooms in rows along a
   corridor work well, but other designs that meet the need are welcome.
 - Dining halls grow with the fort and can eventually exceed 50x50, since value
   improves moods. Every chair needs a table and every table a chair. Rows that

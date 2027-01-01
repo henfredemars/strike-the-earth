@@ -109,7 +109,8 @@ turn, run `--days 0` with no steps to see where things stand.
 
 ### Reading the report
 
-`STOPPED` means time stopped: deal with the reason first. Resend the `NOT DONE` lines
+`STOPPED` means time stopped: deal with the reason first. A cancellation stops the
+clock once; for two weeks its repeats are only listed, so fix the cause now. Resend the `NOT DONE` lines
 that still make sense; a `FAIL` skips only itself and what depends on it.
 `WAIT ... still unfinished` is not an error: read the job lines under it. Finish or
 remove what's under `UNFINISHED`. If something surprised you, find out why. Clear

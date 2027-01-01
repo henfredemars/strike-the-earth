@@ -2990,6 +2990,17 @@ def test_attention():
     assert hospital in call("fort.attention")["data"]["hospitals_without_doctor"]
     call("zone.assign_role", {"location": hospital, "role": "DOCTOR", "unit_id": medic})
     assert hospital not in (call("fort.attention")["data"]["hospitals_without_doctor"] or [])
+
+    # a hospital with nothing to nurse with is said before anyone is hurt
+    short = lambda: set(call("fort.attention")["data"]["hospital_short"] or [])
+    call("test.create_item", {"item": "BUCKET", "material": "PLANT:OAK:WOOD"})
+    assert "bucket" not in short(), short()
+    stored = lua_line("local n=0 for _,i in ipairs(df.global.world.items.other.BAR) do "
+                      "local m=dfhack.matinfo.decode(i); if m and m.material.flags.SOAP then n=n+1 end end print(n)")
+    assert ("soap" in short()) == (stored == "0"), (stored, short())
+    call("test.create_item", {"item": "BAR", "material": "CREATURE:DWARF:SOAP"})
+    assert "soap" not in short(), short()
+    assert call("fort.vitals")["data"]["population"]["residents"] >= 0
     assert a["hostiles"] >= 0 and a["stressed"] >= 0, a
     citizens = call("units.list", {"limit": 2000})["data"]["units"]
     squad = {u["id"] for u in citizens if u.get("squad_id", -1) >= 0}

@@ -391,8 +391,12 @@ bin/dfctl petitions.list brief=true              # who is asking for what
 bin/dfctl petitions.answer_ui id=N answer=approve   # or answer=deny
 ```
 
-`fort.attention` is already in the turn report. Approving a residency adds a citizen
-later or a performer now; approving a temple or guildhall promises to build it.
+`fort.attention` is already in the turn report. Approving a residency adds a
+**resident**, not a citizen: they count in the population and use food and drink,
+but can't join squads or own rooms, and need no bedroom (they may ask for
+citizenship years later).
+Approve for the skills or the tavern, not for soldiers. Approving a temple or
+guildhall promises to build it.
 
 ## Kitchen
 

@@ -138,6 +138,28 @@ def notice_stops_everything():
     assert "goblin" in str(problem) and left == lines and not t.ran
 
 
+def a_cancellation_stops_once_for_a_while():
+    thirst = "Urist, Child cancels Give water: No water source."
+    assert turn.mute_key(thirst) == "cancels Give water: No water source."
+    kea = turn.mute_key("Urist, Miner cancels Drink: Interrupted by a kea.")
+    assert kea == ": Interrupted by a kea."
+    assert kea not in "Urist, Miner cancels Drink: Interrupted by a Goblin."
+    for always in ("Urist, Miner cancels Dig: Damp stone located.", "Urist cancels Drink: Interrupted by combat.",
+                   "Some migrants have arrived."):
+        assert turn.mute_key(always) is None, always
+    log = pathlib.Path(tempfile.mkdtemp()) / "turn-notices.json"
+    turn.remember(log, "Here", 100, [thirst])
+    assert list(turn.muted(log, "Here", 113)) == ["cancels Give water: No water source."]
+    assert not turn.muted(log, "Here", 114)        # two weeks on, say it again
+    assert not turn.muted(log, "Here", 99)         # an older save was loaded
+    assert not turn.muted(log, "Elsewhere", 101)
+
+
+def a_missing_hospital_store_is_said():
+    todo, _ = turn.attention_lines({}, {"hospital_short": ["water", "soap"]})
+    assert any("no water (build.well), soap" in x for x in todo), todo
+
+
 def animals_growing_up_is_routine():
     assert any(r in "An animal has grown to become a Stray Horse." for r in turn.ROUTINE)
 
@@ -557,7 +579,7 @@ def play_site(lines, **kw):
     return t, problem, left
 
 
-TESTS = [attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, a_dig_refused_for_liquid_stops_the_turn, damp_stone_clears_the_digging_around_it, only_plain_waits_count_toward_the_day_limit,
+TESTS = [a_cancellation_stops_once_for_a_while, a_missing_hospital_store_is_said, attention_is_put_into_words, open_screens_are_closed_but_not_a_meeting, long_turns_need_a_stable_fort, only_one_turn_at_a_time, a_squad_behind_the_population_is_said, the_turn_is_summed_up_and_the_goal_asked_for, a_standing_squad_order_is_said, grazers_without_a_pasture_are_said, saved_plans_are_carried_on_and_reported, outgrown_drink_order_is_said, stone_limit_is_named, caravan_is_reported_and_message_boxes_are_closed, an_aquifer_dig_holds_time_until_drained, a_dig_refused_for_liquid_stops_the_turn, damp_stone_clears_the_digging_around_it, only_plain_waits_count_toward_the_day_limit,
          weather_is_routine, checkpoint_is_asked_for_until_written, a_death_asks_for_a_lesson_until_one_is_written,
          a_changed_count_is_not_a_new_warning, nothing_marked_and_fallow_farms_are_said_out_loud, animals_growing_up_is_routine, idle_share_covers_the_whole_turn, room_wait_ends_when_the_room_is_dug, removed_designation_is_not_success, building_wait,
          failed_step_skips_its_wait, older_dig_jobs_are_not_waited_for, unfinished_rooms_and_extra_hospitals_are_listed, failed_step_skips_only_its_dependents, defence_failure_holds_time,

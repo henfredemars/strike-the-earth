@@ -284,6 +284,11 @@ M["fort.vitals"] = function(args, ctx)
 
     local citizens = dfhack.units.getCitizens()
     local pop = #citizens
+    -- DFHack counts residents with the citizens; the game lets them do much less
+    local residents = 0
+    for _, u in ipairs(citizens) do
+        if dfhack.units.isResident(u) then residents = residents + 1 end
+    end
     -- Stress categories run 0 (worst, "Miserable") to 6, matching STRESS_NAMES; the
     -- raw stress number is higher for unhappier dwarves. A need with negative focus is
     -- unmet, and the more negative the more it hurts.
@@ -568,8 +573,9 @@ M["fort.vitals"] = function(args, ctx)
         end
     end
     local beds = {
-        built = beds_built, jobs_pending = beds_with_jobs, civilians = pop,
-        shortfall = math.max(0, pop - beds_built),
+        -- residents need no bedroom, so the fort's beds are counted against citizens
+        built = beds_built, jobs_pending = beds_with_jobs, civilians = pop - residents,
+        shortfall = math.max(0, pop - residents - beds_built),
         private_bedrooms = bedrooms, dormitories = dormitories, barracks = barracks,
     }
 
@@ -852,7 +858,7 @@ M["fort.vitals"] = function(args, ctx)
     row.bedrooms = bedrooms
     seasons[#seasons + 1] = row
     while #seasons > 40 do table.remove(seasons, 1) end
-    beds.free_for_arrivals = math.max(0, beds.built - pop)
+    beds.free_for_arrivals = math.max(0, beds.built - (pop - residents))
     local new_state = {
         peak_population = peak,
         known_ids = known_now,
@@ -868,7 +874,7 @@ M["fort.vitals"] = function(args, ctx)
     local recent_deaths = {}
     for i = math.max(1, #deaths - 4), #deaths do recent_deaths[#recent_deaths + 1] = deaths[i] end
     local population = {
-        alive = pop, peak = peak, fail_threshold = peak * 0.5,
+        alive = pop, residents = residents, peak = peak, fail_threshold = peak * 0.5,
         below_fail_threshold = pop < peak * 0.5,
         deaths_tracked = #deaths,
         recent_deaths = recent_deaths,

@@ -282,12 +282,63 @@ local function stranded()
     return out
 end
 
+-- Water a dwarf can carry to a patient: a built well over water, or an active
+-- water source zone with water on it.
+local function has_water()
+    local function water(x, y, z)
+        local flags = dfhack.maps.getTileFlags(x, y, z)
+        return flags and flags.flow_size > 0 and not util.is_magma(flags.liquid_type)
+    end
+    for _, b in ipairs(df.global.world.buildings.all) do
+        if b:getType() == df.building_type.Well and b:getBuildStage() >= b:getMaxBuildStage() then
+            for z = b.z - 1, 0, -1 do
+                if water(b.x1, b.y1, z) then return true end
+                local tt = dfhack.maps.getTileType(b.x1, b.y1, z)
+                local shape = tt and df.tiletype_shape[df.tiletype.attrs[tt].shape]
+                if shape ~= 'EMPTY' and shape ~= 'RAMP_TOP' then break end
+            end
+        elseif b:getType() == df.building_type.Civzone and b.type == df.civzone_type.WaterSource
+                and b.spec_sub_flag.active then
+            for x = b.x1, b.x2 do
+                for y = b.y1, b.y2 do
+                    if water(x, y, b.z) then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- What a patient would go without. Things in use still count.
+local function hospital_short()
+    local function any(list, fits)
+        for _, it in ipairs(df.global.world.items.other[list]) do
+            local f = it.flags
+            if not (f.forbid or f.trader or f.removed or f.garbage_collect or f.dump or f.construction
+                    or f.in_building) and (not fits or fits(it)) then return true end
+        end
+        return false
+    end
+    local out = {}
+    if not has_water() then out[#out + 1] = 'water' end
+    if not any('BUCKET') then out[#out + 1] = 'bucket' end
+    if not any('THREAD') then out[#out + 1] = 'thread' end
+    if not any('CLOTH') then out[#out + 1] = 'cloth' end
+    if not any('BAR', function(it)
+        local mat = dfhack.matinfo.decode(it)
+        return mat and mat.material.flags.SOAP
+    end) then out[#out + 1] = 'soap' end
+    return out
+end
+
 M["fort.attention"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local wounded, unequipped, soldiers, stressed = {}, {}, 0, 0
     local citizens = dfhack.units.getCitizens()
+    local members = 0   -- residents can't serve, so the squad is sized without them
     for _, u in ipairs(citizens) do
+        if not dfhack.units.isResident(u) then members = members + 1 end
         wounded[#wounded + 1] = hurt(u)
         -- the two worst of the faces the player sees
         if dfhack.units.getStressCategory(u) <= 1 then stressed = stressed + 1 end
@@ -315,7 +366,8 @@ M["fort.attention"] = function(args, ctx)
         crimes = require('dfctl.ops.justice')._open(),
         alerts = alerts(), stranded = stranded(),
         stone = stone(citizens),
-        brewing = brewing(), population = #citizens,
+        brewing = brewing(), population = members,
+        hospital_short = hospital and hospital_short() or {},
         nobles = require('dfctl.ops.nobles')._demands(), agreements = agreements(), kitchen = kitchen(), diplomat = diplomat(),
     }
 end

@@ -65,6 +65,11 @@ ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on pu
            "The weather has cleared", "snow storm has come", "It has started raining",
            "It has started snowing", "Spring has arrived", "It is now summer",
            "Autumn has come", "Winter is upon you", "has arrived on the calendar"]
+# A cancellation stops the clock once; repeats of the same reason then wait this long.
+# An interruption is keyed by who interrupted, so a new kind of intruder still stops.
+MUTE_DAYS = 14
+# these are a new event every time, so they always stop
+NEVER_MUTE = ("stone located", "dangerous terrain", "combat", "unconscious", "drown", "magma")
 BLOCKED = {"core.pulse", "core.save"}
 # Host-side UI macros that bin/dfctl runs itself, so they are not in the catalog.
 BUTTONS = {"trade.open_ui", "trade.offer_ui", "trade.close_ui",
@@ -195,6 +200,8 @@ class Turn:
         # sums of count x ticks over every look, for idle shares
         self.idle = self.dwarves = self.empty = self.shops = 0
         self.plans = {}         # name -> the latest plan.apply reply for each unfinished drawing
+        # which cancellations have already stopped the clock, and when
+        self.notice_log = root / "run" / f"turn-notices-{profile or os.environ.get('DF_PROFILE') or 'main'}.json"
 
     def op(self, name, args=None, wait=False):
         quiet = ["--no-log"] if name in ("fort.vitals", "core.announcements", "core.catalog",
@@ -449,6 +456,7 @@ class Turn:
         left = int(days * DAY)
         self.clear_screen()
         v0, _ = self.look()
+        v = v0
         if self.long:
             a0 = self.need("fort.attention")["data"]
             why = unstable(v0, a0)
@@ -461,10 +469,11 @@ class Turn:
             if not self.long and time.monotonic() - self.t0 > BUDGET - 15:
                 raise Stop("out of time for one call; run again to continue")
             n = min(left, 300 if job or target else CHUNK)
+            quiet = muted(self.notice_log, v.get("fort"), day_number(v["date"])) if "date" in v else {}
             res = self.need("core.pulse", {"ticks": n, "seconds": max(5, n // 40),
                                            "bail_on_notice": True,
                                            "default_ignore_notices": False,
-                                           "ignore_notices": ROUTINE}, wait=True).get("wait_result") or {}
+                                           "ignore_notices": ROUTINE + sorted(quiet)}, wait=True).get("wait_result") or {}
             if not res.get("paused") or not res.get("raw_paused"):
                 self.op("core.pause")
                 raise Stop("the game did not pause by itself; it has been paused now")
@@ -474,6 +483,9 @@ class Turn:
             if res.get("reason") == "notice":
                 notices = res.get("notices") or []
                 texts = [x["text"] for x in notices]
+                now = self.look()[0]
+                if "date" in now:
+                    remember(self.notice_log, now.get("fort"), day_number(now["date"]), texts)
                 raise Stop("NOTICE: " + brief_notice(texts) + self.stop_digging(notices))
             v, _ = self.look()
             self.advance_plans()
@@ -710,11 +722,18 @@ def attention_lines(before, now):
         where = ", ".join(str(i) for i in now["hospitals_without_doctor"])
         todo.append(f"no doctor at hospital location {where} (the chief medical dwarf does not count): "
                     "zone.assign_role location=N role=DOCTOR unit_id=N")
+    if now.get("hospital_short"):
+        how = {"water": "water (build.well)", "bucket": "a bucket", "thread": "thread", "cloth": "cloth",
+               "soap": "soap"}
+        todo.append("the hospital has no " + ", ".join(how[k] for k in now["hospital_short"])
+                    + ": stock it before someone is hurt")
     if now.get("petitions_pending"):
         def petition(p):
             wants = (p.get("wants") or p.get("kind") or "?").replace("_", " ").lower()
             if p.get("profession_hall"):
                 wants += f" for {p['profession_hall'].lower()}s"
+            if wants == "residency":
+                wants += " (a resident can't join squads, and needs no bedroom)"
             if p.get("needs_value"):
                 wants += f" worth {p['needs_value']}"
             return f"id {p['id']}: {p.get('who') or 'someone'} wants {wants}"
@@ -871,6 +890,39 @@ def stone_lines(s):
 CANCEL = re.compile(r"^(.+?) cancels (.+)$")
 
 
+def mute_key(text):
+    """The part of a cancellation that its repeats share, or None if it must always stop."""
+    m = CANCEL.match(text)
+    if not m or any(w in text.lower() for w in NEVER_MUTE):
+        return None
+    reason = re.search(r": (Interrupted by [^.]+)", m[2])
+    return f": {reason[1]}." if reason else f"cancels {m[2]}"
+
+
+def day_number(date):
+    return date["year"] * 336 + date["month"] * 28 + date["day"]
+
+
+def muted(path, fort, today):
+    """The cancellations this fort already stopped for lately, as {notice part: day}."""
+    try:
+        record = json.loads(path.read_text())
+    except (AttributeError, OSError, ValueError):
+        return {}
+    if record.get("fort") != fort:
+        return {}
+    # a day ahead of now means an older save was loaded
+    return {k: d for k, d in record["stopped"].items() if 0 <= today - d < MUTE_DAYS}
+
+
+def remember(path, fort, today, texts):
+    keys = [k for k in map(mute_key, texts) if k]
+    if keys:
+        path.parent.mkdir(exist_ok=True)
+        stopped = {**muted(path, fort, today), **dict.fromkeys(keys, today)}
+        path.write_text(json.dumps({"fort": fort, "stopped": stopped}))
+
+
 def collapse(items):
     """(id, text) notices as lines, oldest first: one per cancelled job and reason."""
     groups = {}
@@ -906,7 +958,9 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
     pop = b["population"]["alive"]
     print(f"\nNOW  year {d['year']} month {d['month']} day {d['day']} "
           f"({ticks / DAY:.1f} days passed), paused")
-    print(f"  dwarves {pop} (peak {b['population']['peak']}), "
+    residents = b["population"].get("residents")
+    print(f"  dwarves {pop} (peak {b['population']['peak']}"
+          + (f"; {residents} of them residents: no squads, no bedrooms needed" if residents else "") + "), "
           + ("" if share else f"idle {o['idle_citizens']}, ") + f"mood {b['happiness']['median_category']}, worst {b['happiness']['p10_worst_category']}")
     keys = (("drink", "drinks_units"), ("food", "food_units_total"), ("seeds", "seeds_units"),
             ("brewable", "brewable_units"), ("empty barrels", "empty_food_containers"), ("wood", "wood"), ("stone", "boulders"),
