@@ -132,7 +132,10 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Test the seal about once a year, with nobody on or beside the bridges.
 - Get everyone inside before sealing if you can. In a real threat, sealing early
   and losing a few can be the right choice.
-- Keep automatic web collection off: it sends civilians into danger.
+- Turn automatic web collection off in the very first turn of a new fort: it sends
+  civilians into danger, above all down into the caverns.
+- The caverns are dangerous. Once breached, seal the way down from the main fort
+  carefully and at once, so nothing can come up into it.
 - A dig can open into a cavern or cave, and things climb up. Check seals and open
   routes after mining.
 

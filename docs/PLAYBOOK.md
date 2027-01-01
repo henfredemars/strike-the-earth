@@ -17,6 +17,9 @@ where possible.
 
 ## Start
 
+- First turn, before any time passes:
+  `core.set_standing_order name=auto_collect_webs setting=off`, or dwarves walk off
+  to gather cave webs, into danger.
 - Deconstruct the wagon early (`build.remove id=0`) for wood.
 - The fort's biome label does not hold for every tile. Check the ground takes the
   crop (`world.find_spot crop=`) before building a surface farm.
@@ -142,6 +145,8 @@ Preventing a flood is far easier than fighting one (`STRATEGY.md`, "Flooding").
   will go. A drain stair into an inhabited level drowns people.
 - Before walling water off, check who is on the far side: a wall can shut dwarves
   in with it.
+- Have a water source that does not freeze (a well) before anyone gets hurt. A
+  patient who cannot walk drinks only water, and surface pools freeze in winter.
 - Never keep the still and all the drink in one spot that a flood can reach. Put
   drink on the main living level, and a second source of water there (a well).
 - After a flood or a new wall, check that every group of dwarves can still walk to
@@ -149,6 +154,17 @@ Preventing a flood is far easier than fighting one (`STRATEGY.md`, "Flooding").
   stock under water helps nobody.
 - A civilian alert holds dwarves in its burrow. Make sure the burrow has something
   to drink, and lift the alert once they are safe.
+
+## Caverns
+
+The caverns hold dangerous creatures, some of which fly or break doors.
+
+- Plan the seal before digging down: one narrow way to the caverns, well away from
+  the main stairwell, with a place to wall it off.
+- On breaching, wall the way off at once (`build.construction type=Wall` or
+  `Floor`), before anything else, and check that no other opening is left. A door
+  or hatch is not a seal.
+- Reopen only for a purpose, behind a drawbridge or walls, with soldiers at hand.
 
 ## Defense
 

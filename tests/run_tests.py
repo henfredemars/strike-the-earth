@@ -943,6 +943,16 @@ def test_workshop_brew_and_nobles():
         v = call("nobles.vacate", {"position": pos["position"]})["data"]
         assert v["vacated"] is True, v
 
+    # A captain's post is made new: left at army controller 0, the holder leaves the map.
+    made = call("nobles.assign", {"position": "MILITIA_CAPTAIN", "unit_id": uid})["data"]["assignment"]
+    army = lua_line("for _,a in ipairs(df.historical_entity.find(df.global.plotinfo.group_id).positions.assignments) do "
+                    f"if a.id=={made['assignment_id']} then print(a.assigned_army_controller_id) end end")
+    assert army.strip() == "-1", army
+    call("nobles.vacate", {"position": "MILITIA_CAPTAIN"})
+    # take the new post out again: a later squad must not be built on an empty one
+    lua_line("local l=df.historical_entity.find(df.global.plotinfo.group_id).positions.assignments "
+             f"for i=#l-1,0,-1 do if l[i].id=={made['assignment_id']} then l:erase(i) end end print('ok')")
+
 
 def test_items():
     stocks = call("items.stocks")["data"]
@@ -1225,7 +1235,8 @@ def test_fluid_warning():
         liquid(7, "Magma")
         assert "MAGMA NEARBY" in dig()
         drawn = call("world.map", {**tile, "x2": x + 5})["data"]
-        assert "!" in str(drawn["rows"]), drawn
+        magma_row = drawn["rows"][-1]["row"]
+        assert "!" in magma_row or "@" in magma_row, drawn   # a dwarf standing there is drawn over it
         plan = call("plan.check", {"name": "t-magma", "x": x + 4, "y": y + 1, "z": z, "rows": ["."]})["data"]
         assert any("magma" in p for p in plan["problems"] + plan["notes"]), plan
         error = refused("designate.rect", spot)
@@ -1272,6 +1283,48 @@ def test_long_reply_tip():
     big = call("items.list", {"limit": 200})
     assert "count_by=" in big.get("tip", ""), list(big)
     assert "tip" not in call("items.list", {"limit": 200, "fields": "id"})
+
+
+def test_well():
+    """A well goes over a hole with water below, not on a floor."""
+    stock_materials()
+    x, y = find_spot(3, 3)
+    z = ov_z()
+    open_id = lua_line("print(df.tiletype.OpenSpace)").strip()
+    floor_id = lua_line(f"print(dfhack.maps.getTileType({x + 1},{y + 1},{z}))").strip()
+    old_below = lua_line(f"print(dfhack.maps.getTileType({x + 1},{y + 1},{z - 1}))").strip()
+
+    def tile(tz, tt, water):
+        lua_line(f"local b=dfhack.maps.getTileBlock({x + 1},{y + 1},{tz}); local i,j={(x + 1) % 16},{(y + 1) % 16}; "
+                 f"b.tiletype[i][j]={tt}; local d=b.designation[i][j]; d.flow_size={water}; d.liquid_type=false; "
+                 "d.hidden=false; print('ok')")
+
+    hole = {"x": x + 1, "y": y + 1, "z": z}
+    well = None
+    call("test.create_item", {"item": "BLOCKS", "material": "GRANITE", "count": 3})
+    for item, mat in (("BUCKET", "PLANT:OAK:WOOD"), ("CHAIN", "INORGANIC:IRON"), ("TRAPPARTS", "INORGANIC:GRANITE")):
+        call("test.create_item", {"item": item, "material": mat})
+    try:
+        on_floor = call("build.well", hole, expect_ok=False)
+        assert "mode=channel" in on_floor["error"], on_floor
+        assert "mode=channel" in call("build.furniture", {"type": "Well", **hole}, expect_ok=False)["error"]
+        tile(z, open_id, 0)
+        tile(z - 1, floor_id, 7)
+        well = call("build.well", hole)["data"]
+        assert well["type"] == "Well" and well["water"]["found"] and well["water"]["depth"] == 7, well
+        listed = [b for b in call("build.list", {"type": "Well"})["data"]["buildings"] if b["id"] == well["id"]]
+        assert listed and listed[0]["water"]["z"] == z - 1, listed
+        built = lambda: next(b for b in call("build.list", {"type": "Well"})["data"]["buildings"]
+                             if b["id"] == well["id"])
+        assert play(lambda: built()["build_stage"] == built()["max_build_stage"], 6000), built()   # a dwarf builds it
+        tile(z - 1, floor_id, 0)
+        dry = [b for b in call("build.list", {"type": "Well"})["data"]["buildings"] if b["id"] == well["id"]]
+        assert dry[0]["water"]["found"] is False, dry
+    finally:
+        if well:
+            call("build.remove", {"id": well["id"]})
+        tile(z, floor_id, 0)
+        tile(z - 1, old_below, 0)
 
 
 def test_remove_construction():
@@ -3261,6 +3314,7 @@ def main() -> int:
         ("screw pump", test_screw_pump),
         ("remove construction", test_remove_construction),
         ("fluid warning", test_fluid_warning),
+        ("well", test_well),
         ("looking without lua", test_looking_without_lua),
         ("long reply tip", test_long_reply_tip),
         ("plan walls", test_plan_walls),

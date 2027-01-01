@@ -195,7 +195,7 @@ end
 local BUILDING_CHARS = {
     Bed = 'B', Door = 'D', Table = 'A', Chair = 'C', Cabinet = 'N', Box = 'O', Coffin = 'K',
     Workshop = 'W', Furnace = 'F', Stockpile = '=', FarmPlot = 'P', Trap = 'L', Bridge = 'G',
-    Hatch = 'H', TradeDepot = 'M', TractionBench = 'R', Construction = 'c', ScrewPump = 'S',
+    Hatch = 'H', TradeDepot = 'M', TractionBench = 'R', Construction = 'c', ScrewPump = 'S', Well = 'U',
 }
 local MAP_LEGEND = {
     ['?'] = 'unrevealed', ['#'] = 'wall', ['.'] = 'floor', [' '] = 'open air', ['^'] = 'ramp',

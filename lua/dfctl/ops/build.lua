@@ -158,6 +158,24 @@ end
 
 -- One building as the operations report it: common fields, then what matters for
 -- its kind. build_stage below max_build_stage means it is not finished.
+-- What a player sees looking down a well's shaft: the water, or what stops the bucket.
+local function water_below(pos)
+    for z = pos.z - 1, 0, -1 do
+        local flags = dfhack.maps.getTileFlags(pos.x, pos.y, z)
+        if not flags or flags.hidden then return { found = false, z = z, why = 'unexplored' } end
+        if flags.flow_size > 0 then
+            if util.is_magma(flags.liquid_type) then return { found = false, z = z, why = 'magma' } end
+            return { found = true, z = z, depth = flags.flow_size, stagnant = flags.water_stagnant or nil,
+                salt = flags.water_salt or nil }
+        end
+        local shape = df.tiletype_shape[df.tiletype.attrs[dfhack.maps.getTileType(pos.x, pos.y, z)].shape]
+        if shape ~= 'EMPTY' and shape ~= 'RAMP_TOP' then
+            return { found = false, z = z, why = shape:lower():gsub('_', ' ') }
+        end
+    end
+    return { found = false, z = 0, why = 'nothing' }
+end
+
 local function building_brief(b)
     local name = nil
     pcall(function() name = b:getName() end)
@@ -213,6 +231,8 @@ local function building_brief(b)
                 end
             end
         end)
+    elseif btype == 'Well' then
+        out.water = water_below({ x = b.x1, y = b.y1, z = b.z })
     elseif btype == 'ScrewPump' then
         out.pump_manually = b.pump_manually
         for side, d in pairs(PUMP_FROM) do
@@ -365,6 +385,7 @@ local function shortage(bld)
             local what = use >= 0 and df.tool_uses[use]:lower():gsub('_', ' ')
                 or part.filter.flags2.screw and 'enormous corkscrew'
                 or kind == 'PIPE_SECTION' and 'pipe section'
+                or kind == 'TRAPPARTS' and 'mechanism'
                 or kind and kind ~= 'NONE' and kind:lower() or
                 ((part.filter.flags2.fire_safe and 'fire-safe ' or '')
                     .. 'building material (logs, blocks, bars or ordinary boulders)')
@@ -651,6 +672,7 @@ local function fill_zone(args, ctx)
 end
 
 M["build.furniture"] = function(args, ctx)
+    if tostring(args.type or ''):lower() == 'well' then return M["build.well"](args, ctx) end
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     if args.zone_id ~= nil then return fill_zone(args, ctx) end
@@ -700,6 +722,45 @@ M["build.construction"] = function(args, ctx)
     if not bld then return nil, err end
     local out = building_brief(bld)
     out.type_name = type_name
+    reveal_building(args, bld, out)
+    return out
+end
+
+-- A well hangs over a hole: open space beside a floor, with water somewhere below.
+M["build.well"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local pos, e = util.pos(args); if not pos then return nil, e end
+    local oktile, terr = util.require_tile(pos, 'tile')
+    if not oktile then return nil, terr end
+    local flags = dfhack.maps.getTileFlags(pos)
+    if flags.hidden then return nil, 'that tile is unexplored' end
+    local shape = df.tiletype_shape[df.tiletype.attrs[dfhack.maps.getTileType(pos)].shape]
+    if (shape ~= 'EMPTY' and shape ~= 'RAMP_TOP') or flags.flow_size > 0 then
+        return nil, ('a well goes on open space over water, and this tile is %s. Open a hole first: '
+            .. 'designate.rect mode=channel on the floor tile'):format(
+            flags.flow_size > 0 and 'under water' or shape:lower():gsub('_', ' '))
+    end
+    local beside = false
+    for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+        local tt = dfhack.maps.getTileType(pos.x + d[1], pos.y + d[2], pos.z)
+        if tt and df.tiletype_shape[df.tiletype.attrs[tt].shape] == 'FLOOR' then beside = true end
+    end
+    if not beside then return nil, 'a well needs a floor next to it (north, south, east or west)' end
+    local water = water_below(pos)
+    if water.why == 'magma' then return nil, ('there is magma below, at z=%d'):format(water.z) end
+    local okreach, reacherr = check_placement(args, ctx, pos, 1, 1)
+    if not okreach then return nil, reacherr end
+    local bld, err = construct(ctx, 'well', { type = df.building_type.Well, pos = pos, width = 1, height = 1 })
+    if not bld then return nil, err end
+    local out = building_brief(bld)
+    if not water.found then
+        ctx.warn(('no water to draw: the shaft meets %s at z=%d'):format(water.why, water.z))
+    else
+        if water.depth < 3 then ctx.warn(('the water below is only %d/7 deep: the well may run dry'):format(water.depth)) end
+        if water.salt then ctx.warn('the water below is salt water: dwarves cannot drink it') end
+        if water.stagnant then ctx.warn('the water below is stagnant: wounds washed with it may get infected') end
+    end
     reveal_building(args, bld, out)
     return out
 end
@@ -1159,6 +1220,7 @@ M._meta = {
     ["build.trade_depot"] = { read = false, description = "Place a 5x5 trade depot (requires 3 building materials); player construction job", params = { "x", "y", "z", "width=5", "height=5", "allow_unreachable" } },
     ["build.farm_set_crop"] = { read = false, description = "Set a farm plot's crop for all seasons or one season (spring/summer/autumn/winter; crop=\"none\" clears)", params = { "id", "crop", "season=all" } },
     ["build.lock_door"] = { read = false, description = "Instantly lock/unlock a door or hatch (no dwarf needed); lock closes the door; returns before/after lock state", params = { "id", "locked=true" } },
+    ["build.well"] = { read = false, description = "Place a well (needs an empty bucket, a chain or rope, a block and a mechanism) on an open tile beside a floor, with water straight below; channel the floor tile first. The reply says what water it found", params = { "x", "y", "z", "allow_unreachable" } },
     ["build.screw_pump"] = { read = false, description = "Place a screw pump (needs a block, an enormous corkscrew and a pipe section). x,y,z is the input tile, where the operator stands; from= is the side it draws from. It lifts water from one level down beside the input and pours it beside the output; the reply names those tiles", params = { "x", "y", "z", "from=north|south|east|west", "allow_unreachable" } },
     ["build.pump"] = { read = false, description = "Tick or untick a built screw pump's Start Pump Manually box; a dwarf then operates it until manual=false. Plan where the water goes first", params = { "id", "manual=true|false" } },
     ["build.rename"] = { read = false, description = "Rename a building (e.g. name levers and drawbridges clearly)", params = { "id", "name" } },

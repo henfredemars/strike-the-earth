@@ -204,6 +204,9 @@ M["nobles.assign"] = function(args, ctx)
     a.histfig = hf.id
     a.histfig2 = hf.id
     a.st_id = -1
+    -- A new record reads 0 here, which is a real army controller: the holder walks
+    -- off the map to join it and is lost. The game's own posts have -1.
+    a.assigned_army_controller_id = -1
     a.flags.active = true
     add_responsibilities(e, def, a)
 

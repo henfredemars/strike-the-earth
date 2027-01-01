@@ -11,6 +11,23 @@ and so on are ids: take real ones from your own fort.
 - **Several at once: put them in one `turn.py` call** (see `SKILL.md`), without
   `bin/dfctl`. Run one alone only to look something up.
 
+**A well** gives water all year, which the hospital must have: a patient who
+cannot walk is given water only, never booze.
+
+1. Parts: an empty bucket, a chain (forge, "make iron chain") or rope (clothier), a
+   block (mason) and a mechanism (mechanic).
+2. Find water: a pool, brook or cavern lake, seen with `world.map depth=true`; 3/7
+   or deeper. Not salt water, and not stagnant if you can help it.
+3. Make the hole on a floor tile straight above the water, beside floor you can
+   walk on: `designate.rect mode=channel x=X y=Y z=Z width=1 height=1`. Every
+   level between must be open: a floor or ramp below stops the bucket (remove it
+   too). If water is one level down the dig is refused until `confirm=true`: look
+   first that it cannot rise above the floor you stand on.
+4. `build.well x=X y=Y z=Z`, then check `build.list type=Well` shows `water` found.
+
+Over a cavern, treat the shaft as a breach (`PLAYBOOK.md`, "Caverns"): put it in a
+small walled room with a lockable door, away from the main stairwell.
+
 **Looking without raw Lua.** `units.list` gives each dwarf's `job` and `conditions`
 (Thirsty, Dehydrated, Hungry, Starving, Drowsy). `world.reachable x= y= z=` says who
 cannot walk there. `world.map ... depth=true` draws water as its depth. `world.tile
@@ -745,7 +762,7 @@ dig stairs straight down as a temporary way in, get everyone below, then build t
 real entrance and seal the temporary one (`build.construction type=Floor`).
 
 Turn 1 (run with `--days 0`): wood, then the entrance. Hunting and fishing are turned off because those
-dwarves wander outside alone. Draining every aquifer first (allowed) means no dig
+dwarves wander outside alone, and web collection because it sends them into danger. Draining every aquifer first (allowed) means no dig
 can flood; surface water stays. Replace each `...` with your own design; `X Y` is
 then the top tile of your stairs, at `Z-1`.
 
@@ -753,6 +770,7 @@ then the top tile of your stairs, at `Z-1`.
 world.aquifer action=drain all=true
 units.set_work_detail_mode detail=Hunters mode=NobodyDoesThis
 units.set_work_detail_mode detail=Fisherdwarves mode=NobodyDoesThis
+core.set_standing_order name=auto_collect_webs setting=off
 build.remove id=0
 designate.trees count=10
 ramp = designate.rect mode=channel x=... y=... z=Z width=... height=... priority=1

@@ -209,6 +209,10 @@ below). Only if it is really safe, or really meant, add `confirm=true`.
 When a miner strikes damp or warm stone, the turn stops and `turn.py` clears the
 dig marks within 5 tiles. Find out what is behind the rock before marking again.
 
+"Clean patient: No water source" or a thirsty patient: there is no water a bucket
+can reach. Build a well (`commands.md`, "A well"). Surface pools freeze in winter,
+and barrels of booze do not help a patient.
+
 A `STRANDED` line is DFHack's warning that citizens cannot walk to the largest
 group. Either side may be the one without food or drink: check both, and give
 them a way through before anything else.
