@@ -91,6 +91,10 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 ## Farming, food, drink and clothing
 
 - Farm indoors. A 3x3 plot is only a starter; plan 3x12 or more.
+- Plump helmets are the backbone of fortress food. Always have some plots
+  planting them, all year round.
+- As soon as the fort can spare them, have dedicated planters who take no other
+  jobs: about 7% of the fort.
 - Consider disabling the cooking of tallow and oil until there is plenty of soap.
 - Caravans never sell soap, so it must be made.
 - Stone pots save wood when trees are scarce; wooden barrels are faster.
