@@ -446,6 +446,10 @@ local function thought_text(e)
     if df.unit_thought_type[e.thought] == 'NeedsUnfulfilled' then
         return 'unmet need: ' .. tostring(df.need_type[e.subthought])
     end
+    if df.unit_thought_type[e.thought] == 'Syndrome' then
+        local s = df.syndrome.find(e.subthought)
+        if s and s.syn_name ~= '' then return 'due to ' .. s.syn_name end
+    end
     local a = df.unit_thought_type.attrs[e.thought]
     local text = a and a.caption
     if not text or text == '[varying]' or text == '[multiple]' or text:find('%[varying%]') then
