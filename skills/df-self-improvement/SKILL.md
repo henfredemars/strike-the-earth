@@ -165,6 +165,7 @@ they win over everything except the hard rules above.
 
 1. Run `fort.history`: is population, mood, food, drink or export sliding?
    Then `units.roster` and `units.suggest_labors`: give newcomers work.
+   Then `fort.thoughts`: pick one thing to add or fix that would lift mood.
 2. Answer: **"What will kill this fort next season?"** Make that your next goal.
 3. Save: `bin/dfctl --wait core.save`, check `paused: true`, then `bin/df-save`.
 4. Write the checkpoint with the script, never by editing the file. It takes 25

@@ -794,6 +794,10 @@ def attention_lines(before, now):
                     "military.squad_create, military.assign")
     if now.get("zones_off"):
         todo.append(f"{count(now['zones_off'], 'zone')} switched off, so unused: zone.set_active all=true")
+    for r in now.get("full_refuse") or []:
+        todo.append(f"refuse pile {r['id']} is nearly full ({r['used']} of {r['tiles']} tiles), so refuse "
+                    "is left to rot where it lies: add another with stockpile.create categories='[\"refuse\"]', outdoors or "
+                    "in a room by itself reached only by a door or hatch")
     grazers = now.get("unpastured_grazers") or []
     if grazers:
         todo.append(f"{count(len(grazers), 'grazing animal')} without a pasture, which can starve "
@@ -1207,6 +1211,7 @@ def main():
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
+            print("  Also run fort.thoughts: what lifts and lowers mood, and what could you add or fix for it?")
         gone = gone_since(before, after)
         lost = lesson_due(root, ns.profile, gone, time.time())
         if lost:

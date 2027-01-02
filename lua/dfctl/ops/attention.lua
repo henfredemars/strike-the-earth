@@ -262,6 +262,30 @@ local function seedless()
     return out
 end
 
+-- Refuse piles at least 80% covered: nothing stacks there, and what does not fit
+-- rots where it lies.
+local function full_refuse()
+    local out = {}
+    for _, b in ipairs(df.global.world.buildings.other.STOCKPILE) do
+        if b.settings.flags.refuse then
+            local tiles, used, seen = 0, 0, {}
+            for x = b.x1, b.x2 do
+                for y = b.y1, b.y2 do
+                    if dfhack.buildings.containsTile(b, x, y) then tiles = tiles + 1 end
+                end
+            end
+            for _, it in ipairs(dfhack.buildings.getStockpileContents(b)) do
+                local key = it.pos.x .. ',' .. it.pos.y
+                if not seen[key] then seen[key], used = true, used + 1 end
+            end
+            if tiles > 0 and used * 5 >= tiles * 4 then
+                out[#out + 1] = { id = b.id, used = used, tiles = tiles }
+            end
+        end
+    end
+    return out
+end
+
 -- Temples and guildhalls promised, and how far the best one has got.
 local function agreements()
     local listed = require('dfctl.ops.petitions')['petitions.list']({}, {})
@@ -410,7 +434,7 @@ M["fort.attention"] = function(args, ctx)
         unhonoured_dead = require('dfctl.ops.memorial')._unhonoured(),
         crimes = require('dfctl.ops.justice')._open(),
         alerts = alerts(), stranded = stranded(),
-        thieves = thieves(), seedless = seedless(),
+        thieves = thieves(), seedless = seedless(), full_refuse = full_refuse(),
         stone = stone(citizens),
         brewing = brewing(), population = members,
         hospital_short = hospital and hospital_short() or {},
@@ -418,8 +442,59 @@ M["fort.attention"] = function(args, ctx)
     }
 end
 
+local function thought_text(e)
+    if df.unit_thought_type[e.thought] == 'NeedsUnfulfilled' then
+        return 'unmet need: ' .. tostring(df.need_type[e.subthought])
+    end
+    local a = df.unit_thought_type.attrs[e.thought]
+    local text = a and a.caption
+    if not text or text == '[varying]' or text == '[multiple]' or text:find('%[varying%]') then
+        text = a and a.xml_caption or tostring(df.unit_thought_type[e.thought])
+    end
+    return (text:gsub('[%[%]]', ''))
+end
+
+-- The last season of every citizen's Thoughts screen, added up.
+M["fort.thoughts"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local limit, le = util.integer(args.limit or 8, 'limit', { min = 1, max = 100 })
+    if not limit then return nil, le end
+    local now = df.global.cur_year * 403200 + df.global.cur_year_tick
+    local found = { lifting = {}, lowering = {} }
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        local soul = u.status.current_soul
+        for _, e in ipairs(soul and soul.personality.emotions or {}) do
+            local feeling = df.emotion_type.attrs[e.type]
+            -- the divider's sign says which way a feeling moves stress
+            local divider = feeling and feeling.divider or 0
+            if divider ~= 0 and e.thought >= 0 and now - (e.year * 403200 + e.year_tick) <= 100800 then
+                local side = found[divider < 0 and 'lifting' or 'lowering']
+                local text = util.utf8(thought_text(e))
+                local row = side[text] or { thought = text, dwarves = 0, times = 0, seen = {} }
+                side[text] = row
+                row.times = row.times + 1
+                if not row.seen[u.id] then row.seen[u.id], row.dwarves = true, row.dwarves + 1 end
+            end
+        end
+    end
+    local out = {}
+    for side, rows in pairs(found) do
+        local list = {}
+        for _, row in pairs(rows) do row.seen = nil; list[#list + 1] = row end
+        table.sort(list, function(a, b)
+            if a.dwarves ~= b.dwarves then return a.dwarves > b.dwarves end
+            return a.thought < b.thought
+        end)
+        while #list > limit do list[#list] = nil end
+        out[side] = list
+    end
+    return out
+end
+
 M._meta = {
-    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone, craft capacity, stranded citizens, visible thieving creatures and crops short of seed", params = {} },
+    ["fort.thoughts"] = { read = true, description = "What has lifted and lowered citizens' moods over the last season (their Thoughts screens added up), by how many dwarves felt it; for choosing what to build or change", params = { "limit=8" } },
+    ["fort.attention"] = { read = true, description = "What needs a decision: strange moods, wounded, unanswered petitions, squad size, soldiers missing gear, artifacts lying loose, open alert groups, usable stone, craft capacity, stranded citizens, visible thieving creatures, crops short of seed and refuse piles 80% full", params = {} },
 }
 
 return M

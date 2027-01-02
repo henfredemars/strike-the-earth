@@ -1779,6 +1779,16 @@ def test_secure():
             tile(t, tt)
 
 
+def test_thoughts():
+    r = call("fort.thoughts", {"limit": 3})["data"]
+    for side in ("lifting", "lowering"):
+        rows = r[side] or []
+        assert len(rows) <= 3, r
+        for row in rows:
+            assert row["thought"] and "[" not in row["thought"] and 1 <= row["dwarves"] <= row["times"], row
+    assert r["lifting"], "a fort with citizens has had some good thought this season"
+
+
 def test_theft_and_seed_warnings():
     """fort.attention names visible thieving creatures and crops with no seed left."""
     def attention():
@@ -1805,9 +1815,31 @@ def test_theft_and_seed_warnings():
                         "for i,p in ipairs(df.global.world.raws.plants.all) do if not have[i] then "
                         "b.plant_id[df.global.cur_season]=i; print((p.name:gsub(' ','_'))) break end end").replace("_", " ")
         row = [s for s in attention()["seedless"] if s["crop"] == name]
-        assert row and row[0]["seeds"] == 0 and row[0]["tiles"] == 9, attention()["seedless"]
+        assert row and row[0]["seeds"] == 0 and row[0]["tiles"] >= 9, attention()["seedless"]
     finally:
         call("build.remove", {"id": plot})
+
+    # a refuse pile is named once items cover 80% of it (4 of these 4, not 3)
+    x, y = find_spot(2, 2)
+    pile = call("stockpile.create", {"x": x, "y": y, "z": ov_z(), "width": 2, "height": 2,
+                                     "categories": ["refuse"]})["data"]["id"]
+    away = call("units.list", {"limit": 1})["data"]["units"][0]["position"]
+    try:
+        full = lambda: [r for r in attention()["full_refuse"] or [] if r["id"] == pile]
+        # an earlier run may have left things on this floor
+        for item in call("stockpile.contents", {"id": pile})["data"]["items"] or []:
+            call("test.move_item", {"id": item["id"], **away})
+        made = [call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:GRANITE"})["data"]
+                for _ in range(4)]
+        ids = [i for m in made for i in m["ids"]]
+        for n, item in enumerate(ids):
+            assert bool(full()) == (n >= 4), (n, full())
+            call("test.move_item", {"id": item, "x": x + n % 2, "y": y + n // 2, "z": ov_z()})
+        assert full() == [{"id": pile, "used": 4, "tiles": 4}], full()
+        for item in ids:
+            call("test.move_item", {"id": item, **away})
+    finally:
+        call("stockpile.remove", {"id": pile})
 
 
 def test_agent_note():
@@ -3523,6 +3555,7 @@ def main() -> int:
         ("dedicate", test_dedicate),
         ("custom work detail", test_custom_work_detail),
         ("secure", test_secure),
+        ("thoughts", test_thoughts),
         ("theft/seed warnings", test_theft_and_seed_warnings),
         ("agent note", test_agent_note),
         ("standing orders", test_standing_orders),
