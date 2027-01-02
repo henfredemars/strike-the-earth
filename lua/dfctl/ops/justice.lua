@@ -62,7 +62,8 @@ local function case_brief(c)
     -- who saw what: the witness and whom they named
     local seen = {}
     for _, w in ipairs(c.witnesses) do
-        seen[#seen + 1] = { witness = figure_name(w.witness_ihf), accuses = figure_name(w.accused_ihf) }
+        seen[#seen + 1] = { witness = figure_name(w.witness_ihf.historical_hfid),
+            accuses = figure_name(w.accused_ihf.historical_hfid) }
     end
     if #seen > 0 then row.witnesses = seen end
     -- crime.reports holds the interviews still to be held
