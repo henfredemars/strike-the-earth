@@ -504,7 +504,7 @@ failed mandate can get dwarves punished. Make the items early (`workorder.add`).
 | Petition | Approving means | Done when |
 | --- | --- | --- |
 | Residency | A visitor joins the fort | At once |
-| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`). Guildhalls have not been seen counted (with `bin/df-fixtures on`, such a fort is saved) | `petitions.list` gives `missing` for each promise |
+| Temple or guildhall | Build it and reach its value (2,000; 10,000 for a grand one; more on a hard economy), within about a year. A temple is only counted once its priesthood is recognized (`zone.assign_priest`). | `petitions.list` gives `missing` for each promise |
 | Priest or other post | Appoint a member to that position | The post is filled |
 
 For a temple or guildhall: dig a room, `zone.create type=MeetingHall location=temple petition=ID`

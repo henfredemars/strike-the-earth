@@ -64,6 +64,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 
 - Always keep at least one temple dedicated to no particular god; more and
   dedicated temples help further.
+- Completing petitions increases happiness and fort value.
 - Always keep a refuse area, or remains rot and foul the air. Outdoors, away from
   doors and food, is usually best: no miasma, and losing access in a siege is
   survivable.
