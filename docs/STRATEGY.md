@@ -27,7 +27,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
   thief can't get out; reopen as soon as it is dealt with. A thief may be one of
   our own citizens and so not for killing: keep the way shut, recover the goods
   and handle them through justice.
-- Never use `confirm=true` to raise a bridge for a simple thief: a bridge crushes
+- Never use `force=true` to raise a bridge for a simple thief: a bridge crushes
   whoever is on it, and no stolen item is worth a life. If the pull is refused,
   wait for the way to clear or stop the thief another way.
 - A routine job cancellation is not an emergency, but it will not fix itself.

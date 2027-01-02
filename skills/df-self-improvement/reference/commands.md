@@ -582,14 +582,15 @@ lever, whether each bridge is UP or DOWN, the alert and the squads.
 
 1. `fort.lockdown x=X y=Y z=Z`, the post being inside, behind the bridge.
 2. `wait days=0.5`, then repeat it until every bridge is UP. A lever that would catch
-   or shut out a dwarf waits; `confirm=true` seals anyway and leaves them outside.
+   or shut out anyone waits; `force=true risk_units=N` seals anyway at their cost.
 3. Keep the alert on and ill-equipped soldiers behind the bridge until no enemy is in
    sight. Flyers ignore bridges: post soldiers where they would come down.
 4. Afterwards: `build.pull_lever id=L to=lower`, end the alert, treat the wounded,
    bury the dead, and run `fort.readiness`.
 
 **Bridges kill.** `build.pull_lever` refuses to raise one while a dwarf is on or
-beside it, or would be shut away from the lever; move them, or add `confirm=true`.
+beside it, or would be shut away from the lever; wait or move them. Overriding takes
+`force=true risk_units=N`, N being how many units the refusal lists.
 
 **Check the design** with `fort.design_secure`, giving a tile inside (beside the stairs).
 It does not say the fort is sealed now: `bridges_now` shows which bridges are up. It

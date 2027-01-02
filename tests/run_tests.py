@@ -1806,13 +1806,23 @@ def test_secure():
         low = call("build.pull_lever", {"id": lever, "to": "lower"})["data"]
         assert not low["queued"] and low["note"] == "already lowered", low
         refused = call("build.pull_lever", {"id": lever, "to": "raise"}, expect_ok=False)
-        assert "shut away" in refused["error"] and "confirm=true" in refused["error"], refused
+        assert "shut away" in refused["error"] and "risk_units=N" in refused["error"], refused
+        for wrong in ({"force": True}, {"force": True, "risk_units": 999}, {"risk_units": 1}):
+            call("build.pull_lever", {"id": lever, "to": "raise", **wrong}, expect_ok=False)
+
+        def forced():   # the test doesn't parse the names: it tries counts until one matches
+            for n in range(1, 60):
+                try:
+                    return call("build.pull_lever", {"id": lever, "to": "raise", "force": True, "risk_units": n})["data"]
+                except AssertionError:
+                    pass
+            raise AssertionError("no risk_units matched")
         gaps = " | ".join(call("fort.readiness")["data"]["gaps"])
         others = len(call("fort.design_secure", inside)["data"]["assumed_raised"]) > 1
         assert ("only one bridge" in gaps) != others, gaps
         held = call("fort.lockdown")["data"]
         assert any("shut away" in w for w in held["waiting"]), held
-        r = call("build.pull_lever", {"id": lever, "to": "raise", "confirm": True})["data"]
+        r = forced()
         assert r["queued"] and r["bridges"][0]["will_be_raised"] and not r["bridges"][0]["raised_now"], r
         twice = call("build.pull_lever", {"id": lever, "to": "raise"})["data"]
         assert not twice["queued"] and "under way" in twice["note"], twice
@@ -1836,9 +1846,11 @@ def test_secure():
                 call("burrow.civalert", {"active": False, "confirm": True})
             finally:
                 call("burrow.remove", {"name": name})
-            up = call("build.pull_lever", {"id": lever, "to": "raise", "confirm": True})["data"]
+            up = forced()
             assert "enemies are in sight" in call("build.pull_lever", {"id": lever, "to": "lower"}, expect_ok=False)["error"]
             call("jobs.cancel", {"id": up["job_id"]})
+            if not call("military.squads")["data"]["squads"]:   # a fresh test world has none
+                call("military.squad_create", {"name": "Test Guard"})
             squad = call("military.squads")["data"]["squads"][0]
             if not squad["members"]:
                 citizen = call("units.list", {"limit": 100})["data"]["units"][-1]["id"]

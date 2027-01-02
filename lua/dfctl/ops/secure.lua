@@ -322,7 +322,8 @@ end
 -- The burrows of the civilian alert, and whether a tile is in one of them.
 local function alert_burrows()
     local out = {}
-    local st = df.global.plotinfo.alerts.list[1]
+    local list = df.global.plotinfo.alerts.list
+    local st = #list > 1 and list[1]   -- the civilian one only exists once set up
     if st then
         for i = 0, #st.burrows - 1 do out[#out + 1] = df.burrow.find(st.burrows[i]) end
     end
@@ -391,8 +392,8 @@ end
 M["fort.lockdown"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
-    if confirm == nil then return nil, ce end
+    local force, risk, oe = M._override(args)
+    if force == nil then return nil, oe end
     local post
     if args.x ~= nil or args.y ~= nil or args.z ~= nil then
         local e
@@ -409,14 +410,27 @@ M["fort.lockdown"] = function(args, ctx)
     local pull = require('dfctl.ops.build')['build.pull_lever']
     local found = bridge_levers()
     if #found == 0 then problem('no lever is linked to a bridge: nothing can be raised') end
+    if force then   -- one count for everything this would endanger
+        local all, total = {}, 0
+        for _, l in ipairs(found) do
+            for id in pairs(M._pull(l).risk) do
+                if not all[id] then all[id], total = true, total + 1 end
+            end
+        end
+        if total > 0 and risk ~= total then
+            force = false
+            problem('not forced: risk_units must be the number of units the waiting levers list, each counted once')
+        end
+    end
     for _, l in ipairs(found) do
         if alert and not in_alert_burrow(lever_tile(l)) then
             problem(('lever %d is outside the alert burrow: nobody sheltering there may pull it'):format(l.id))
         end
-        local r, e = pull({ id = l.id, to = 'raise', now = true, confirm = confirm }, ctx)
+        local r, e = pull({ id = l.id, to = 'raise', now = true, force = force,
+            risk_units = force and M._pull(l).at_risk or nil }, ctx)
         if r then
             out.bridges[#out.bridges + 1] = { lever = l.id, bridges = r.bridges, queued = r.queued }
-        elseif e:find('catch dwarves', 1, true) then
+        elseif e:find('would endanger', 1, true) then
             out.waiting[#out.waiting + 1] = ('lever %d not pulled: %s'):format(l.id, e)
         else
             problem(('lever %d: %s'):format(l.id, e))
@@ -524,6 +538,18 @@ M["fort.readiness"] = function(args, ctx)
     return { gaps = gaps }
 end
 
+-- The override for a bridge action: force=true, and for lives at risk risk_units=N.
+function M._override(args)
+    local force, fe = util.bool_arg(args.force, 'force', false)
+    if force == nil then return nil, nil, fe end
+    local risk
+    if args.risk_units ~= nil then
+        local e
+        risk, e = util.integer(args.risk_units, 'risk_units', { min = 0 }); if not risk then return nil, nil, e end
+    end
+    return force, risk
+end
+
 -- What pulling this lever to raise its bridges would do to the fort's own dwarves.
 -- Returns nil when it raises nothing.
 function M._pull(lever)
@@ -533,14 +559,22 @@ function M._pull(lever)
     end
     local start = lever_tile(lever)
     local group = dfhack.maps.getWalkableGroup(xyz2pos(start.x, start.y, start.z))
-    local on_bridge, outside, at = {}, {}, {}
+    local on_bridge, outside, at, risk = {}, {}, {}, {}
+    local function near(u)
+        local x, y, z = dfhack.units.getPosition(u)
+        for _, b in ipairs(raising) do
+            if z == b.z and x >= b.x1 - 1 and x <= b.x2 + 1 and y >= b.y1 - 1 and y <= b.y2 + 1 then return true end
+        end
+    end
+    -- anyone but an enemy can be crushed: pets, visitors and merchants too
+    for _, u in ipairs(df.global.world.units.active) do
+        if dfhack.units.isAlive(u) and dfhack.units.isVisible(u) and not dfhack.units.isDanger(u) and near(u) then
+            on_bridge[#on_bridge + 1] = util.utf8(dfhack.units.getReadableName(u))
+            risk[u.id] = true
+        end
+    end
     for _, u in ipairs(dfhack.units.getCitizens()) do
         local x, y, z = dfhack.units.getPosition(u)
-        local near = false
-        for _, b in ipairs(raising) do
-            near = near or (z == b.z and x >= b.x1 - 1 and x <= b.x2 + 1 and y >= b.y1 - 1 and y <= b.y2 + 1)
-        end
-        if near then on_bridge[#on_bridge + 1] = util.unit_name(u) end
         if group > 0 and dfhack.maps.getWalkableGroup(xyz2pos(x, y, z)) == group then
             local k = key(x, y, z)
             at[k] = at[k] or {}
@@ -557,13 +591,20 @@ function M._pull(lever)
         return next(outside) == nil
     end)
     local shut_out = {}
-    for _, name in pairs(outside) do shut_out[#shut_out + 1] = name end
+    for id, name in pairs(outside) do
+        shut_out[#shut_out + 1] = name
+        risk[id] = true
+    end
     table.sort(shut_out)
-    return { raises = #raising > 0, on_or_beside = on_bridge, shut_out = shut_out, nearest = nearest }
+    table.sort(on_bridge)
+    local count = 0
+    for _ in pairs(risk) do count = count + 1 end
+    return { raises = #raising > 0, on_or_beside = on_bridge, shut_out = shut_out, nearest = nearest,
+        risk = risk, at_risk = count }
 end
 
 M._meta = {
-    ["fort.lockdown"] = { read = false, description = "Under attack: sound the civilian alert, raise every lever-linked bridge, and (with x,y,z) station every squad there. Safe to repeat. A lever that would catch a dwarf is left in waiting: let time pass and repeat, or confirm=true", params = { "x", "y", "z", "confirm=false" } },
+    ["fort.lockdown"] = { read = false, description = "Under attack: sound the civilian alert, raise every lever-linked bridge, and (with x,y,z) station every squad there. Safe to repeat. A lever that would crush or shut out anyone is left in waiting: let time pass and repeat. Only to accept the loss: force=true risk_units=N, N the units listed", params = { "x", "y", "z", "force=false", "risk_units=N" } },
     ["fort.readiness"] = { read = true, description = "Gaps in the fort's defences: bridges, soldiers, gear, alert burrow, ways in on foot or by air with the bridges up" },
     ["fort.design_secure"] = { read = true, description = "Tests the DESIGN of the defences, not whether the fort is sealed now: IF the bridges were raised, could anything walk from the map edge to x,y,z (a tile inside)? bridges_now says which are actually up. Shows the way in, and whether each lever is inside and how far. assume_raised= bridge ids (default: every lever-linked bridge)", params = { "x", "y", "z", "assume_raised=[ids]" } },
 }

@@ -667,7 +667,8 @@ M["burrow.assign_unit"] = function(args, ctx)
     if enable == nil then return nil, 'enabled must be boolean' end
     local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
     if confirm == nil then return nil, ce end
-    local st = df.global.plotinfo.alerts.list[1]
+    local alerts = df.global.plotinfo.alerts.list
+    local st = #alerts > 1 and alerts[1]   -- the civilian one only exists once set up
     for i = 0, (st and #st.burrows or 0) - 1 do
         if enable and not confirm and st.burrows[i] == b.id then
             return nil, '"' .. name .. '" is the civilian-alert burrow: burrow.civalert active=true already sends civilians there. '
