@@ -169,6 +169,8 @@ idle dwarf is a wasted one.
 - A large fort should be moving its squads into steel armor and edges. Secure the
   flux early, by digging or by asking the liaison for it, and until there is steel
   use the best metal there is.
+- Steel goes to weapons first, edged weapons above all, before armor or any other
+  use of it. The best steel weapons are short swords and battle axes.
 - The first squad is always melee, never crossbows. Marksdwarves are a later,
   second squad.
 - Keep marksdwarves inside a pillbox or tower. In the open they can be used, but
