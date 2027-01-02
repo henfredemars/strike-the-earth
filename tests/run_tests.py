@@ -302,6 +302,22 @@ def test_units():
     finally:
         call("units.set_work_detail_mode", {"detail": fish["name"], "mode": fish["mode"]})
         call("units.restore_labors", {"snapshot": snap})
+    # "Only selected" takes the labor from everyone else, and from whoever leaves.
+    planters = next(w for w in call("units.work_details")["data"]["work_details"] if w["name"] == "Planters")
+    other = next(u["id"] for u in call("units.roster")["data"]["units"]
+                 if u["id"] != uid and u["id"] not in planters["assigned_units"])
+    call("units.set_labor", {"id": other, "labors": ["PLANT"], "enabled": True})
+    try:
+        call("units.assign_work_detail", {"detail": "Planters", "unit_id": uid})
+        call("units.set_work_detail_mode", {"detail": "Planters", "mode": "OnlySelectedDoesThis"})
+        assert "PLANT" in labors(uid) and "PLANT" not in labors(other)
+        call("units.assign_work_detail", {"detail": "Planters", "unit_id": uid, "enabled": False})
+        assert "PLANT" not in labors(uid)
+    finally:
+        if uid in planters["assigned_units"]:
+            call("units.assign_work_detail", {"detail": "Planters", "unit_id": uid})
+        call("units.set_work_detail_mode", {"detail": "Planters", "mode": planters["mode"]})
+        call("units.restore_labors", {"snapshot": snap})
     prof = call("units.profile", {"id": uid})["data"]
     assert len(prof.get("traits", {})) > 10 and prof.get("needs") is not None, prof
     assert prof.get("physical_attributes") and prof.get("mental_attributes"), prof

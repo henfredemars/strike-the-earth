@@ -516,6 +516,28 @@ local function labor_granted(labor, unit_id)
     return false
 end
 
+local function detail_labors(wd)
+    local out = {}
+    for i = 0, #wd.allowed_labors - 1 do
+        if wd.allowed_labors[i] then out[i] = true end
+    end
+    return out
+end
+
+-- Take labors from those on a detail unless another detail still gives them.
+local function withdraw(labors, unit_ids)
+    local n = 0
+    for _, id in ipairs(unit_ids) do
+        local u = util.unit_by_id(id)
+        if u then
+            for lv in pairs(labors) do
+                if u.status.labors[lv] and not labor_granted(lv, id) then set_one(u, lv, false); n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
 M["units.set_work_detail_mode"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
@@ -543,15 +565,10 @@ M["units.set_work_detail_mode"] = function(args, ctx)
     -- enables every labor on the unit. Work detail mode changes only alter who
     -- is allowed to perform the detail's allowed labors.
     local disabled = 0
-    if after == 'NobodyDoesThis' then
-        for _, u in ipairs(dfhack.units.getCitizens()) do
-            for labor, v in pairs(wd.allowed_labors) do
-                if v == true and u.status.labors[labor] and not labor_granted(labor, u.id) then
-                    u.status.labors[labor] = false
-                    disabled = disabled + 1
-                end
-            end
-        end
+    if after ~= 'EverybodyDoesThis' then
+        local ids = {}
+        for _, u in ipairs(dfhack.units.getCitizens()) do ids[#ids + 1] = u.id end
+        disabled = withdraw(detail_labors(wd), ids)
     end
     return { detail = wd.name and util.utf8(tostring(wd.name)) or nil, index = wd_index, before = before, after = after,
              labors_disabled = disabled }
@@ -703,6 +720,10 @@ M["units.assign_work_detail"] = function(args, ctx)
             end
         end
     end
+    local labors_disabled
+    if not enable and tostring(df.work_detail_mode[wd.flags.mode]) == 'OnlySelectedDoesThis' then
+        labors_disabled = withdraw(detail_labors(wd), { uid })
+    end
     local after = {}
     for i = 0, #wd.assigned_units - 1 do after[#after + 1] = wd.assigned_units[i] end
     local tool_labors = {}
@@ -725,6 +746,7 @@ M["units.assign_work_detail"] = function(args, ctx)
         before = before,
         after = after,
         labors_enabled = labors_changed,
+        labors_disabled = labors_disabled,
         tool_labors = #tool_labors > 0 and tool_labors or nil,
     }
 end
@@ -996,20 +1018,6 @@ M["units.create_work_detail"] = function(args, ctx)
     return out
 end
 
--- Take labors from those on a detail unless another detail still gives them.
-local function withdraw(labors, unit_ids)
-    local n = 0
-    for _, id in ipairs(unit_ids) do
-        local u = util.unit_by_id(id)
-        if u then
-            for lv in pairs(labors) do
-                if u.status.labors[lv] and not labor_granted(lv, id) then set_one(u, lv, false); n = n + 1 end
-            end
-        end
-    end
-    return n
-end
-
 local function custom_detail(args)
     local detail = args.detail or args.work_detail or args.name
     if detail == nil then return nil, 'detail (work detail name or index) is required' end
@@ -1022,14 +1030,6 @@ end
 local function members(wd)
     local out = {}
     for i = 0, #wd.assigned_units - 1 do out[#out + 1] = wd.assigned_units[i] end
-    return out
-end
-
-local function detail_labors(wd)
-    local out = {}
-    for i = 0, #wd.allowed_labors - 1 do
-        if wd.allowed_labors[i] then out[i] = true end
-    end
     return out
 end
 
