@@ -221,7 +221,10 @@ end
 M["diplomacy.status"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
-    local out = { meeting = meeting() ~= nil, screen_open = screen().open,
+    -- a diplomat can be about long before there is anything to open
+    local openable = screen().open or #df.global.plotinfo.dipscript_popups > 0
+    local out = { meeting = openable, screen_open = screen().open,
+        diplomat_arranging = (not openable and meeting() ~= nil) or nil,
         taking_requests = requests() ~= nil }
     -- the countdown is only meaningful until the screen is opened
     for _, p in ipairs(screen().open and {} or df.global.plotinfo.dipscript_popups) do

@@ -53,6 +53,27 @@ end
 
 M._missing_gear = unarmed
 
+-- Buildings nobody is getting on with, named and placed.
+local function stuck_builds()
+    local out = {}
+    for _, b in ipairs(df.global.world.buildings.all) do
+        if b:getBuildStage() < b:getMaxBuildStage() then
+            for _, job in ipairs(b.jobs) do
+                if job.job_type == df.job_type.ConstructBuilding and job.flags.suspend and #out < 10 then
+                    local parts = {}
+                    for _, ref in ipairs(job.items) do parts[#parts + 1] = util.utf8(dfhack.items.getDescription(ref.item, 0, true)) end
+                    -- no item yet is a building waiting for its materials, not a stuck one
+                    if #parts > 0 then
+                        out[#out + 1] = { id = b.id, type = tostring(df.building_type[b:getType()]),
+                            item = table.concat(parts, ', '), x = b.centerx, y = b.centery, z = b.z }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
 local function loose_artifacts()
     local out = {}
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
@@ -217,7 +238,18 @@ local function thieves()
             local f = df.creature_raw.find(u.race).caste[u.caste].flags
             if f.CURIOUS_BEAST_ITEM or f.CURIOUS_BEAST_EATER or f.CURIOUS_BEAST_GUZZLER then
                 local x, y, z = dfhack.units.getPosition(u)
-                out[#out + 1] = { id = u.id, name = util.utf8(dfhack.units.getReadableName(u)), x = x, y = y, z = z }
+                local near, carrying
+                for _, c in ipairs(dfhack.units.getCitizens()) do
+                    local cx, cy, cz = dfhack.units.getPosition(c)
+                    local d = math.max(math.abs(x - cx), math.abs(y - cy), math.abs(z - cz))
+                    near = math.min(near or d, d)
+                end
+                for _, inv in ipairs(u.inventory) do
+                    local t = df.inv_item_role_type[inv.mode]
+                    if t == 'Hauled' or t == 'Weapon' and f.CURIOUS_BEAST_ITEM then carrying = true end
+                end
+                out[#out + 1] = { id = u.id, name = util.utf8(dfhack.units.getReadableName(u)), x = x, y = y, z = z,
+                    tiles = near, carrying = carrying }
             end
         end
     end
@@ -426,7 +458,7 @@ M["fort.attention"] = function(args, ctx)
         unhonoured_dead = require('dfctl.ops.memorial')._unhonoured(),
         crimes = require('dfctl.ops.justice')._open(),
         alerts = alerts(), stranded = stranded(),
-        thieves = thieves(), seedless = seedless(), full_refuse = full_refuse(),
+        thieves = thieves(), seedless = seedless(), stuck_builds = stuck_builds(), full_refuse = full_refuse(),
         stone = stone(citizens),
         brewing = brewing(), population = members,
         hospital_short = hospital and hospital_short() or {},

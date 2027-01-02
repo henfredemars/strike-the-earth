@@ -492,8 +492,8 @@ def choose_trade(rows: list, buy, pay, elves: bool) -> tuple:
     funds = sum(r["value"] for r in ours)
     take, cost, left = [], 0, {}
     for kind in kinds:
-        theirs = [r for r in rows if r["side"] == "theirs" and r["type"] == kind
-                  and not (elves and r.get("wooden"))]
+        # only offering elves wood offends them; their own is theirs to sell
+        theirs = [r for r in rows if r["side"] == "theirs" and r["type"] == kind]
         for row in sorted(theirs, key=lambda r: r["value"]):
             if (cost + row["value"]) * pay <= funds:
                 take.append(row["id"])
@@ -501,8 +501,11 @@ def choose_trade(rows: list, buy, pay, elves: bool) -> tuple:
             else:
                 left[kind] = left.get(kind, 0) + 1
     if not take:
-        raise RuntimeError(f"nothing to buy: they have no {', '.join(kinds)} that our goods (worth {funds}) "
-                           "can pay for; trade.list side=theirs shows what they have")
+        why = (f"they have {sum(left.values())}, but our goods are worth {funds} and even the cheapest needs more at pay={pay:g}"
+               if left else "they have none")
+        if elves:
+            why += " (wooden goods of ours are left out: elves take offence)"
+        raise RuntimeError(f"nothing to buy of {', '.join(kinds)}: {why}; trade.list side=theirs shows what they have")
     give, offered = [], 0
     for row in ours:
         if offered >= cost * pay:

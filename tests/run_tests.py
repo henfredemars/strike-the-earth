@@ -1874,6 +1874,33 @@ def test_secure():
             tile(t, tt)
 
 
+def test_statue_blocks_the_way():
+    """A statue is refused where it would seal a tile off, and allowed against a wall."""
+    stock_materials()
+    x, y = find_spot(5, 5)
+    z = ov_z()
+    wall = lua_line("print(df.tiletype.StoneWall)").strip()
+    old = {}
+    try:
+        # a dead end one wide: walls on both sides and across the far end
+        for tx, ty in [(x + i, y + j) for i in range(0, 5) for j in (1, 3)] + [(x + 4, y + 2)]:
+            old[(tx, ty)] = lua_line(
+                f"local b=dfhack.maps.getTileBlock({tx},{ty},{z}); local i,j={tx % 16},{ty % 16}; "
+                f"print(b.tiletype[i][j]); b.tiletype[i][j]={wall}; df.global.world.reindex_pathfinding=true").strip()
+        call("test.create_item", {"item": "STATUE", "material": "INORGANIC:GRANITE"})
+        call("core.pulse", {"ticks": 1, "bail_on_notice": False})
+        pulse_over()
+        call("core.pause")
+        r = call("build.furniture", {"type": "Statue", "x": x + 2, "y": y + 2, "z": z}, expect_ok=False)
+        assert "cut off" in r["error"], r
+        made = call("build.furniture", {"type": "Statue", "x": x + 2, "y": y + 4, "z": z})["data"]
+        call("build.remove", {"id": made["id"]})
+    finally:
+        for (tx, ty), tt in old.items():
+            lua_line(f"local b=dfhack.maps.getTileBlock({tx},{ty},{z}); b.tiletype[{tx % 16}][{ty % 16}]={tt}; "
+                     "df.global.world.reindex_pathfinding=true; print('ok')")
+
+
 def test_thoughts():
     r = call("fort.thoughts", {"limit": 3})["data"]
     for side in ("lifting", "lowering"):
@@ -2995,6 +3022,7 @@ def test_kitchen_nobles_locations():
     uid = call("units.list", {"limit": 1})["data"]["units"][0]["id"]
     sheet = json.loads(cli([DFCTL, "--profile", PROFILE, "nobles.rooms_ui", f"unit_id={uid}"]).stdout)
     assert sheet["ok"] and [r["room"] for r in sheet["data"]["rooms"]] == ["office", "bedroom", "dining", "tomb"], sheet
+    assert all(r["value"] >= 0 and r["enough"] == (r["value"] >= r["needs_value"]) for r in sheet["data"]["rooms"]), sheet
     # the macro's two halves, called as operations so that coverage sees them
     call("nobles.room_sheet_ui", {"unit_id": uid})
     frames_drawn()
@@ -3663,6 +3691,7 @@ def main() -> int:
         ("dedicate", test_dedicate),
         ("custom work detail", test_custom_work_detail),
         ("secure", test_secure),
+        ("statue", test_statue_blocks_the_way),
         ("thoughts", test_thoughts),
         ("theft/seed warnings", test_theft_and_seed_warnings),
         ("agent note", test_agent_note),

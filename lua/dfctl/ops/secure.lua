@@ -114,6 +114,36 @@ local function flood(start, shut, visit)
     return false
 end
 
+-- Would a solid object on this tile cut its neighbours off from each other?
+-- Returns a tile that would be lost, or nil. Statues not yet built count too.
+function M._cuts(pos)
+    local shut = { [key(pos.x, pos.y, pos.z)] = true }
+    for _, b in ipairs(df.global.world.buildings.other.STATUE) do
+        shut[key(b.centerx, b.centery, b.z)] = true
+    end
+    local near = {}
+    local here = { x = pos.x, y = pos.y, z = pos.z }
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local n = { x = pos.x + dx, y = pos.y + dy, z = pos.z }
+            if (dx ~= 0 or dy ~= 0) and not shut[key(n.x, n.y, n.z)] and dfhack.maps.isTileVisible(n.x, n.y, n.z)
+                    and can_step(xyz2pos(here.x, here.y, here.z), xyz2pos(n.x, n.y, n.z)) then
+                near[#near + 1] = n
+            end
+        end
+    end
+    if #near < 2 then return nil end
+    local left, count = {}, 0
+    for i = 2, #near do left[key(near[i].x, near[i].y, near[i].z)], count = near[i], count + 1 end
+    flood(near[1], shut, function(x, y, z)
+        local k = key(x, y, z)
+        if left[k] then left[k], count = nil, count - 1 end
+        return count == 0
+    end)
+    local _, lost = next(left)
+    return lost
+end
+
 -- A path as the points where it turns, from the map edge inward.
 local function corners(node)
     local path = {}
@@ -535,7 +565,14 @@ M["fort.readiness"] = function(args, ctx)
                 found[1].id, sky.x, sky.y, sky.z))
         end
     end
-    return { gaps = gaps }
+    local bridges = {}
+    for _, l in ipairs(found) do
+        for _, st in ipairs(M._bridge_states(l)) do
+            bridges[#bridges + 1] = { lever = l.id, lever_name = lever_name(l), id = st.id,
+                raised_now = st.raised_now, will_be_raised = st.will_be_raised }
+        end
+    end
+    return { gaps = gaps, bridges = bridges }
 end
 
 -- The override for a bridge action: force=true, and for lives at risk risk_units=N.
@@ -605,7 +642,7 @@ end
 
 M._meta = {
     ["fort.lockdown"] = { read = false, description = "Under attack: sound the civilian alert, raise every lever-linked bridge, and (with x,y,z) station every squad there. Safe to repeat. A lever that would crush or shut out anyone is left in waiting: let time pass and repeat. Only to accept the loss: force=true risk_units=N, N the units listed", params = { "x", "y", "z", "force=false", "risk_units=N" } },
-    ["fort.readiness"] = { read = true, description = "Gaps in the fort's defences: bridges, soldiers, gear, alert burrow, ways in on foot or by air with the bridges up" },
+    ["fort.readiness"] = { read = true, description = "Every lever-linked bridge and whether it is up, and the gaps in the fort's defences: bridges, soldiers, gear, alert burrow, ways in on foot or by air with the bridges up" },
     ["fort.design_secure"] = { read = true, description = "Tests the DESIGN of the defences, not whether the fort is sealed now: IF the bridges were raised, could anything walk from the map edge to x,y,z (a tile inside)? bridges_now says which are actually up. Shows the way in, and whether each lever is inside and how far. assume_raised= bridge ids (default: every lever-linked bridge)", params = { "x", "y", "z", "assume_raised=[ids]" } },
 }
 

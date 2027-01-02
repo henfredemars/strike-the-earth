@@ -45,6 +45,7 @@ LOW_FOOD = 10
 # default skips every "cancels ..." notice, which would hide "Interrupted by Goblin",
 # so list only routine reasons here. If unsure about one, leave it out.
 OLD_NOTICE_DAYS = 84
+THIEF_NEAR = 40   # tiles from a dwarf; farther off and empty-handed, it can wait
 ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
            "has been appointed to the position", "has become a ",
            ": Dismayed", ": Seeking Infant",           # passing moments, not a job that needs help
@@ -296,7 +297,8 @@ class Turn:
         warnings = list(r.get("warnings") or [])
         if op == "designate.rect" and args.get("mode") != "clear" and data.get("changed") == 0 and data.get("skipped"):
             warnings.append("NOTHING was marked: the tiles are already dug, or no dug tile touches them "
-                            "yet (dig stairs or a corridor first, wait, then designate again)")
+                            "yet (dig stairs or a corridor first, wait, then designate again; or draw the whole "
+                            "wing at once and use plan.apply, which digs it in stages)")
         for w in warnings:
             print(f"       WARNING: {w}")
         if any(w.startswith("AQUIFER") for w in warnings):
@@ -730,10 +732,19 @@ def attention_lines(before, now):
     for s in now.get("seedless") or []:
         todo.append(f"{s['crop']}: {s['seeds']} seed(s) left for {s['tiles']} plot tiles. Stop cooking or eating them "
                     "raw (kitchen.list), brew to get seeds back, buy some, or set another crop")
-    if now.get("thieves"):
+    thieves = now.get("thieves") or []
+    close = [t for t in thieves if t.get("carrying") or t.get("tiles") is None or t["tiles"] <= THIEF_NEAR]
+    if close:
         todo.append("THIEF, act now: they grab and escape, and what leaves the map is gone for good: "
-                    + some(now["thieves"], lambda t: f"{t['name']} at {t['x']},{t['y']},{t['z']}")
+                    + some(close, lambda t: f"{t['name']} at {t['x']},{t['y']},{t['z']}" + (" CARRYING something" if t.get("carrying") else ""))
                     + ". Bring goods in, shut the way, or station soldiers")
+    far = [t for t in thieves if t not in close]
+    if far:
+        todo.append("thief far off, carrying nothing (watch, don't chase): "
+                    + some(far, lambda t: f"{t['name']} {t['tiles']} tiles from anyone at {t['x']},{t['y']},{t['z']}"))
+    for b in now.get("stuck_builds") or []:
+        todo.append(f"suspended: {b['type']} {b['id']} ({b['item']}) at {b['x']},{b['y']},{b['z']}. Something may be "
+                    "in the way: jobs.explain, or build.remove it")
     for m in now.get("moods") or []:
         who = f"{m['name']} is in a {m['mood'].lower()} mood"
         if m.get("days"):

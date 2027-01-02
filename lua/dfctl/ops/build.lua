@@ -694,6 +694,13 @@ M["build.furniture"] = function(args, ctx)
     if btype == nil then return nil, 'building type not available: ' .. type_name end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
+    if type_name == 'Statue' then
+        local lost = require('dfctl.ops.secure')._cuts(pos)
+        if lost then
+            return nil, ('a statue blocks the way: at %d,%d,%d it would cut off %d,%d,%d. Put it against a wall'):format(
+                pos.x, pos.y, pos.z, lost.x, lost.y, lost.z)
+        end
+    end
     local item, ie = chosen_item(args, btype, pos)
     if ie then return nil, ie end
     local bld, err = construct(ctx, 'furniture', {
@@ -1217,7 +1224,11 @@ M["build.list"] = function(args, ctx)
     end
     table.sort(out, function(a, b) return a.id < b.id end)
     local total = #out
-    if total > limit then for i = total, limit + 1, -1 do out[i] = nil end end
+    if total > limit then
+        for i = total, limit + 1, -1 do out[i] = nil end
+        ctx.warn(('only the %d oldest of %d buildings are listed: filter with type= (e.g. type=Bridge) or raise limit= (to 1000)')
+            :format(limit, total))
+    end
     return { count = total, returned = #out, buildings = out }
 end
 

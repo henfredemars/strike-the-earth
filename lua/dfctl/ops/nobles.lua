@@ -158,6 +158,13 @@ M["nobles.assign"] = function(args, ctx)
         local codes = util.sorted_keys(defs)
         return nil, 'unknown position: ' .. code .. '; available: ' .. table.concat(codes, ', ')
     end
+    if def.flags.HAS_BEEN_REPLACED then
+        local now
+        for name, d in pairs(defs) do
+            if d.id == def.replaced_by then now = name end
+        end
+        return nil, code .. ' no longer exists here: the game replaced it' .. (now and (', use position=' .. now) or '')
+    end
     local u = util.unit_by_id(uid)
     if not u then return nil, 'no unit with id ' .. uid end
     if not dfhack.units.isCitizen(u) then return nil, 'unit is not a citizen' end
@@ -527,7 +534,7 @@ function M._demands()
                         owned = owned or z.assigned_unit_id == u.id
                     end
                     out.rooms[#out.rooms + 1] = { who = util.unit_name(u), unit_id = u.id, position = def.code,
-                        room = room.key, needs = level(room, need), has_one = owned }
+                        room = room.key, needs = level(room, need), needs_value = need, has_one = owned }
                 end
             end
         end
@@ -539,6 +546,22 @@ M['nobles.demands'] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     return M._demands()
+end
+
+-- Furniture ordered into this unit's rooms of one kind, still to be built.
+local function pending_in(zone_kind, unit_id)
+    local out = {}
+    for _, z in ipairs(df.global.world.buildings.other[zone_kind]) do
+        if z.assigned_unit_id == unit_id then
+            for _, b in ipairs(df.global.world.buildings.all) do
+                if b.z == z.z and b:getBuildStage() < b:getMaxBuildStage()
+                        and dfhack.buildings.containsTile(z, b.centerx, b.centery) then
+                    out[#out + 1] = tostring(df.building_type[b:getType()])
+                end
+            end
+        end
+    end
+    return #out > 0 and out or nil
 end
 
 -- The unit's Rooms tab, where the game works out how good each room is.
@@ -565,7 +588,8 @@ M['nobles.room_sheet_read_ui'] = function(args, ctx)
     local rooms = {}
     for i, room in ipairs(ROOMS) do
         rooms[#rooms + 1] = { room = room.key, has = level(room, v.curroom[i - 1]),
-            needs = level(room, v.reqroom[i - 1]), enough = v.curroom[i - 1] >= v.reqroom[i - 1] }
+            needs = level(room, v.reqroom[i - 1]), enough = v.curroom[i - 1] >= v.reqroom[i - 1],
+            value = v.curroom[i - 1], needs_value = v.reqroom[i - 1], pending = pending_in(room.zone, v.active_id) }
     end
     v.open = false
     return { unit_id = v.active_id, who = u and util.unit_name(u) or nil, rooms = rooms }

@@ -11,6 +11,15 @@ local util = require('dfctl.util')
 
 local M = {}
 
+-- The name of the post that does the sheriff's work in this fort now.
+local function post_name()
+    local e = util.fort_entity()
+    for _, p in ipairs(e.positions.own) do
+        if p.code == 'SHERIFF' and p.flags.HAS_BEEN_REPLACED then return 'CAPTAIN_OF_THE_GUARD' end
+    end
+    return 'SHERIFF'
+end
+
 -- The sheriff, or the captain of the guard the post becomes in a larger fort.
 -- Without one, no crime is looked into and no interview happens.
 local function officer()
@@ -70,7 +79,7 @@ M["justice.cases"] = function(args, ctx)
     for _, c in ipairs(known_crimes()) do rows[#rows + 1] = case_brief(c) end
     local u = officer()
     return { cases = rows, officer = u and util.unit_name(u) or nil,
-        note = not u and 'no sheriff: nobles.assign position=SHERIFF unit_id=N (best at intimidation and persuasion)' or nil }
+        note = not u and ('no ' .. post_name() .. ': nobles.assign position=' .. post_name() .. ' unit_id=N (best at intimidation and persuasion)') or nil }
 end
 
 -- A living person the screen would list as a suspect.
@@ -112,7 +121,7 @@ M["justice.interrogate"] = function(args, ctx)
     c.reports:insert('#', { new = df.incident_hfid, hfid = -1,
         visual_hfid = u.hist_figure_id, historical_hfid = u.hist_figure_id })
     local o = officer()
-    if not o then ctx.warn('there is no sheriff to hold the interview: nobles.assign position=SHERIFF unit_id=N') end
+    if not o then ctx.warn('there is nobody to hold the interview: nobles.assign position=' .. post_name() .. ' unit_id=N') end
     return { case = c.id, suspect = util.unit_name(u), officer = o and util.unit_name(o) or nil,
         next = 'once time has passed: justice.reports' }
 end

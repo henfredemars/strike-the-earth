@@ -944,6 +944,10 @@ local function free_gear()
 end
 
 -- Each soldier's empty uniform places, and the best free item for each. No item twice.
+local MAKE_JOB = { [df.item_type.WEAPON] = 'MakeWeapon', [df.item_type.ARMOR] = 'MakeArmor',
+    [df.item_type.HELM] = 'MakeHelm', [df.item_type.SHOES] = 'MakeShoes', [df.item_type.GLOVES] = 'MakeGloves',
+    [df.item_type.PANTS] = 'MakePants', [df.item_type.SHIELD] = 'MakeShield' }
+
 local function gear_plan(only_squad)
     local pool, taken, soldiers = free_gear(), {}, {}
     local missing = require('dfctl.ops.attention')._missing_gear
@@ -953,7 +957,7 @@ local function gear_plan(only_squad)
                 local u = df.unit.find(member.unit_id)
                 local pos = s.positions[u.military.squad_position]
                 local row = { unit_id = u.id, name = member.name, squad_id = s.id,
-                    not_wearing = (missing(u) or {}).missing, picks = {}, no_free_item = {} }
+                    not_wearing = (missing(u) or {}).missing, picks = {}, no_free_item = {}, to_make = {} }
                 for k = 0, #pos.equipment.uniform - 1 do
                     for _, spec in ipairs(pos.equipment.uniform[k]) do
                         if #spec.assigned == 0 then
@@ -976,6 +980,10 @@ local function gear_plan(only_squad)
                                     item = util.utf8(dfhack.items.getDescription(found, 0, true)) }
                             else
                                 row.no_free_item[#row.no_free_item + 1] = slot
+                                if spec.item_subtype >= 0 and MAKE_JOB[spec.item_type] then
+                                    local def = dfhack.items.getSubtypeDef(spec.item_type, spec.item_subtype)
+                                    row.to_make[#row.to_make + 1] = MAKE_JOB[spec.item_type] .. ' item_subtype=' .. def.id
+                                end
                             end
                         end
                     end
@@ -1004,15 +1012,19 @@ end
 
 M["military.auto_equip"] = function(args, ctx)
     local sid, e = wanted_squad(args); if sid == nil then return nil, e end
-    local given, failed, short = 0, {}, {}
+    local given, failed, short, make = 0, {}, {}, {}
     for _, row in ipairs(gear_plan(sid or nil)) do
         for _, pick in ipairs(row.picks) do
             local r, why = M['military.equip']({ unit_id = row.unit_id, item_id = pick.item_id }, ctx)
             if r then given = given + 1 else failed[#failed + 1] = row.name .. ': ' .. why end
         end
         for _, slot in ipairs(row.no_free_item) do short[slot] = (short[slot] or 0) + 1 end
+        for _, job in ipairs(row.to_make) do make[job] = (make[job] or 0) + 1 end
     end
-    return { assigned = given, failed = failed, still_without = short }
+    local orders = {}
+    for job, n in pairs(make) do orders[#orders + 1] = ('workorder.add job=%s amount_total=%d material=INORGANIC:IRON'):format(job, n) end
+    table.sort(orders)
+    return { assigned = given, failed = failed, still_without = short, suggested_orders = orders }
 end
 
 M._meta = {

@@ -482,7 +482,7 @@ bin/dfctl build.furniture type=Slab item_id=ITEM x= y= z=   # once it is engrave
 
 ```bash
 bin/dfctl nobles.demands                     # mandates, item demands, rooms required
-bin/dfctl nobles.rooms_ui unit_id=UNIT       # how good each of that dwarf's rooms is
+bin/dfctl nobles.rooms_ui unit_id=UNIT       # each room's value, the value needed, furniture pending
 bin/dfctl zone.locations                     # temples, guildhalls, taverns: value and staff
 bin/dfctl zone.assign_role location=ID role=TAVERN_KEEPER unit_id=UNIT
 bin/dfctl petitions.list                     # asking, and promised but not yet provided
