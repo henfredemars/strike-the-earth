@@ -23,6 +23,13 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
   that might need a reaction.
 - A thief needs an immediate response: they grab and escape, and what they carry off
   is gone. Send soldiers, shut the way or get the goods in at once.
+- To stop a theft succeeding, raise the bridges or lock down very briefly, so the
+  thief can't get out; reopen as soon as it is dealt with. A thief may be one of
+  our own citizens and so not for killing: keep the way shut, recover the goods
+  and handle them through justice.
+- Never use `confirm=true` to raise a bridge for a simple thief: a bridge crushes
+  whoever is on it, and no stolen item is worth a life. If the pull is refused,
+  wait for the way to clear or stop the thief another way.
 - A routine job cancellation is not an emergency, but it will not fix itself.
   Clear notices only once you have dealt with them.
 
