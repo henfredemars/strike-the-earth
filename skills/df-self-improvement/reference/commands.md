@@ -263,12 +263,16 @@ bare though the gear is free, `military.unassign` and `military.assign` them aga
 Squad orders, one per squad at a time, held until cancelled:
 
 ```bash
+bin/dfctl military.gear_report                          # who lacks what, and what is free
+bin/dfctl military.auto_equip                           # hand out the best free gear (squad_id= for one)
+bin/dfctl items.steel                                   # steel inputs in stock, and what is missing
 bin/dfctl military.station squad_id=SQUAD x=X y=Y z=Z   # go there and hold, e.g. inside the entrance
 bin/dfctl military.kill squad_id=SQUAD unit_id=UNIT     # or unit_ids='[1,2]'; a hostile or wild animal
 bin/dfctl military.cancel_orders squad_id=SQUAD         # send them back to their routine
 ```
 
-Station unarmed recruits inside, never out to meet an enemy. A merchant or visitor needs
+Station and kill orders warn of a DROWNING RISK when the way goes through deep water:
+change the post rather than override it. Station unarmed recruits inside, never out to meet an enemy. A merchant or visitor needs
 `force=true`, and killing one can start a war. Soldiers won't kill the fort's own animals.
 
 A timid, untrained soldier runs away instead of attacking, even armed. Pick brave ones

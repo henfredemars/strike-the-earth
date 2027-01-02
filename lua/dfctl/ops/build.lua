@@ -492,6 +492,7 @@ M["build.workshop"] = function(args, ctx)
     local pos, e = util.pos(args)
     if not pos then return nil, e end
     local type_name = tostring(args.type or '')
+    if type_name == 'Bowyer' then type_name = 'Bowyers' end
     local subtype = df.workshop_type[type_name]
     local custom_def = nil
     if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then

@@ -205,15 +205,21 @@ M["trade.haul"] = function(args, ctx)
         local e
         upto, e = util.integer(args.value, 'value', { min = 1 }); if not upto then return nil, e end
     end
-    local marked, total, skipped, earlier = 0, 0, 0, 0
+    local marked, total, skipped, earlier, refused = 0, 0, 0, 0, {}
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
         local t = util.type_name(it)
         local wanted = (ids[it.id] or t == kind or (crafts and CRAFTS[t])) and sellable(it, d)
         if wanted and (at_depot(it, d) or being_hauled(it)) then
             earlier = earlier + 1
         elseif wanted then
-            if offends(it, cv) or not dfhack.items.checkMandates(it) then
+            local offence, allowed = offends(it, cv), dfhack.items.checkMandates(it)
+            if offence or not allowed then
                 skipped = skipped + 1
+                if #refused < 10 then
+                    refused[#refused + 1] = { id = it.id, item = describe(it),
+                        why = offence and 'these merchants take offence at what it is made of'
+                            or 'an export mandate forbids it (nobles.demands shows whose, and how long)' }
+                end
             elseif not (upto and total >= upto) and dfhack.items.markForTrade(it, d) then
                 marked = marked + 1
                 total = total + shown_value(it, cv)
@@ -225,7 +231,7 @@ M["trade.haul"] = function(args, ctx)
     end
     if marked == 0 then ctx.warn('nothing was marked; see trade.goods') end
     -- "earlier": matching goods already at the depot or on their way there
-    return { marked = marked, value = total, earlier = earlier }
+    return { marked = marked, value = total, earlier = earlier, refused = #refused > 0 and refused or nil }
 end
 
 -- The animal in a cage, which the screen names: kind, sex, age and what it is good for.
@@ -327,20 +333,21 @@ M["trade.select_ui"] = function(args, ctx)
         want[side] = ids
     end
     local out = { give_value = 0, take_value = 0, take_weight = 0 }
+    -- Check both lists whole before ticking anything: a half-ticked screen gets traded.
+    for side = 0, 1 do
+        for _, flags in ipairs(t.goodflag[side]) do flags.selected = false end
+    end
     for side = 0, 1 do
         local found = {}
-        for i, it in ipairs(t.good[side]) do
-            local on = want[side][it.id] == true
-            t.goodflag[side][i].selected = on
-            if on then
+        for _, it in ipairs(t.good[side]) do
+            if want[side][it.id] then
                 found[it.id] = true
                 local value = shown_value(it, t.mer)
                 if side == 0 then
                     out.take_value = out.take_value + value
                     out.take_weight = out.take_weight + weight(it)
                 elseif offends(it, t.mer) then
-                    for _, flags in ipairs(t.goodflag[side]) do flags.selected = false end
-                    return nil, ('item %d would offend these merchants; nothing was offered'):format(it.id)
+                    return nil, ('item %d would offend these merchants; nothing was ticked'):format(it.id)
                 else
                     out.give_value = out.give_value + value
                 end
@@ -348,9 +355,13 @@ M["trade.select_ui"] = function(args, ctx)
         end
         for id in pairs(want[side]) do
             if not found[id] then
-                return nil, ('item %d is not on the %s side of the trade screen'):format(id, side == 0 and 'merchant' or 'fort')
+                return nil, ('item %d is not on the %s side of the trade screen; nothing was ticked'):format(
+                    id, side == 0 and 'merchant' or 'fort')
             end
         end
+    end
+    for side = 0, 1 do
+        for i, it in ipairs(t.good[side]) do t.goodflag[side][i].selected = want[side][it.id] == true end
     end
     return out
 end

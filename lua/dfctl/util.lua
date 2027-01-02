@@ -802,7 +802,8 @@ function M.strange_moods()
                         -- whether the fort has it, or a caravan does, decides what to do next
                         local found, c = pcall(require('dfctl.ops.jobs')._candidates, d)
                         row.waiting_for[#row.waiting_for + 1] = { item = demand_name(d), count = want - got,
-                            usable = found and c.usable or nil, on_caravan = found and c.trader > 0 and c.trader or nil }
+                            usable = found and c.usable or nil,
+                            held = found and c.held > 0 and c.held or nil, on_caravan = found and c.trader > 0 and c.trader or nil }
                     end
                 end
             end

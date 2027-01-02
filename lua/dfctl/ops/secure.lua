@@ -248,6 +248,52 @@ function M._enemy_reaches(pos)
     return false
 end
 
+-- Why sending these units to a tile risks drowning them, or nil. Looks at the
+-- shortest walking way from each; the game counts water this deep as walkable.
+local DEEP, SWIMS = 4, 2
+
+function M._water_way(units, pos)
+    local at, left = {}, 0
+    for _, u in ipairs(units) do
+        local x, y, z = dfhack.units.getPosition(u)
+        local k = key(x, y, z)
+        at[k] = at[k] or {}
+        table.insert(at[k], u)
+        left = left + 1
+    end
+    local wet, deepest, where = {}, 0, nil
+    flood(pos, {}, function(x, y, z, steps, node)
+        for _, u in ipairs(at[key(x, y, z)] or {}) do
+            left = left - 1
+            local p = node.prev   -- the tile the unit stands on doesn't count
+            while p do
+                local d = dfhack.maps.getTileFlags(p.x, p.y, p.z)
+                if not d.liquid_type and d.flow_size >= DEEP then   -- false is water, true magma
+                    if d.flow_size > deepest then deepest, where = d.flow_size, ('%d,%d,%d'):format(p.x, p.y, p.z) end
+                    if dfhack.units.getEffectiveSkill(u, df.job_skill.SWIMMING) < SWIMS then wet[u.id] = util.unit_name(u) end
+                end
+                p = p.prev
+            end
+        end
+        at[key(x, y, z)] = nil
+        return left == 0
+    end)
+    local names, stuck = {}, {}
+    for _, name in pairs(wet) do names[#names + 1] = name end
+    for _, list in pairs(at) do
+        for _, u in ipairs(list) do stuck[#stuck + 1] = util.unit_name(u) end
+    end
+    table.sort(names)
+    table.sort(stuck)
+    local why = {}
+    if #names > 0 then
+        why[#why + 1] = ('DROWNING RISK: the way there goes through water %d/7 deep at %s, and these cannot swim well: %s')
+            :format(deepest, where, table.concat(names, ', '))
+    end
+    if #stuck > 0 then why[#why + 1] = 'no walking way there (water, or cut off) for: ' .. table.concat(stuck, ', ') end
+    if #why > 0 then return table.concat(why, '; ') .. '. Choose a post on your side, or bridge the water' end
+end
+
 local function queued_pulls(lever)
     local n = 0
     for _, j in ipairs(lever.jobs) do

@@ -19,6 +19,13 @@ local function building_ref(b)
     return out
 end
 
+local function reaction_of(job)
+    if job.reaction_name == '' then return nil end
+    for _, r in ipairs(df.global.world.raws.reactions.reactions) do
+        if r.code == job.reaction_name then return r end
+    end
+end
+
 local function job_brief(job)
     local worker = nil
     pcall(function() worker = dfhack.job.getWorker(job) end)
@@ -41,6 +48,8 @@ local function job_brief(job)
         order_id = job.order_id ~= -1 and job.order_id or nil,
         item_subtype = (job.item_subtype and job.item_subtype ~= -1) and job.item_subtype or nil,
     }
+    local reaction = reaction_of(job)   -- or every smelter and still job reads "Custom Reaction"
+    if reaction then out.name, out.reaction = util.utf8(reaction.name), reaction.code end
     return out
 end
 
@@ -206,7 +215,7 @@ local function candidates(ji)
     local f = filter_from_job_item(ji)
     local matches = require('dfctl.ops.workshop')._item_matches_filter
     local revealed = require('dfctl.ops.items')._is_revealed
-    local c = { of_type = 0, usable = 0, forbidden = 0, in_job = 0, trader = 0,
+    local c = { of_type = 0, usable = 0, forbidden = 0, in_job = 0, trader = 0, held = 0,
         built_in = 0, unreachable = 0, wrong_kind = 0 }
     local vec = df.global.world.items.other.IN_PLAY
     for i = 0, #vec - 1 do
@@ -218,6 +227,7 @@ local function candidates(ji)
             if item.flags.forbid or item.flags.dump then c.forbidden = c.forbidden + 1
             elseif item.flags.trader then c.trader = c.trader + 1
             elseif item.flags.in_job then c.in_job = c.in_job + 1
+            elseif item.flags.in_inventory and dfhack.items.getHolderUnit(item) then c.held = c.held + 1   -- worn or carried
             elseif item.flags.in_building then c.built_in = c.built_in + 1
             elseif not matches(item, f) then c.wrong_kind = c.wrong_kind + 1
             elseif not reachable_item(item) then c.unreachable = c.unreachable + 1
@@ -248,11 +258,16 @@ local function explain_job(job)
             local ji = elements[i]
             local name = ji.item_type >= 0 and tostring(df.item_type[ji.item_type]) or 'item'
             local req = { item_type = name, quantity = ji.quantity, claimed = claimed[i] or 0 }
+            local reaction = reaction_of(job)
+            if reaction and ji.reagent_index >= 0 and ji.reagent_index < #reaction.reagents then
+                req.reagent = reaction.reagents[ji.reagent_index].code
+                if name == 'item' then name = req.reagent end
+            end
             if req.claimed == 0 then
                 req.candidates = candidates(ji)
                 if req.candidates.usable == 0 then
                     local parts = {}
-                    for _, k in ipairs({ 'forbidden', 'in_job', 'trader', 'built_in', 'unreachable', 'wrong_kind' }) do
+                    for _, k in ipairs({ 'forbidden', 'in_job', 'trader', 'held', 'built_in', 'unreachable', 'wrong_kind' }) do
                         if req.candidates[k] > 0 then parts[#parts + 1] = req.candidates[k] .. ' ' .. k end
                     end
                     why[#why + 1] = 'no usable ' .. name .. (#parts > 0 and (' (' .. table.concat(parts, ', ') .. ')') or ' exists')

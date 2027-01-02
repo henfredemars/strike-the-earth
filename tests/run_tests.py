@@ -1103,6 +1103,24 @@ def test_squad_orders():
 
     assert play(there, 6000), f"soldier {soldier} at {where()}, never reached {post}"
 
+    # a post ringed by deep water: the soldier can't get there dry, and is warned of it
+    ring = [(post["x"] + i, post["y"] + j) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
+
+    def water(t, depth):
+        lua_line(f"local d=dfhack.maps.getTileFlags({t[0]},{t[1]},{post['z']}); d.flow_size={depth}; "
+                 "d.liquid_type=df.tile_liquid.Water; print('ok')")
+
+    dry = call("military.station", dict(post, squad_id=sid))
+    assert "DROWNING" not in str(dry.get("warnings")), dry
+    try:
+        for t in ring:
+            water(t, 5)
+        wet = call("military.station", dict(post, squad_id=sid))
+        assert "DROWNING RISK" in str(wet["warnings"]) and "5/7" in str(wet["warnings"]), wet
+    finally:
+        for t in ring:
+            water(t, 0)
+
     said = call("military.kill", {"squad_id": sid, "unit_id": citizens[0]["id"]}, expect_ok=False)
     assert "your own" in said["error"], said
     call("military.kill", {"squad_id": sid, "unit_id": 99999999}, expect_ok=False)
@@ -1945,6 +1963,19 @@ def test_military_uniform_and_equip():
     squad = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == sid)
     assert squad["members"], squad
     mid = squad["members"][0]["unit_id"]
+    # The report and the hand-out: nothing twice, nothing another soldier holds.
+    call("military.set_uniform", {"squad_id": sid, "template_id": 1, "weapon_subtype": "battle axe"})
+    call("test.create_item", {"item": "WEAPON", "material": "IRON", "subtype": 2, "count": 1})
+    call("test.create_item", {"item": "HELM", "material": "IRON", "subtype": 0, "count": 1})
+    rows = call("military.gear_report", {"squad_id": sid})["data"]["soldiers"]
+    picks = [p["item_id"] for row in rows for p in row["picks"] or []]
+    assert picks and len(picks) == len(set(picks)), rows
+    done = call("military.auto_equip", {"squad_id": sid})["data"]
+    assert done["assigned"] == len(picks) and not done["failed"], done
+    assert call("military.auto_equip", {"squad_id": sid})["data"]["assigned"] == 0
+    steel = call("items.steel")["data"]
+    call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:CALCITE"})
+    assert call("items.steel")["data"]["flux_boulders"] == steel["flux_boulders"] + 1, steel
     # Create one armor piece for the equip test.
     call("test.create_item", {"item": "ARMOR", "material": "IRON", "subtype": 1, "count": 1})
     armors = call("items.list", {"type": "ARMOR", "name": "iron mail shirt", "limit": 500})["data"]["items"]

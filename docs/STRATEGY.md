@@ -21,6 +21,8 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - In doubt: pause, think, read the wiki. Pausing costs nothing.
 - Pause again on any surprise. When waiting on a condition, stop early on anything
   that might need a reaction.
+- A thief needs an immediate response: they grab and escape, and what they carry off
+  is gone. Send soldiers, shut the way or get the goods in at once.
 - A routine job cancellation is not an emergency, but it will not fix itself.
   Clear notices only once you have dealt with them.
 
@@ -171,6 +173,8 @@ idle dwarf is a wasted one.
   use the best metal there is.
 - Steel goes to weapons first, edged weapons above all, before armor or any other
   use of it. The best steel weapons are short swords and battle axes.
+- Don't waste steel on mandates: fill a noble's order in another material, and
+  when queuing it name the metal so steel isn't taken.
 - The first squad is always melee, never crossbows. Marksdwarves are a later,
   second squad.
 - Keep marksdwarves inside a pillbox or tower. In the open they can be used, but

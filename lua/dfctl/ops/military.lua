@@ -320,7 +320,8 @@ M["military.squad_create"] = function(args, ctx)
             last_err = tostring(s)
         end
     end
-    return nil, 'could not create a squad from available militia assignments: ' .. tostring(last_err or 'none available')
+    return nil, 'could not create a squad from available militia assignments: ' .. tostring(last_err
+        or 'none available: every militia post leads a squad already, appoint another with nobles.assign position=MILITIA_CAPTAIN unit_id=UNIT, then retry')
 end
 
 M["military.assign"] = function(args, ctx)
@@ -827,6 +828,15 @@ local function unready(s, pos, args)
     end
 end
 
+local function warn_water(s, pos, ctx)
+    local members = {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if u.military.squad_id == s.id then members[#members + 1] = u end
+    end
+    local why = require('dfctl.ops.secure')._water_way(members, pos)
+    if why then ctx.warn('squad ' .. s.id .. ': ' .. why) end
+end
+
 M["military.station"] = function(args, ctx)
     local s, e = commandable(args); if not s then return nil, e end
     local pos; pos, e = util.pos(args); if not pos then return nil, e end
@@ -836,6 +846,7 @@ M["military.station"] = function(args, ctx)
     local why = unready(s, pos, args); if why then return nil, why end
     local order = df.squad_order_movest:new()
     order.pos.x, order.pos.y, order.pos.z, order.point_id = pos.x, pos.y, pos.z, -1
+    warn_water(s, pos, ctx)
     return give(s, order)
 end
 
@@ -875,6 +886,9 @@ M["military.kill"] = function(args, ctx)
         order.units:insert('#', u.id)
         order.histfigs:insert('#', u.hist_figure_id)
     end
+    for _, u in ipairs(targets) do
+        if not u.flags1.hidden_in_ambush then warn_water(s, xyz2pos(dfhack.units.getPosition(u)), ctx) end
+    end
     order.title = #targets == 1 and ('Kill ' .. dfhack.units.getReadableName(targets[1])) or 'Kill various'
     return give(s, order)
 end
@@ -888,7 +902,122 @@ M["military.cancel_orders"] = function(args, ctx)
     return { squad_id = sid, cancelled = clear_orders(s) }
 end
 
+-- Which of two free pieces to hand out: better metal first, then workmanship.
+local METAL_RANK = { ADAMANTINE = 6, STEEL = 5, IRON = 3, BRONZE = 3, BISMUTH_BRONZE = 3, COPPER = 2 }
+
+local function rank(item)
+    local info = dfhack.matinfo.decode(item)
+    local metal = info and info.inorganic and METAL_RANK[info.inorganic.id] or 1
+    return metal * 1e9 + item:getQuality() * 1e7 + dfhack.items.getValue(item)
+end
+
+-- Nobody's: not forbidden, traded, claimed, worn, built in or promised to a squad.
+local function free_gear()
+    local promised = {}
+    for _, s in ipairs(fort_squads()) do
+        for j = 0, #s.positions - 1 do
+            if s.positions[j].occupant >= 0 then
+                for k = 0, #s.positions[j].equipment.uniform - 1 do
+                    for _, spec in ipairs(s.positions[j].equipment.uniform[k]) do
+                        for _, id in ipairs(spec.assigned) do promised[id] = true end
+                    end
+                end
+            end
+        end
+    end
+    local pool = {}
+    for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
+        local f = it.flags
+        if not (promised[it.id] or f.forbid or f.dump or f.trader or f.in_job or f.owned or f.in_building
+                or f.construction or f.removed or f.garbage_collect or f.hostile or f.on_fire or f.rotten)
+                and not dfhack.items.getHolderUnit(it) then
+            local x, y, z = dfhack.items.getPosition(it)
+            if x and dfhack.maps.isTileVisible(x, y, z) and util.reachable_from_fort({ x = x, y = y, z = z }) then
+                local t = it:getType()
+                pool[t] = pool[t] or {}
+                table.insert(pool[t], it)
+            end
+        end
+    end
+    for _, list in pairs(pool) do table.sort(list, function(a, b) return rank(a) > rank(b) end) end
+    return pool
+end
+
+-- Each soldier's empty uniform places, and the best free item for each. No item twice.
+local function gear_plan(only_squad)
+    local pool, taken, soldiers = free_gear(), {}, {}
+    local missing = require('dfctl.ops.attention')._missing_gear
+    for _, s in ipairs(fort_squads()) do
+        if not only_squad or s.id == only_squad then
+            for _, member in ipairs(squad_members(s)) do
+                local u = df.unit.find(member.unit_id)
+                local pos = s.positions[u.military.squad_position]
+                local row = { unit_id = u.id, name = member.name, squad_id = s.id,
+                    not_wearing = (missing(u) or {}).missing, picks = {}, no_free_item = {} }
+                for k = 0, #pos.equipment.uniform - 1 do
+                    for _, spec in ipairs(pos.equipment.uniform[k]) do
+                        if #spec.assigned == 0 then
+                            local slot = UNIFORM_CATEGORIES[k] or tostring(k)
+                            local found
+                            if spec.item_type == df.item_type.WEAPON and spec.item_subtype < 0 then
+                                slot = slot .. ' (no weapon type set: military.set_uniform weapon_subtype=)'
+                            else
+                                for _, it in ipairs(pool[spec.item_type] or {}) do
+                                    if not taken[it.id] and (spec.item_subtype < 0 or it:getSubtype() == spec.item_subtype)
+                                            and material_fits(spec, it) then
+                                        found = it
+                                        break
+                                    end
+                                end
+                            end
+                            if found then
+                                taken[found.id] = true
+                                row.picks[#row.picks + 1] = { item_id = found.id, slot = slot,
+                                    item = util.utf8(dfhack.items.getDescription(found, 0, true)) }
+                            else
+                                row.no_free_item[#row.no_free_item + 1] = slot
+                            end
+                        end
+                    end
+                end
+                if #row.picks > 0 or #row.no_free_item > 0 or row.not_wearing then soldiers[#soldiers + 1] = row end
+            end
+        end
+    end
+    return soldiers
+end
+
+local function wanted_squad(args)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    if args.squad_id == nil then return false end
+    local sid, e = util.integer(args.squad_id, 'squad_id', { min = 0 }); if not sid then return nil, e end
+    if not find_squad(sid) then return nil, 'no fort squad with id ' .. sid end
+    return sid
+end
+
+M["military.gear_report"] = function(args, ctx)
+    local sid, e = wanted_squad(args); if sid == nil then return nil, e end
+    local soldiers = gear_plan(sid or nil)
+    return { soldiers = soldiers, count = #soldiers }
+end
+
+M["military.auto_equip"] = function(args, ctx)
+    local sid, e = wanted_squad(args); if sid == nil then return nil, e end
+    local given, failed, short = 0, {}, {}
+    for _, row in ipairs(gear_plan(sid or nil)) do
+        for _, pick in ipairs(row.picks) do
+            local r, why = M['military.equip']({ unit_id = row.unit_id, item_id = pick.item_id }, ctx)
+            if r then given = given + 1 else failed[#failed + 1] = row.name .. ': ' .. why end
+        end
+        for _, slot in ipairs(row.no_free_item) do short[slot] = (short[slot] or 0) + 1 end
+    end
+    return { assigned = given, failed = failed, still_without = short }
+end
+
 M._meta = {
+    ["military.gear_report"] = { read = true, description = "Which soldiers lack gear: what each is not wearing, empty uniform places and the best free item for each (squad_id= for one squad)", params = { "squad_id" } },
+    ["military.auto_equip"] = { read = false, description = "Fill every empty uniform place with the best free matching item (better metal first). Takes nothing another soldier holds or is promised. squad_id= for one squad", params = { "squad_id" } },
     ["military.set_ammo"] = { read = false, description = "Set the ammunition a squad carries, like its ammunition screen: replaces the list (add=true appends a line, clear=true empties it). Marksdwarves need this and a crossbow uniform", params = { "squad_id", "amount=100", "material=any|wood|bone|metal", "combat=true", "training=true", "add=false", "clear=false" } },
     ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z", "confirm=false (ill-equipped soldiers where enemies can walk)" } },
     ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "force=false (needed for non-hostiles)", "confirm=false (ill-equipped soldiers)" } },

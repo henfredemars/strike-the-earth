@@ -142,6 +142,45 @@ M["items.stocks"] = function(args, ctx)
         approximate = util.rounded_why() and true or nil, rounded_because = util.rounded_why() }
 end
 
+-- What steel is made from, as the stocks screen would show it.
+M["items.steel"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local n = { iron_bars = 0, pig_iron_bars = 0, steel_bars = 0, fuel_bars = 0,
+        flux_boulders = 0, iron_ore_boulders = 0, coal_boulders = 0 }
+    local iron = dfhack.matinfo.find('IRON').index
+    local function add(key, item) n[key] = n[key] + item:getStackSize() end
+    for _, item in ipairs(iterate_items('all')) do
+        local t = util.type_name(item)
+        if (t == 'BAR' or t == 'BOULDER') and is_revealed(item) and not util.is_trader_item(item)
+                and not item.flags.forbid and not item.flags.construction and not item.flags.in_building then
+            local info = dfhack.matinfo.decode(item)
+            local ore = info and info.inorganic
+            if t == 'BAR' then
+                if info and info.material.state_name.Solid == 'coke' or info and info.material.state_name.Solid == 'charcoal' then add('fuel_bars', item)
+                elseif ore and ore.id == 'IRON' then add('iron_bars', item)
+                elseif ore and ore.id == 'PIG_IRON' then add('pig_iron_bars', item)
+                elseif ore and ore.id == 'STEEL' then add('steel_bars', item) end
+            elseif ore then
+                for _, c in ipairs(info.material.reaction_class) do
+                    if c.value == 'FLUX' then add('flux_boulders', item) end
+                end
+                for _, m in ipairs(ore.metal_ore.mat_index) do
+                    if m == iron then add('iron_ore_boulders', item) end
+                end
+                if ore.id == 'COAL_BITUMINOUS' or ore.id == 'LIGNITE' then add('coal_boulders', item) end
+            end
+        end
+    end
+    local short = {}
+    if n.iron_bars == 0 then short[#short + 1] = n.iron_ore_boulders > 0 and 'iron bars: smelt the ore' or 'iron ore: dig or buy it' end
+    if n.flux_boulders == 0 then short[#short + 1] = 'flux stone: dig it, or order it as stone (not blocks) from the liaison' end
+    if n.fuel_bars == 0 then short[#short + 1] = n.coal_boulders > 0 and 'fuel: make coke' or 'fuel: make charcoal' end
+    if n.pig_iron_bars == 0 then short[#short + 1] = 'pig iron (needed for steel): smelt it from an iron bar, flux and fuel' end
+    n.short = short
+    return n
+end
+
 -- Every item passing all the given filters. `limit` cuts the rows returned, not
 -- the items searched.
 M["items.list"] = function(args, ctx)
@@ -290,6 +329,7 @@ end
 
 M._meta = {
     ["items.stocks"] = { read = true, description = "Stock counts by category and item type" },
+    ["items.steel"] = { read = true, description = "Steel inputs in stock (iron, pig iron, flux, fuel, ore, coal) and what is missing" },
     ["items.list"] = { read = true, description = "List/search items (items on unrevealed map tiles are silently omitted, so cave items stay hidden until discovered); container fields include empty/contained_count; filters include name substring, empty, flag, forbid, in_job, owned_only/exclude_trader (exclude trader-flagged caravan leftovers); type is exact DF item type (unknown types error)", params = { "category", "type", "forbid", "in_job", "empty", "name", "flag", "owned_only", "exclude_trader", "source=all|in_play", "limit" } },
     ["items.detail"] = { read = true, description = "Item detail, flags, and contained items for containers", params = { "id" } },
     ["items.set_flag"] = { read = false, description = "Set forbid/dump/melt/hidden on one item (id) or several (ids)", params = { "id", "ids", "flag", "enabled" } },

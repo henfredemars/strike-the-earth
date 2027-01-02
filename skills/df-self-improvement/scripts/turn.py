@@ -731,7 +731,7 @@ def attention_lines(before, now):
         todo.append(f"{s['crop']}: {s['seeds']} seed(s) left for {s['tiles']} plot tiles. Stop cooking or eating them "
                     "raw (kitchen.list), brew to get seeds back, buy some, or set another crop")
     if now.get("thieves"):
-        todo.append("thieves about, and stolen goods can't be recovered: "
+        todo.append("THIEF, act now: they grab and escape, and what leaves the map is gone for good: "
                     + some(now["thieves"], lambda t: f"{t['name']} at {t['x']},{t['y']},{t['z']}")
                     + ". Bring goods in, shut the way, or station soldiers")
     for m in now.get("moods") or []:
@@ -748,6 +748,8 @@ def attention_lines(before, now):
             have = []
             if w.get("usable") is not None:
                 have.append(f"{w['usable']} free in the fort" if w["usable"] else "none free in the fort")
+            if w.get("held"):
+                have.append(f"{w['held']} worn or carried by someone")
             if w.get("on_caravan"):
                 have.append(f"{w['on_caravan']} on the caravan: trade for it")
             return f"{w['count']} {w['item']}" + (f" ({', '.join(have)})" if have else "")
@@ -911,6 +913,8 @@ def worsened(v0, v, a0, a):
     """Something a long turn should stop for that no notice need announce."""
     if a.get("hostiles", 0) > a0.get("hostiles", 0):
         return "a hostile creature came into sight"
+    if {t["id"] for t in a.get("thieves") or []} - {t["id"] for t in a0.get("thieves") or []}:
+        return "a thief came into sight: act now, before it escapes with goods"
     if sum(w["count"] for w in a.get("wildlife") or []) > sum(w["count"] for w in a0.get("wildlife") or []):
         return "a dangerous wild animal came into sight"
     if {u["id"] for u in a.get("wounded") or []} - {u["id"] for u in a0.get("wounded") or []}:
