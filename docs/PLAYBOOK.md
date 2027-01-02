@@ -179,6 +179,11 @@ The caverns hold dangerous creatures, some of which fly or break doors.
 - After any reload, confirm bridges and levers in `fort.vitals.defense`. Never
   trust old notes about building ids.
 - The trade depot is 5x5 on clear floor.
+- From the wiki, not yet seen in play: invading diggers (trolls, blind cave ogres)
+  dig through natural and built walls. A reinforced wall (2 building materials and
+  1 metal bar a tile) lasts much longer. `build.construction type=ReinforcedWall`
+  uses an iron bar unless `material=` says otherwise. `fort.design_secure` does not
+  consider diggers.
 
 ## Military
 
@@ -200,6 +205,10 @@ The caverns hold dangerous creatures, some of which fly or break doors.
   approval.
 - Make charcoal and smelt/forge in separate turns: a smelt or forge job with no
   charcoal/coke bar in stock cancels itself ("Needs refined coal").
+- Steel: pig iron is 1 iron bar + 1 flux stone + 1 fuel; then 1 iron bar + 1 pig
+  iron bar + 1 flux + 1 fuel makes 2 steel bars. A smelter without magma also
+  burns fuel to run. Flux is calcite, chalk, dolomite, limestone or marble, as
+  boulders: blocks don't count, so order it as stone and don't let masons cut it.
 
 ## Trade
 

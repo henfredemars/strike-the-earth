@@ -563,6 +563,7 @@ bin/dfctl fort.design_secure x=X y=Y z=Z                  # IF bridges were up, 
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
 bin/dfctl build.screw_pump x=X y=Y z=Z from=north        # read troubleshooting.md "Flooding" first
 bin/dfctl build.pump id=PUMP manual=true                 # plan where the water goes; false stops
+bin/dfctl build.construction type=ReinforcedWall x=X y=Y z=Z    # 2 blocks + 1 IRON bar (material= other metal)
 bin/dfctl build.trade_depot x=X y=Y z=Z            # 5x5 of clear floor
 bin/dfctl world.depot_access                           # want wagons: true
 # a lowered bridge does not block wagons (it can even be their way across); a raised one can

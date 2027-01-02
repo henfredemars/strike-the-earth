@@ -314,6 +314,11 @@ local function suits(filter, item)
     local t = item:getType()
     -- isSuitableItem lets anything through for some parts (slabs, for one)
     if filter.item_type >= 0 and t ~= filter.item_type then return false end
+    -- a chosen material (build.construction material=)
+    if filter.mat_type >= 0 and (item:getMaterial() ~= filter.mat_type
+            or (filter.mat_index >= 0 and item:getMaterialIndex() ~= filter.mat_index)) then
+        return false
+    end
     if filter.has_tool_use >= 0 then
         local found = false
         for _, use in ipairs(item.subtype.tool_use) do found = found or use == filter.has_tool_use end
@@ -713,15 +718,34 @@ M["build.construction"] = function(args, ctx)
     if subtype == nil or type(subtype) ~= 'number' or subtype < 0 then
         return nil, 'unknown construction type: ' .. type_name .. '; choices: Wall, Floor, Ramp, UpStair, DownStair, UpDownStair, Fortification, ReinforcedWall'
     end
+    -- material= picks what it is built of; for a reinforced wall, the metal of the bar.
+    -- That bar defaults to iron, so a dwarf can't take steel or silver unasked.
+    local reinforced = type_name == 'ReinforcedWall'
+    local material = args.material ~= nil and tostring(args.material) or (reinforced and 'IRON') or nil
+    local filters
+    if material then
+        local info = dfhack.matinfo.find(material) or dfhack.matinfo.find('INORGANIC:' .. material)
+        if not info then return nil, 'unknown material: ' .. material .. ' (e.g. IRON, GRANITE, PLANT:OAK:WOOD)' end
+        if reinforced and not info.material.flags.IS_METAL then
+            return nil, 'a reinforced wall takes a metal bar: ' .. material .. ' is not a metal'
+        end
+        filters = dfhack.buildings.getFiltersByType({}, df.building_type.Construction, subtype, -1)
+        for _, f in ipairs(filters) do
+            if not reinforced or f.item_type == df.item_type.BAR then
+                f.mat_type, f.mat_index = info.type, info.index
+            end
+        end
+    end
     local okreach, rerr = check_placement(args, ctx, pos, 1, 1)
     if not okreach then return nil, rerr end
     local bld, err = construct(ctx, 'construction', {
         type = df.building_type.Construction, subtype = subtype,
-        pos = pos, width = 1, height = 1,
+        pos = pos, width = 1, height = 1, filters = filters,
     })
-    if not bld then return nil, err end
+    if not bld then return nil, material and (err .. '; only ' .. material .. ' was allowed') or err end
     local out = building_brief(bld)
     out.type_name = type_name
+    out.material = material
     reveal_building(args, bld, out)
     return out
 end
@@ -1303,7 +1327,7 @@ M._meta = {
     ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat. For a lever that works a bridge, say to=raise or to=lower: nothing is pulled if it is already so. Refused if raising would catch or shut out a dwarf, or lowering while enemies are in sight, unless confirm=true", params = { "id", "to=raise|lower", "now=false", "confirm=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id", "lever", "target" } },
     ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind). item_id places that one; material=platinum places the most valuable free one of it. zone_id=N count=K fills free floor in that zone, e.g. beds in a dormitory", params = { "type", "x", "y", "z", "item_id", "material", "zone_id", "count", "allow_unreachable" } },
-    ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z", "kind", "allow_unreachable" } },
+    ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification, ReinforcedWall); creates a player construction job. material= what to build it of; for ReinforcedWall (2 blocks or boulders + 1 bar) it is the bar's metal, default IRON", params = { "type", "x", "y", "z", "kind", "material", "allow_unreachable" } },
     ["build.list"] = { read = true, description = "List buildings with stage, size, job count; farm plots include crops/plant_ids", params = { "type", "limit" } },
     ["build.remove"] = { read = false, description = "Remove/deconstruct a building (immediate if unbuilt, otherwise queues a player removal job)", params = { "id" } },
 }

@@ -741,6 +741,20 @@ def test_build_and_jobs():
         except AssertionError:
             x, y = find_spot(1, 1)
     assert placed and placed["type"] == "Construction", placed
+    # A reinforced wall takes the metal asked for (iron unless told), not whatever bar is nearest.
+    stock_materials()
+    call("test.create_item", {"item": "BAR", "material": "INORGANIC:SILVER"})
+    call("test.create_item", {"item": "BAR", "material": "INORGANIC:IRON"})
+    x, y = find_spot(1, 1)
+    odd = call("build.construction", {"type": "ReinforcedWall", "x": x, "y": y, "z": z, "material": "GRANITE"},
+               expect_ok=False)
+    assert "not a metal" in odd["error"], odd
+    strong = call("build.construction", {"type": "ReinforcedWall", "x": x, "y": y, "z": z})["data"]
+    assert strong["material"] == "IRON", strong
+    wants = lua_line(f"for _,f in ipairs(df.building.find({strong['id']}).jobs[0].job_items.elements) do "
+                     "if f.item_type==df.item_type.BAR then print(dfhack.matinfo.decode(f.mat_type,f.mat_index):getToken()) end end")
+    assert wants == "INORGANIC:IRON", wants
+    call("build.remove", {"id": strong["id"]})
     # Trade Depot is 5x5 (3x3 rejected), furnace placement, rock-crafts recipe.
     bad_dep = call("build.trade_depot", {"x": x, "y": y, "z": z, "width": 3, "height": 3}, expect_ok=False)
     assert "width" in (bad_dep.get("error") or ""), bad_dep

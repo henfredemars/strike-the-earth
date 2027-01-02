@@ -159,7 +159,8 @@ they win over everything except the hard rules above.
   without names, ids or coordinates. Search first: improve an existing rule rather
   than adding a second one.
 - **Made a mistake the playbook already covers?** The rule is too vague. Rewrite it.
-- If the user corrects you, record it in `docs/STRATEGY.md` right away.
+- If the user corrects you, record it in `notes/LESSONS.md` right away. Don't edit
+  `docs/STRATEGY.md`: it is the user's own.
 
 ## Every season, and after each migrant wave
 

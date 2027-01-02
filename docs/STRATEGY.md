@@ -69,6 +69,41 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
   in a room by itself reached only by a door or hatch. Outdoors, away from doors
   and food, means no miasma, and losing access in a siege is survivable.
 
+## Large forts
+
+A large fort is one of over 110 dwarves. Food, drink, beds and defence still come
+first; after them, surplus labor goes into quality of life and stronger works. An
+idle dwarf is a wasted one.
+
+- **Water and containers.** A large fort needs a well and hospital water early:
+  dwarves die of thirst in bed with the stores full of drink. Keep empty buckets,
+  barrels and pots spare.
+- **Stone and wood.** Keep digging stone the crafters are allowed to use, and keep
+  a wood and fuel surplus. Large forts starve their own workshops of both.
+- **Metal.** Steel is the principal military metal. Iron is for industry, exports
+  and reinforced walls (and for making the steel).
+- **Reinforced walls** at the places a breach would matter most: the entrance, the
+  outer shell, and against the caverns. Invading diggers can get through ordinary
+  walls, natural or built. A wall can't be reinforced later, only replaced. Make
+  sure the bar used is iron, not steel or anything precious.
+- **Better bedrooms.** Move from bare 1x3 rooms to luxury ones, about 3x3: smoothed,
+  then engraved by a skilled engraver, with a fine bed, chest, cabinet and a statue.
+  Dig a new wing and move dwarves over as rooms are finished; the old rooms serve
+  new migrants.
+- **Train the makers.** Keep dedicated masons, carpenters, engravers and smiths
+  working, so furniture and engravings get finer. Put the best work in bedrooms,
+  the dining hall and temples.
+- **Nobles' suites** (office, bedroom, dining room, tomb) are built ahead of the
+  next promotion, not after the complaint.
+- **Social places.** A tavern with a keeper, a library and temples for the common
+  faiths, each roomy enough to grow. A great dining hall, smoothed and engraved.
+- **Industry.** Beyond rock crafts: iron and steel goods, masterwork arms
+  and armor, clothing for everyone, cut and set gems, prepared meals. Sell the
+  surplus every caravan; goods in a stockpile help nobody.
+- **Health and dignity.** A hospital with water and soap, a well indoors, and
+  coffins or slabs ready before they are needed.
+- Wealth draws bigger attacks: grow the army and defences along with it.
+
 ## Economy
 
 - Economy first. Rock crafts are the first industry: stone is nearly free, and
@@ -131,6 +166,9 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Training weapons are always a bad investment, because of that same attachment.
 - Copper is limited in the military, so as soon as better metals are available,
   work to replace the squads' copper items.
+- A large fort should be moving its squads into steel armor and edges. Secure the
+  flux early, by digging or by asking the liaison for it, and until there is steel
+  use the best metal there is.
 - The first squad is always melee, never crossbows. Marksdwarves are a later,
   second squad.
 - Keep marksdwarves inside a pillbox or tower. In the open they can be used, but
