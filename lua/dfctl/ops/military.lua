@@ -948,6 +948,20 @@ local MAKE_JOB = { [df.item_type.WEAPON] = 'MakeWeapon', [df.item_type.ARMOR] = 
     [df.item_type.HELM] = 'MakeHelm', [df.item_type.SHOES] = 'MakeShoes', [df.item_type.GLOVES] = 'MakeGloves',
     [df.item_type.PANTS] = 'MakePants', [df.item_type.SHIELD] = 'MakeShield' }
 
+-- Steel while the fort has any bar of it to hand, otherwise iron.
+local function forge_metal()
+    for _, b in ipairs(df.global.world.items.other.BAR) do
+        local mi = not (b.flags.forbid or b.flags.trader or b.flags.dump or b.flags.garbage_collect)
+            and dfhack.matinfo.decode(b)
+        if mi and mi:getToken() == 'INORGANIC:STEEL' then return 'INORGANIC:STEEL' end
+    end
+    return 'INORGANIC:IRON'
+end
+
+local USUAL = { [df.item_type.ARMOR] = 'ITEM_ARMOR_BREASTPLATE', [df.item_type.HELM] = 'ITEM_HELM_HELM',
+    [df.item_type.SHOES] = 'ITEM_SHOES_BOOTS', [df.item_type.GLOVES] = 'ITEM_GLOVES_GAUNTLETS',
+    [df.item_type.PANTS] = 'ITEM_PANTS_GREAVES', [df.item_type.SHIELD] = 'ITEM_SHIELD_SHIELD' }
+
 local function gear_plan(only_squad)
     local pool, taken, soldiers = free_gear(), {}, {}
     local missing = require('dfctl.ops.attention')._missing_gear
@@ -980,10 +994,13 @@ local function gear_plan(only_squad)
                                     item = util.utf8(dfhack.items.getDescription(found, 0, true)) }
                             else
                                 row.no_free_item[#row.no_free_item + 1] = slot
-                                if spec.item_subtype >= 0 and MAKE_JOB[spec.item_type] then
-                                    local def = dfhack.items.getSubtypeDef(spec.item_type, spec.item_subtype)
-                                    row.to_make[#row.to_make + 1] = MAKE_JOB[spec.item_type] .. ' item_subtype=' .. def.id
-                                end
+                                local job = MAKE_JOB[spec.item_type]
+                                local class = spec.material_class >= 0 and df.entity_material_category[spec.material_class]
+                                -- a slot open to any piece gets the usual one, unless it asks for leather and the like
+                                local piece = job and spec.item_subtype >= 0
+                                    and dfhack.items.getSubtypeDef(spec.item_type, spec.item_subtype).id
+                                    or spec.mattype < 0 and (not class or class == 'None' or class == 'Armor') and USUAL[spec.item_type]
+                                if job and piece then row.to_make[#row.to_make + 1] = job .. ' item_subtype=' .. piece end
                             end
                         end
                     end
@@ -1021,9 +1038,14 @@ M["military.auto_equip"] = function(args, ctx)
         for _, slot in ipairs(row.no_free_item) do short[slot] = (short[slot] or 0) + 1 end
         for _, job in ipairs(row.to_make) do make[job] = (make[job] or 0) + 1 end
     end
-    local orders = {}
-    for job, n in pairs(make) do orders[#orders + 1] = ('workorder.add job=%s amount_total=%d material=INORGANIC:IRON'):format(job, n) end
-    table.sort(orders)
+    local orders, metal = {}, forge_metal()
+    for job, n in pairs(make) do orders[#orders + 1] = ('workorder.add job=%s amount_total=%d material=%s'):format(job, n, metal) end
+    -- weapons come first: they have the first claim on steel
+    table.sort(orders, function(a, b)
+        local wa, wb = a:find('MakeWeapon', 1, true) ~= nil, b:find('MakeWeapon', 1, true) ~= nil
+        if wa ~= wb then return wa end
+        return a < b
+    end)
     return { assigned = given, failed = failed, still_without = short, suggested_orders = orders }
 end
 

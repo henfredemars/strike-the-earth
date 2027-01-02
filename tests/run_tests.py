@@ -2012,6 +2012,12 @@ def test_military_uniform_and_equip():
     done = call("military.auto_equip", {"squad_id": sid})["data"]
     assert done["assigned"] == len(picks) and not done["failed"], done
     assert call("military.auto_equip", {"squad_id": sid})["data"]["assigned"] == 0
+    # what is still missing is suggested in steel once there is a bar of it
+    before = call("military.auto_equip", {"squad_id": sid})["data"]["suggested_orders"] or []
+    assert all(o.endswith("INORGANIC:IRON") for o in before), before
+    call("test.create_item", {"item": "BAR", "material": "INORGANIC:STEEL"})
+    after = call("military.auto_equip", {"squad_id": sid})["data"]["suggested_orders"] or []
+    assert after and all(o.endswith("INORGANIC:STEEL") for o in after), (before, after)
     steel = call("items.steel")["data"]
     call("test.create_item", {"item": "BOULDER", "material": "INORGANIC:CALCITE"})
     assert call("items.steel")["data"]["flux_boulders"] == steel["flux_boulders"] + 1, steel

@@ -141,6 +141,8 @@ idle dwarf is a wasted one.
   jobs: roughly 7% of the fort, with at least 1.
 - Consider disabling the cooking of tallow and oil until there is plenty of soap.
 - Caravans never sell soap, so it must be made.
+- Soap is not only for the hospital: dwarves who wash with it are happier and
+  healthier. A little goes a long way, so keep some in stock, with a well or other water to wash at.
 - Stone pots save wood when trees are scarce; wooden barrels are faster.
 - When trees run low, ration wood. Beds usually come first.
 - Clothes wear out, so home-made clothing matters by year three. Grow pig tails
