@@ -94,7 +94,7 @@ fair-play rules in `AGENTS.md`. Game mechanics are in `PLAYBOOK.md`.
 - Plump helmets are the backbone of fortress food. Always have some plots
   planting them, all year round.
 - As soon as the fort can spare them, have dedicated planters who take no other
-  jobs: about 7% of the fort.
+  jobs: roughly 7% of the fort, with at least 1.
 - Consider disabling the cooking of tallow and oil until there is plenty of soap.
 - Caravans never sell soap, so it must be made.
 - Stone pots save wood when trees are scarce; wooden barrels are faster.
