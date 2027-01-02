@@ -789,8 +789,10 @@ def attention_lines(before, now):
     if now.get("hospital_short"):
         how = {"water": "water (build.well)", "bucket": "a bucket", "thread": "thread", "cloth": "cloth",
                "soap": "soap"}
+        why = now.get("soap_blockers") or []
         todo.append("the hospital has no " + ", ".join(how[k] for k in now["hospital_short"])
-                    + ": stock it before someone is hurt")
+                    + ": stock it before someone is hurt"
+                    + (". No soap because: " + "; ".join(why) if why else ""))
     if now.get("petitions_pending"):
         def petition(p):
             wants = (p.get("wants") or p.get("kind") or "?").replace("_", " ").lower()

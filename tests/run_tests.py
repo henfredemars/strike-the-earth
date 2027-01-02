@@ -3327,6 +3327,11 @@ def test_attention():
     stored = lua_line("local n=0 for _,i in ipairs(df.global.world.items.other.BAR) do "
                       "local m=dfhack.matinfo.decode(i); if m and m.material.flags.SOAP then n=n+1 end end print(n)")
     assert ("soap" in short()) == (stored == "0"), (stored, short())
+    if stored == "0":   # and why: each missing link is named
+        why = " ".join(call("fort.attention")["data"]["soap_blockers"])
+        assert any(w in why for w in ("no Soap Maker", "no lye", "no tallow", "makings are there")), why
+        call("workorder.add", {"job": "MakeAsh", "amount_total": 1})
+        call("workorder.add", {"job": "CustomReaction", "reaction": "RENDER_FAT", "amount_total": 1})
     call("test.create_item", {"item": "BAR", "material": "CREATURE:DWARF:SOAP"})
     assert "soap" not in short(), short()
     assert call("fort.vitals")["data"]["population"]["residents"] >= 0

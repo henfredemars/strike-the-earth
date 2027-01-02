@@ -401,16 +401,65 @@ local function has_water()
     return false
 end
 
+local function any_item(list, fits)
+    for _, it in ipairs(df.global.world.items.other[list]) do
+        local f = it.flags
+        if not (f.forbid or f.trader or f.removed or f.garbage_collect or f.dump or f.construction
+                or f.in_building) and (not fits or fits(it)) then return true end
+    end
+    return false
+end
+
+local function made_of(id)
+    return function(it)
+        local mat = dfhack.matinfo.decode(it)
+        return mat ~= nil and mat.material.id == id
+    end
+end
+
+local function has_workshop(kind, custom)
+    for _, b in ipairs(df.global.world.buildings.other.WORKSHOP_ANY) do
+        if b:getBuildStage() >= b:getMaxBuildStage() then
+            if custom then
+                local def = b:getCustomType() >= 0 and df.building_def.find(b:getCustomType())
+                if def and def.code == custom then return true end
+            elseif df.workshop_type[b:getSubtype()] == kind then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Why there is no soap: each missing link of the chain, with what to do about it.
+local function soap_blockers()
+    local out = {}
+    if not has_workshop(nil, 'SOAP_MAKER') then out[#out + 1] = "no Soap Maker's Workshop (build.workshop type=Soapmaker)" end
+    if not any_item('LIQUID_MISC', made_of('LYE')) then
+        out[#out + 1] = 'no lye (ash: workorder.add job=MakeAsh at a Wood Furnace, then job=MakeLye at an Ashery'
+            .. (has_workshop('Ashery') and ')' or ', which is not built)')
+    end
+    if not (any_item('GLOB', made_of('TALLOW')) or any_item('LIQUID_MISC', made_of('OIL'))) then
+        out[#out + 1] = 'no tallow or oil ('
+            .. (any_item('GLOB', made_of('FAT'))
+                and 'render the fat: workorder.add job=CustomReaction reaction=RENDER_FAT'
+                or 'butcher an animal, then render its fat at a Kitchen')
+            .. '; stop the kitchen cooking tallow)'
+    end
+    if #out == 0 then
+        for _, o in ipairs(df.global.world.manager_orders.all) do
+            if o.job_type == df.job_type.CustomReaction and o.reaction_name:find('^MAKE_SOAP') then
+                return { 'the makings are there and soap is on order: check that the order is approved and a soap maker is free' }
+            end
+        end
+        out[1] = 'the makings are there but none is ordered (workorder.add job=CustomReaction reaction=MAKE_SOAP_FROM_TALLOW)'
+    end
+    return out
+end
+
 -- What a patient would go without. Things in use still count.
 local function hospital_short()
-    local function any(list, fits)
-        for _, it in ipairs(df.global.world.items.other[list]) do
-            local f = it.flags
-            if not (f.forbid or f.trader or f.removed or f.garbage_collect or f.dump or f.construction
-                    or f.in_building) and (not fits or fits(it)) then return true end
-        end
-        return false
-    end
+    local any = any_item
     local out = {}
     if not has_water() then out[#out + 1] = 'water' end
     if not any('BUCKET') then out[#out + 1] = 'bucket' end
@@ -421,6 +470,11 @@ local function hospital_short()
         return mat and mat.material.flags.SOAP
     end) then out[#out + 1] = 'soap' end
     return out
+end
+
+local function has(list, want)
+    for _, v in ipairs(list) do if v == want then return true end end
+    return false
 end
 
 M["fort.attention"] = function(args, ctx)
@@ -448,6 +502,7 @@ M["fort.attention"] = function(args, ctx)
     end
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
+    local short = hospital and hospital_short() or {}
     return {
         moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = #require('dfctl.ops.secure')._hostiles(), siege = require('dfctl.ops.secure')._siege(ctx),
         wildlife = require('dfctl.ops.secure')._wildlife(), stressed = stressed,
@@ -461,7 +516,7 @@ M["fort.attention"] = function(args, ctx)
         thieves = thieves(), seedless = seedless(), stuck_builds = stuck_builds(), full_refuse = full_refuse(),
         stone = stone(citizens),
         brewing = brewing(), population = members,
-        hospital_short = hospital and hospital_short() or {},
+        hospital_short = short, soap_blockers = has(short, 'soap') and soap_blockers() or nil,
         nobles = require('dfctl.ops.nobles')._demands(), agreements = agreements(), kitchen = kitchen(), diplomat = diplomat(),
     }
 end

@@ -156,6 +156,8 @@ def a_cancellation_stops_once_for_a_while():
 
 
 def a_missing_hospital_store_is_said():
+    why = {"hospital_short": ["soap"], "soap_blockers": ["no lye", "no tallow or oil"]}
+    assert "No soap because: no lye; no tallow or oil" in turn.attention_lines({}, why)[0][0]
     todo, _ = turn.attention_lines({}, {"hospital_short": ["water", "soap"]})
     assert any("no water (build.well), soap" in x for x in todo), todo
 
