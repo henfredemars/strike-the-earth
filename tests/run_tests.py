@@ -2054,6 +2054,16 @@ def test_composite_and_loud_validation():
     assert cl_alert["removed_alert_ids"] >= 1, cl_alert
     al2 = call("core.announcements", {"limit": 50, "reports_limit": 50})["data"]
     assert al2["alert_total"] == 0, al2
+    # Notices age out by game days: a fresh one stays, a past one goes with its alert.
+    call("test.announce", {"text": "AGE-CLEAR-TEST"})
+    kept = call("core.clear_announcements", {"older_than_days": 84, "dry_run": True,
+                                             "verbose": True})["data"]
+    assert not any("AGE-CLEAR-TEST" in c["text"] for c in kept["cleared"]), kept
+    call("core.pulse", {"ticks": 100, "seconds": 5, "bail_on_notice": False})
+    pulse_over()
+    gone = call("core.clear_announcements", {"older_than_days": 0})["data"]
+    assert gone["removed"] >= 2 and gone["removed_alert_ids"] >= 1, gone
+    assert call("core.announcements", {"limit": 50})["data"]["alert_total"] == 0, gone
     # Exact item type filtering; unknown types fail loudly instead of substring matching.
     pl = call("items.list", {"type": "PLANT", "limit": 100})["data"]
     assert all(i["type"] == "PLANT" for i in pl["items"]), pl["items"][:3]

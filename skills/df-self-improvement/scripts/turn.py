@@ -44,6 +44,7 @@ LOW_FOOD = 10
 # Notices that do not stop the clock. Everything else does, at once. dfctl's own
 # default skips every "cancels ..." notice, which would hide "Interrupted by Goblin",
 # so list only routine reasons here. If unsure about one, leave it out.
+OLD_NOTICE_DAYS = 84
 ROUTINE = ["has been completed", "has been slaughtered",   # butchering is on purpose
            "has been appointed to the position", "has become a ",
            ": Dismayed", ": Seeking Infant",           # passing moments, not a job that needs help
@@ -385,6 +386,10 @@ class Turn:
         done = [i for (i, _), text in notices.items() if any(r in text for r in ROUTINE)]
         if done:
             self.op("core.clear_announcements", {"ids": done})
+
+    def retire_old(self):
+        """Take down notices over a season old, which otherwise pile up on screen."""
+        self.op("core.clear_announcements", {"older_than_days": OLD_NOTICE_DAYS})
 
     # ---- saved drawings ----
     def advance_plans(self):
@@ -1198,6 +1203,7 @@ def main():
         report(before, seen, after, notices, turn.ticks, turn.idle_share(), turn.trade_line(),
                (noticed, turn.attention()), stale_goal(note))
         turn.clear_routine(notices)
+        turn.retire_old()
         if checkpoint_due(root, ns.profile, after["date"], time.time()):
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")

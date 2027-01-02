@@ -114,7 +114,8 @@ clock once; for two weeks its repeats are only listed, so fix the cause now. Res
 that still make sense; a `FAIL` skips only itself and what depends on it.
 `WAIT ... still unfinished` is not an error: read the job lines under it. Finish or
 remove what's under `UNFINISHED`. If something surprised you, find out why. Clear
-notices you have dealt with, by id, with `core.clear_announcements`.
+notices you have dealt with, by id, with `core.clear_announcements`; `turn.py`
+retires those over a season old by itself.
 
 Size turns to your confidence: bigger when things are calm and predictable, smaller
 when they aren't. In an emergency, or when raising a bridge or opening a cavern, use

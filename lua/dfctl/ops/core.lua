@@ -621,8 +621,32 @@ M["core.clear_announcements"] = function(args, ctx)
     local verbose = util.bool(args.verbose, false)
     if verbose == nil then return nil, 'verbose must be boolean' end
     if dry == nil then return nil, 'dry_run must be boolean' end
-    if not want_all and #ids == 0 and (not text or text == '') then
-        return nil, 'specify ids=[...], text="substring", or all=true'
+    local days
+    if args.older_than_days ~= nil then
+        local de
+        days, de = util.integer(args.older_than_days, 'older_than_days', { min = 0 })
+        if not days then return nil, de end
+    end
+    if not want_all and not days and #ids == 0 and (not text or text == '') then
+        return nil, 'specify ids=[...], text="substring", older_than_days=N, or all=true'
+    end
+    -- a day is 1200 ticks, a year 336 days
+    local function old(a)
+        return (df.global.cur_year - a.year) * 403200 + df.global.cur_year_tick - a.time > days * 1200
+    end
+    -- an alert can outlive the report it points to
+    local function old_id(id)
+        if not days then return false end
+        local r = df.report.find(id)
+        return not r or old(r)
+    end
+    -- combat, sparring and hunting alerts hold a unit instead: its latest report dates it
+    local function old_unit(alert, j)
+        if not days then return false end
+        local unit = df.unit.find(alert.report_unid[j])
+        if not unit then return true end
+        local log = unit.reports.log[alert.report_unit_announcement_category[j]]
+        return #log == 0 or old_id(log[#log - 1])
     end
     if want_all and (#ids > 0 or (text and text ~= '')) then
         ctx.warn('all=true ignores ids/text and clears every announcement, report, and alert entry')
@@ -633,6 +657,7 @@ M["core.clear_announcements"] = function(args, ctx)
         if not a then return false end
         if want_all then return true end
         if a.id and id_set[a.id] then return true end
+        if days and old(a) then return true end
         if text and #text > 0 then
             local t = a.text and util.utf8(tostring(a.text)):lower() or ''
             if t:find(text, 1, true) then return true end
@@ -661,7 +686,11 @@ M["core.clear_announcements"] = function(args, ctx)
     -- supplied explicitly even if their report has already left the buffer.
     local function alert_id_matches(id)
         if id == nil then return false end
-        return want_all or id_set[id] == true or matched_ids[id] == true
+        return want_all or id_set[id] == true or matched_ids[id] == true or old_id(id)
+    end
+    local function unit_entry_matches(a, j)
+        local id = a.report_unid[j]
+        return want_all or id_set[id] == true or matched_ids[id] == true or old_unit(a, j)
     end
     local function count_alert_matches()
         local n = 0
@@ -672,7 +701,7 @@ M["core.clear_announcements"] = function(args, ctx)
                     if alert_id_matches(a.announcement_id[j]) then n = n + 1 end
                 end
                 for j = 0, #a.report_unid - 1 do
-                    if alert_id_matches(a.report_unid[j]) then n = n + 1 end
+                    if unit_entry_matches(a, j) then n = n + 1 end
                 end
             end
         end
@@ -751,7 +780,7 @@ M["core.clear_announcements"] = function(args, ctx)
                 end
             end
             for j = #a.report_unid - 1, 0, -1 do
-                if alert_id_matches(a.report_unid[j]) then
+                if unit_entry_matches(a, j) then
                     a.report_unid:erase(j)
                     if j < #a.report_unit_announcement_category then
                         a.report_unit_announcement_category:erase(j)
@@ -895,7 +924,7 @@ M._meta = {
     ["core.pulse_state"] = { read = true, description = "Current/last pulse state" },
     ["core.save"] = { read = false, description = "Request a DFHack quicksave, then auto-pause after the save window" },
     ["core.announcements"] = { read = true, description = "Player-visible notices: recent announcements plus the report log (which can retain older UI entries), with ids/sources/repeat counts; clear addressed items with core.clear_announcements", params = { "limit", "reports_limit" } },
-    ["core.clear_announcements"] = { read = false, description = "Clear addressed notices from BOTH announcements and reports by ids, text substring, or all=true (all=true clears both buffers completely; warns when combined with ids/text; dry_run supported; reports counts per source)", params = { "verbose=false", "ids", "id", "text", "all", "dry_run" } },
+    ["core.clear_announcements"] = { read = false, description = "Clear addressed notices from BOTH announcements and reports by ids, text substring, older_than_days=N (game days), or all=true (all=true clears both buffers completely; warns when combined with ids/text; dry_run supported; reports counts per source)", params = { "verbose=false", "ids", "id", "text", "older_than_days", "all", "dry_run" } },
 }
 
 return M
