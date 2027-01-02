@@ -568,6 +568,10 @@ bin/dfctl world.depot_access                           # want wagons: true
 # a lowered bridge does not block wagons (it can even be their way across); a raised one can
 ```
 
+**Wild animals are not a siege.** Agitated animals are listed apart, with how near
+they are. Keep work away from them and post a squad if they come close; don't raise
+bridges and shut your own dwarves out.
+
 **Under attack.** The turn report shows UNDER ATTACK: enemies, which can reach a
 lever, whether each bridge is UP or DOWN, the alert and the squads.
 

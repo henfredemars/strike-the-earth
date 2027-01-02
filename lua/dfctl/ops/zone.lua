@@ -665,6 +665,15 @@ M["burrow.assign_unit"] = function(args, ctx)
     if not u then return nil, 'no unit with id ' .. uid end
     local enable = util.bool(args.enabled, true)
     if enable == nil then return nil, 'enabled must be boolean' end
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return nil, ce end
+    local st = df.global.plotinfo.alerts.list[1]
+    for i = 0, (st and #st.burrows or 0) - 1 do
+        if enable and not confirm and st.burrows[i] == b.id then
+            return nil, '"' .. name .. '" is the civilian-alert burrow: burrow.civalert active=true already sends civilians there. '
+                .. 'Assigned dwarves stay confined after the alert ends. confirm=true if you mean it'
+        end
+    end
     dfhack.burrows.setAssignedUnit(b, u, enable)
     local assigned = dfhack.burrows.isAssignedUnit(b, u)
     if enable and assigned then
@@ -1208,7 +1217,7 @@ M._meta = {
     ["zone.remove"] = { read = false, description = "Remove a civzone by id", params = { "id" } },
     ["burrow.create"] = { read = false, description = "Create a named burrow", params = { "name" } },
     ["burrow.add_rect"] = { read = false, description = "Add/remove a rectangle of tiles to/from a burrow", params = { "name", "x1", "y1", "z1", "x2", "y2", "z2", "add" } },
-    ["burrow.assign_unit"] = { read = false, description = "Assign/unassign a citizen to a burrow", params = { "name", "unit_id", "enabled" } },
+    ["burrow.assign_unit"] = { read = false, description = "Assign/unassign a citizen to a burrow (confines them to it; not for the civilian alert burrow)", params = { "name", "unit_id", "enabled", "confirm=false" } },
     ["burrow.list"] = { read = true, description = "List burrows with assigned citizens and block count" },
     ["burrow.remove"] = { read = false, description = "Remove a named burrow, clearing its unit assignments, tiles and civilian-alert registration", params = { "name" } },
     ["burrow.civalert"] = { read = false, description = "Configure civilian alert: add/remove a burrow (name, enabled) and activate/clear alarm (active)", params = { "name", "enabled", "active", "confirm=false (end it with enemies in sight)" } },

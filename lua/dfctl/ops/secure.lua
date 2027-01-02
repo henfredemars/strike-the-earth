@@ -195,13 +195,42 @@ M["fort.design_secure"] = function(args, ctx)
     }
 end
 
--- Every visible enemy the game counts as dangerous.
-function M._hostiles()
+-- A wild animal that turned on the fort is a danger to whoever is near it, not a siege.
+local function wild(u)
+    return dfhack.units.isWildlife(u) and not dfhack.units.isInvader(u) and not dfhack.units.isGreatDanger(u)
+end
+
+local function dangers(animals)
     local out = {}
     for _, u in ipairs(df.global.world.units.active) do
         if dfhack.units.isAlive(u) and dfhack.units.isDanger(u) and not u.flags1.caged
-            and not u.flags1.hidden_in_ambush and dfhack.units.isVisible(u) then
+            and not u.flags1.hidden_in_ambush and dfhack.units.isVisible(u) and wild(u) == animals then
             out[#out + 1] = u
+        end
+    end
+    return out
+end
+
+-- Visible attackers: invaders and monsters.
+function M._hostiles() return dangers(false) end
+
+-- Dangerous wild animals, by kind, with how close the nearest is to a citizen.
+function M._wildlife()
+    local kinds, out = {}, {}
+    local citizens = dfhack.units.getCitizens()
+    for _, u in ipairs(dangers(true)) do
+        local name = util.utf8(dfhack.units.getReadableName(u))
+        local row = kinds[name]
+        if not row then
+            row = { name = name, count = 0, flies = df.creature_raw.find(u.race).caste[u.caste].flags.FLIER or nil }
+            kinds[name], out[#out + 1] = row, row
+        end
+        row.count = row.count + 1
+        local x, y, z = dfhack.units.getPosition(u)
+        for _, c in ipairs(citizens) do
+            local cx, cy, cz = dfhack.units.getPosition(c)
+            local d = math.max(math.abs(x - cx), math.abs(y - cy), math.abs(z - cz))
+            if not row.tiles or d < row.tiles then row.tiles, row.x, row.y, row.z = d, x, y, z end
         end
     end
     return out

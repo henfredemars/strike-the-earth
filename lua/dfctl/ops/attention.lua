@@ -208,17 +208,6 @@ local function brewing()
 end
 
 -- Dangerous creatures the player can see on the map and that are loose.
-local function hostiles()
-    local n = 0
-    for _, u in ipairs(df.global.world.units.active) do
-        if dfhack.units.isAlive(u) and dfhack.units.isDanger(u) and not u.flags1.caged
-            and not u.flags1.hidden_in_ambush and dfhack.units.isVisible(u) then
-            n = n + 1
-        end
-    end
-    return n
-end
-
 -- Visible loose creatures that steal: their raws say they take items, food or drink.
 local function thieves()
     local out = {}
@@ -428,7 +417,8 @@ M["fort.attention"] = function(args, ctx)
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
-        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = hostiles(), siege = require('dfctl.ops.secure')._siege(ctx), stressed = stressed,
+        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = #require('dfctl.ops.secure')._hostiles(), siege = require('dfctl.ops.secure')._siege(ctx),
+        wildlife = require('dfctl.ops.secure')._wildlife(), stressed = stressed,
         petitions_pending = #pending, petitions = require('dfctl.ops.petitions')._pending(),
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         unpastured_grazers = unpastured(), zones_off = zones_off(),

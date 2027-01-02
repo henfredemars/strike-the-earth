@@ -756,6 +756,10 @@ def attention_lines(before, now):
         todo.append(f"{who} at {m.get('workshop') or 'a workshop'} (building {m['building_id']})"
                     + (f", waiting for: {wants}. Supply it now or they will die or go mad" if wants
                        else ", gathering materials"))
+    for w in now.get("wildlife") or []:
+        todo.append(f"wild, not a siege: {w['count']} x {w['name']}{' (flies)' if w.get('flies') else ''}, the nearest "
+                    f"{w.get('tiles', '?')} tiles from a dwarf at {w.get('x')},{w.get('y')},{w.get('z')}. Don't seal the fort for "
+                    "animals: keep work away, and post a squad only if they come close")
     hurt = now.get("wounded") or []
     if hurt:
         def state(u):
@@ -907,6 +911,8 @@ def worsened(v0, v, a0, a):
     """Something a long turn should stop for that no notice need announce."""
     if a.get("hostiles", 0) > a0.get("hostiles", 0):
         return "a hostile creature came into sight"
+    if sum(w["count"] for w in a.get("wildlife") or []) > sum(w["count"] for w in a0.get("wildlife") or []):
+        return "a dangerous wild animal came into sight"
     if {u["id"] for u in a.get("wounded") or []} - {u["id"] for u in a0.get("wounded") or []}:
         return "someone was wounded"
     if a.get("petitions_pending", 0) > a0.get("petitions_pending", 0):

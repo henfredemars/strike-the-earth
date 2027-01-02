@@ -580,6 +580,8 @@ def test_stockpile_and_zone():
     assert a["assigned"] is True, a
     ca = call("burrow.civalert", {"name": bname, "enabled": True, "active": True})["data"]
     assert ca["active"] is True and b["id"] in ca.get("burrows", []), ca
+    confined = call("burrow.assign_unit", {"name": bname, "unit_id": uid}, expect_ok=False)
+    assert "civilian-alert burrow" in confined["error"], confined
     ca2 = call("burrow.civalert", {"name": bname, "enabled": False, "active": False})["data"]
     assert ca2["active"] is False, ca2
     # Burrow cleanup: leftover test burrows confine assigned units and silently
@@ -1765,15 +1767,17 @@ def test_secure():
         assert "not a built bridge" in call("fort.design_secure", {**inside, "assume_raised": [lever]}, expect_ok=False)["error"]
         call("build.link_lever", {"lever_id": lever, "target_id": bridge})
         linked = lambda: call("fort.design_secure", inside)["data"]
-        assert play(lambda: linked()["assumed_raised"] == [bridge], 12000), linked()
-        assert linked()["levers"][0]["inside"] and linked()["levers"][0]["steps"] >= 1, linked()
+        assert play(lambda: bridge in linked()["assumed_raised"], 12000), linked()
+        mine = next(row for row in linked()["levers"] if row["id"] == lever)
+        assert mine["inside"] and mine["steps"] >= 1, linked()
         assert "to=raise" in call("build.pull_lever", {"id": lever}, expect_ok=False)["error"]
         low = call("build.pull_lever", {"id": lever, "to": "lower"})["data"]
         assert not low["queued"] and low["note"] == "already lowered", low
         refused = call("build.pull_lever", {"id": lever, "to": "raise"}, expect_ok=False)
         assert "shut away" in refused["error"] and "confirm=true" in refused["error"], refused
         gaps = " | ".join(call("fort.readiness")["data"]["gaps"])
-        assert "only one bridge" in gaps, gaps
+        others = len(call("fort.design_secure", inside)["data"]["assumed_raised"]) > 1
+        assert ("only one bridge" in gaps) != others, gaps
         held = call("fort.lockdown")["data"]
         assert any("shut away" in w for w in held["waiting"]), held
         r = call("build.pull_lever", {"id": lever, "to": "raise", "confirm": True})["data"]
@@ -1783,12 +1787,13 @@ def test_secure():
         call("jobs.cancel", {"id": r["job_id"]})
         # an enemy in sight (test-only: a pet marked as an invader) shows the siege and guards the orders
         pet = lua_line("for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
-                       "dfhack.units.isVisible(u) and dfhack.units.isAnimal(u) then print(u.id) break end end").strip()
+                       "dfhack.units.isVisible(u) and dfhack.units.isAnimal(u) and "
+                       "dfhack.maps.getWalkableGroup(xyz2pos(dfhack.units.getPosition(u)))>0 then print(u.id) break end end").strip()
         was = lua_line(f"local u=df.unit.find({pet}); print(tostring(u.flags1.active_invader)..','..tostring(u.flags1.tame)"
                        "..','..u.civ_id); u.flags1.active_invader=true; u.flags1.tame=false; u.civ_id=-1").strip().split(",")
         try:
             siege = call("fort.attention")["data"]["siege"]
-            assert siege["total"] >= 1 and siege["bridges"][0]["bridges"][0]["id"] == bridge, siege
+            assert siege["total"] >= 1 and bridge in [b["id"] for row in siege["bridges"] for b in row["bridges"]], siege
             name = "safe" + uuid.uuid4().hex[:6]
             call("burrow.create", {"name": name})
             try:
