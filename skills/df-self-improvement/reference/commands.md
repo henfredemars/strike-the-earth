@@ -556,8 +556,10 @@ pick the religion with the most followers (10 are needed).
 bin/dfctl build.bridge x=X y=Y z=Z width=3 height=1 direction=up
 bin/dfctl build.trap type=Lever x=X y=Y z=Z name="Entry Bridge Lever"
 bin/dfctl build.link_lever lever_id=LEVER target_id=BRIDGE    # both built, 2 mechanisms spare; a dwarf does it
-bin/dfctl build.pull_lever id=LEVER                       # a dwarf must walk there; refused if it would catch someone
-bin/dfctl fort.secure x=X y=Y z=Z                         # from beside the stairs: can anything walk in?
+bin/dfctl build.pull_lever id=LEVER to=raise              # or to=lower; nothing is pulled if already so
+bin/dfctl fort.lockdown x=X y=Y z=Z                       # under attack: alert, raise bridges, post squads
+bin/dfctl fort.readiness                                  # gaps in the defences
+bin/dfctl fort.design_secure x=X y=Y z=Z                  # IF bridges were up, could anything walk in?
 bin/dfctl build.lock_door id=DOOR locked=true            # instant
 bin/dfctl build.screw_pump x=X y=Y z=Z from=north        # read troubleshooting.md "Flooding" first
 bin/dfctl build.pump id=PUMP manual=true                 # plan where the water goes; false stops
@@ -566,11 +568,23 @@ bin/dfctl world.depot_access                           # want wagons: true
 # a lowered bridge does not block wagons (it can even be their way across); a raised one can
 ```
 
+**Under attack.** The turn report shows UNDER ATTACK: enemies, which can reach a
+lever, whether each bridge is UP or DOWN, the alert and the squads.
+
+1. `fort.lockdown x=X y=Y z=Z`, the post being inside, behind the bridge.
+2. `wait days=0.5`, then repeat it until every bridge is UP. A lever that would catch
+   or shut out a dwarf waits; `confirm=true` seals anyway and leaves them outside.
+3. Keep the alert on and ill-equipped soldiers behind the bridge until no enemy is in
+   sight. Flyers ignore bridges: post soldiers where they would come down.
+4. Afterwards: `build.pull_lever id=L to=lower`, end the alert, treat the wounded,
+   bury the dead, and run `fort.readiness`.
+
 **Bridges kill.** `build.pull_lever` refuses to raise one while a dwarf is on or
 beside it, or would be shut away from the lever; move them, or add `confirm=true`.
 
-**Check the seal** with `fort.secure`, giving a tile inside (beside the stairs). It
-treats every lever-linked bridge as raised (`raised=[ids]` picks others, `[]` none),
+**Check the design** with `fort.design_secure`, giving a tile inside (beside the stairs).
+It does not say the fort is sealed now: `bridges_now` shows which bridges are up. It
+treats every lever-linked bridge as raised (`assume_raised=[ids]` picks others, `[]` none),
 shows the `way_in` as the points where it turns, and says which levers are `inside`
 and how many `steps` away. It only knows walking over seen tiles: flyers, climbers,
 swimmers and door breakers can still get in.

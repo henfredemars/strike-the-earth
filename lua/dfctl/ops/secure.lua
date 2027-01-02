@@ -130,7 +130,7 @@ end
 
 local function lever_tile(b) return { x = b.centerx, y = b.centery, z = b.z } end
 
-M["fort.secure"] = function(args, ctx)
+M["fort.design_secure"] = function(args, ctx)
     local okf, errf = util.require_fort()
     if not okf then return nil, errf end
     local pos, e = util.pos(args); if not pos then return nil, e end
@@ -139,13 +139,13 @@ M["fort.secure"] = function(args, ctx)
         return nil, 'x,y,z must be a seen tile a dwarf can stand on, inside the fort (e.g. beside the stairs)'
     end
     local raised, ids = {}, {}
-    if args.raised ~= nil then
-        local list = args.raised
+    if args.assume_raised ~= nil then
+        local list = args.assume_raised
         if type(list) ~= 'table' then list = { list } end
         for _, v in ipairs(list) do
             local b = df.building.find(tonumber(v) or -1)
             if not b or b:getType() ~= df.building_type.Bridge or not built(b) then
-                return nil, 'raised: ' .. tostring(v) .. ' is not a built bridge'
+                return nil, 'assume_raised: ' .. tostring(v) .. ' is not a built bridge'
             end
             raised[#raised + 1], ids[#ids + 1] = b, b.id
         end
@@ -185,18 +185,276 @@ M["fort.secure"] = function(args, ctx)
         if not breach and (x == 0 or y == 0 or x == size_x - 1 or y == size_y - 1) then breach = node end
         return breach ~= nil and left == 0
     end)
+    local now = {}
+    for _, b in ipairs(raised) do
+        now[#now + 1] = { id = b.id, raised_now = b.gate_flags.raised }
+    end
     return {
-        secure = breach == nil, raised = ids, way_in = breach and corners(breach) or nil, levers = rows,
-        note = 'walking only, over seen tiles: flyers, climbers, swimmers and door breakers are not considered',
+        secure_if_raised = breach == nil, assumed_raised = ids, bridges_now = now, way_in = breach and corners(breach) or nil, levers = rows,
+        note = 'judges the design, not the present: see bridges_now. Walking only, over seen tiles: flyers, climbers, swimmers and door breakers are not considered',
     }
+end
+
+-- Every visible enemy the game counts as dangerous.
+function M._hostiles()
+    local out = {}
+    for _, u in ipairs(df.global.world.units.active) do
+        if dfhack.units.isAlive(u) and dfhack.units.isDanger(u) and not u.flags1.caged
+            and not u.flags1.hidden_in_ambush and dfhack.units.isVisible(u) then
+            out[#out + 1] = u
+        end
+    end
+    return out
+end
+
+local function group_of(x, y, z) return dfhack.maps.getWalkableGroup(xyz2pos(x, y, z)) end
+
+-- Can a visible enemy walk to this tile as the map stands?
+function M._enemy_reaches(pos)
+    local group = group_of(pos.x, pos.y, pos.z)
+    if group == 0 then return false end
+    for _, u in ipairs(M._hostiles()) do
+        if group_of(dfhack.units.getPosition(u)) == group then return true end
+    end
+    return false
+end
+
+local function queued_pulls(lever)
+    local n = 0
+    for _, j in ipairs(lever.jobs) do
+        if j.job_type == df.job_type.PullLever then n = n + 1 end
+    end
+    return n
+end
+
+-- Each bridge a lever works: up now, and up once moving and queued pulls are done.
+function M._bridge_states(lever)
+    local out = {}
+    for _, b in ipairs(bridges_of(lever)) do
+        local f, pulls = b.gate_flags, 0
+        for _, l in ipairs(levers()) do
+            for _, other in ipairs(bridges_of(l)) do
+                if other.id == b.id then pulls = pulls + queued_pulls(l) end
+            end
+        end
+        local up = (f.raised or f.raising) and not f.lowering
+        if pulls % 2 == 1 then up = not up end
+        out[#out + 1] = { id = b.id, raised_now = f.raised, will_be_raised = up }
+    end
+    return out
+end
+
+-- The burrows of the civilian alert, and whether a tile is in one of them.
+local function alert_burrows()
+    local out = {}
+    local st = df.global.plotinfo.alerts.list[1]
+    if st then
+        for i = 0, #st.burrows - 1 do out[#out + 1] = df.burrow.find(st.burrows[i]) end
+    end
+    return out
+end
+
+local function in_alert_burrow(pos)
+    for _, b in ipairs(alert_burrows()) do
+        if dfhack.burrows.isAssignedTile(b, xyz2pos(pos.x, pos.y, pos.z)) then return true end
+    end
+    return false
+end
+
+local function bridge_levers()
+    local out = {}
+    for _, l in ipairs(levers()) do
+        if #bridges_of(l) > 0 then out[#out + 1] = l end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+
+local function lever_name(l) return l.name ~= '' and util.utf8(l.name) or nil end
+
+local function squad_rows(ctx)
+    local r = require('dfctl.ops.military')['military.squads']({}, ctx)
+    local out = {}
+    for _, s in ipairs(r and r.squads or {}) do
+        out[#out + 1] = { id = s.id, members = #s.members, order = s.order and s.order.type or nil }
+    end
+    return out
+end
+
+-- What the player needs to see while enemies are on the map.
+function M._siege(ctx)
+    local enemies = M._hostiles()
+    if #enemies == 0 then return nil end
+    local bridges, groups = {}, {}
+    for _, l in ipairs(bridge_levers()) do
+        local p = lever_tile(l)
+        local g = group_of(p.x, p.y, p.z)
+        if g > 0 then groups[g] = true end
+        bridges[#bridges + 1] = { lever = l.id, name = lever_name(l), bridges = M._bridge_states(l) }
+    end
+    local rows, inside, fliers = {}, 0, 0
+    for _, u in ipairs(enemies) do
+        local x, y, z = dfhack.units.getPosition(u)
+        local reaches = groups[group_of(x, y, z)] or false
+        local flies = df.creature_raw.find(u.race).caste[u.caste].flags.FLIER
+        if reaches then inside = inside + 1 end
+        if flies then fliers = fliers + 1 end
+        rows[#rows + 1] = { id = u.id, name = util.utf8(dfhack.units.getReadableName(u)), x = x, y = y, z = z,
+            reaches_lever = reaches, flies = flies or nil }
+    end
+    table.sort(rows, function(a, b)
+        if a.reaches_lever ~= b.reaches_lever then return a.reaches_lever end
+        return a.id > b.id
+    end)
+    while #rows > 8 do rows[#rows] = nil end
+    local civ = reqscript('gui/civ-alert')
+    return { total = #enemies, reach_lever = inside, fliers = fliers, nearest_rows = rows, bridges = bridges,
+        alert = { active = civ.can_clear_alarm() and true or false, burrows = #alert_burrows() },
+        squads = squad_rows(ctx) }
+end
+
+M["fort.lockdown"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return nil, ce end
+    local post
+    if args.x ~= nil or args.y ~= nil or args.z ~= nil then
+        local e
+        post, e = util.pos(args); if not post then return nil, e end
+    end
+    local out = { bridges = {}, squads = {}, waiting = {}, problems = {} }
+    local function problem(text)
+        out.problems[#out.problems + 1] = text
+        ctx.warn(text)
+    end
+    local alert, ae = require('dfctl.ops.zone')['burrow.civalert']({ active = true }, ctx)
+    out.alert = alert ~= nil and alert.active
+    if not alert then problem('civilian alert not sounded: ' .. ae) end
+    local pull = require('dfctl.ops.build')['build.pull_lever']
+    local found = bridge_levers()
+    if #found == 0 then problem('no lever is linked to a bridge: nothing can be raised') end
+    for _, l in ipairs(found) do
+        if alert and not in_alert_burrow(lever_tile(l)) then
+            problem(('lever %d is outside the alert burrow: nobody sheltering there may pull it'):format(l.id))
+        end
+        local r, e = pull({ id = l.id, to = 'raise', now = true, confirm = confirm }, ctx)
+        if r then
+            out.bridges[#out.bridges + 1] = { lever = l.id, bridges = r.bridges, queued = r.queued }
+        elseif e:find('catch dwarves', 1, true) then
+            out.waiting[#out.waiting + 1] = ('lever %d not pulled: %s'):format(l.id, e)
+        else
+            problem(('lever %d: %s'):format(l.id, e))
+        end
+    end
+    if post then
+        local station = require('dfctl.ops.military')['military.station']
+        for _, s in ipairs(squad_rows(ctx)) do
+            if s.members > 0 then
+                local r, e = station({ squad_id = s.id, x = post.x, y = post.y, z = post.z }, ctx)
+                if r then out.squads[#out.squads + 1] = s.id else problem(('squad %d not stationed: %s'):format(s.id, e)) end
+            end
+        end
+    end
+    return out
+end
+
+-- Can a flyer get from open sky to this tile with these tiles shut?
+local function air_way(start, shut)
+    local S = df.tiletype_shape
+    local function open(x, y, z)
+        local s = shape_at(x, y, z)
+        return s ~= nil and s ~= S.WALL and s ~= S.FORTIFICATION
+    end
+    local queue, seen, head = { start }, { [key(start.x, start.y, start.z)] = true }, 1
+    while queue[head] and head <= LIMIT do
+        local n = queue[head]
+        head = head + 1
+        local d = dfhack.maps.getTileFlags(n.x, n.y, n.z)
+        if d and d.outside then return n end
+        for _, o in ipairs({ { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } }) do
+            local x, y, z = n.x + o[1], n.y + o[2], n.z + o[3]
+            local k = key(x, y, z)
+            if not seen[k] and not shut[k] and x >= 0 and y >= 0 and z >= 0
+                    and dfhack.maps.isTileVisible(x, y, z) and open(x, y, z) then
+                local pass = true
+                if o[3] ~= 0 then   -- between levels there must be no floor in the way
+                    local high = shape_at(x, y, math.max(z, n.z))
+                    pass = high == S.EMPTY or high == S.RAMP_TOP or high == S.STAIR_DOWN or high == S.STAIR_UPDOWN
+                end
+                if pass then
+                    seen[k] = true
+                    queue[#queue + 1] = { x = x, y = y, z = z }
+                end
+            end
+        end
+    end
+end
+
+M["fort.readiness"] = function(args, ctx)
+    local okf, errf = util.require_fort()
+    if not okf then return nil, errf end
+    local gaps = {}
+    local function gap(text) gaps[#gaps + 1] = text end
+    local found, all, had = bridge_levers(), {}, {}
+    for _, l in ipairs(found) do
+        for _, b in ipairs(bridges_of(l)) do
+            if not had[b.id] and built(b) then had[b.id] = true; all[#all + 1] = b end
+        end
+    end
+    if #all == 0 then gap('no lever-linked bridge: the fort cannot be sealed')
+    elseif #all == 1 then gap('only one bridge: a second one makes an airlock and a spare') end
+    local pop, soldiers, bare = 0, 0, 0
+    local missing = require('dfctl.ops.attention')._missing_gear
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        if not dfhack.units.isResident(u) then pop = pop + 1 end
+        if u.military.squad_id >= 0 then
+            soldiers = soldiers + 1
+            if missing(u) then bare = bare + 1 end
+        end
+    end
+    if soldiers * 5 < pop then gap(('%d soldiers for %d dwarves: aim for about 1 in 5'):format(soldiers, pop)) end
+    if bare > 0 then gap(('%d soldier(s) lack weapon or armour'):format(bare)) end
+    local small, big
+    for _, s in ipairs(squad_rows(ctx)) do
+        if s.members == 1 then small = s.id end
+        if s.members >= 4 then big = s.id end
+    end
+    if small and big then gap(('squad %d has one member while squad %d is large: even them out'):format(small, big)) end
+    if #alert_burrows() == 0 then gap('no civilian alert burrow (burrow.civalert)') end
+    for _, l in ipairs(found) do
+        if #alert_burrows() > 0 and not in_alert_burrow(lever_tile(l)) then
+            gap(('lever %d is outside the alert burrow'):format(l.id))
+        end
+    end
+    if #all > 0 then
+        local start, shut = lever_tile(found[1]), raised_tiles(all)
+        local size_x, size_y = dfhack.maps.getTileSize()
+        local walk
+        flood(start, shut, function(x, y, _, _, node)
+            if x == 0 or y == 0 or x == size_x - 1 or y == size_y - 1 then walk = node end
+            return walk ~= nil
+        end)
+        if walk then
+            local way = corners(walk)
+            gap(('with every bridge up, enemies can still walk to lever %d (fort.design_secure; way in ends %s)'):format(
+                found[1].id, way[#way]))
+        end
+        local sky = air_way(start, shut)
+        if sky then
+            gap(('with every bridge up, flyers can still get to lever %d from open sky at %d,%d,%d: roof it'):format(
+                found[1].id, sky.x, sky.y, sky.z))
+        end
+    end
+    return { gaps = gaps }
 end
 
 -- What pulling this lever to raise its bridges would do to the fort's own dwarves.
 -- Returns nil when it raises nothing.
 function M._pull(lever)
     local raising = {}
-    for _, b in ipairs(bridges_of(lever)) do
-        if not b.gate_flags.raised then raising[#raising + 1] = b end
+    for _, s in ipairs(M._bridge_states(lever)) do
+        if not s.will_be_raised then raising[#raising + 1] = df.building.find(s.id) end
     end
     local start = lever_tile(lever)
     local group = dfhack.maps.getWalkableGroup(xyz2pos(start.x, start.y, start.z))
@@ -230,7 +488,9 @@ function M._pull(lever)
 end
 
 M._meta = {
-    ["fort.secure"] = { read = true, description = "With bridges raised, can anything walk from the map edge to x,y,z (a tile inside the fort)? Shows the way in, and whether each lever is inside and how far. raised= bridge ids (default: every lever-linked bridge)", params = { "x", "y", "z", "raised=[ids]" } },
+    ["fort.lockdown"] = { read = false, description = "Under attack: sound the civilian alert, raise every lever-linked bridge, and (with x,y,z) station every squad there. Safe to repeat. A lever that would catch a dwarf is left in waiting: let time pass and repeat, or confirm=true", params = { "x", "y", "z", "confirm=false" } },
+    ["fort.readiness"] = { read = true, description = "Gaps in the fort's defences: bridges, soldiers, gear, alert burrow, ways in on foot or by air with the bridges up" },
+    ["fort.design_secure"] = { read = true, description = "Tests the DESIGN of the defences, not whether the fort is sealed now: IF the bridges were raised, could anything walk from the map edge to x,y,z (a tile inside)? bridges_now says which are actually up. Shows the way in, and whether each lever is inside and how far. assume_raised= bridge ids (default: every lever-linked bridge)", params = { "x", "y", "z", "assume_raised=[ids]" } },
 }
 
 return M

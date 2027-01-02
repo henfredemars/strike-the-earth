@@ -132,7 +132,7 @@ def test_catalog():
         "stockpile.set_categories", "designate.trees", "designate.gather",
         "ui.reveal", "build.lock_door", "core.clear_announcements",
         "units.profile", "burrow.civalert", "build.rename", "build.bridge",
-        "build.trap", "build.pull_lever", "build.link_lever",
+        "build.trap", "build.pull_lever", "build.link_lever", "fort.lockdown", "fort.readiness",
         "build.trade_depot", "world.aquifer", "fort.vitals",
         "fort.status",
         "military.assign_barracks", "military.set_routine",
@@ -1757,20 +1757,66 @@ def test_secure():
         pulse_over()
         call("core.pause")
         inside = {"x": x + 3, "y": y + 3, "z": z}
-        up = call("fort.secure", {**inside, "raised": [bridge]})["data"]
-        assert up["secure"] and up["raised"] == [bridge] and "way_in" not in up, up
-        down = call("fort.secure", {**inside, "raised": []})["data"]
-        assert not down["secure"] and len(down["way_in"]) >= 2, down
-        assert "not a built bridge" in call("fort.secure", {**inside, "raised": [lever]}, expect_ok=False)["error"]
+        up = call("fort.design_secure", {**inside, "assume_raised": [bridge]})["data"]
+        assert up["secure_if_raised"] and up["assumed_raised"] == [bridge] and "way_in" not in up, up
+        assert up["bridges_now"] == [{"id": bridge, "raised_now": False}], up
+        down = call("fort.design_secure", {**inside, "assume_raised": []})["data"]
+        assert not down["secure_if_raised"] and len(down["way_in"]) >= 2, down
+        assert "not a built bridge" in call("fort.design_secure", {**inside, "assume_raised": [lever]}, expect_ok=False)["error"]
         call("build.link_lever", {"lever_id": lever, "target_id": bridge})
-        linked = lambda: call("fort.secure", inside)["data"]
-        assert play(lambda: linked()["raised"] == [bridge], 12000), linked()
+        linked = lambda: call("fort.design_secure", inside)["data"]
+        assert play(lambda: linked()["assumed_raised"] == [bridge], 12000), linked()
         assert linked()["levers"][0]["inside"] and linked()["levers"][0]["steps"] >= 1, linked()
-        refused = call("build.pull_lever", {"id": lever}, expect_ok=False)
+        assert "to=raise" in call("build.pull_lever", {"id": lever}, expect_ok=False)["error"]
+        low = call("build.pull_lever", {"id": lever, "to": "lower"})["data"]
+        assert not low["queued"] and low["note"] == "already lowered", low
+        refused = call("build.pull_lever", {"id": lever, "to": "raise"}, expect_ok=False)
         assert "shut away" in refused["error"] and "confirm=true" in refused["error"], refused
-        r = call("build.pull_lever", {"id": lever, "confirm": True})["data"]
-        assert r["queued"], r
+        gaps = " | ".join(call("fort.readiness")["data"]["gaps"])
+        assert "only one bridge" in gaps, gaps
+        held = call("fort.lockdown")["data"]
+        assert any("shut away" in w for w in held["waiting"]), held
+        r = call("build.pull_lever", {"id": lever, "to": "raise", "confirm": True})["data"]
+        assert r["queued"] and r["bridges"][0]["will_be_raised"] and not r["bridges"][0]["raised_now"], r
+        twice = call("build.pull_lever", {"id": lever, "to": "raise"})["data"]
+        assert not twice["queued"] and "under way" in twice["note"], twice
         call("jobs.cancel", {"id": r["job_id"]})
+        # an enemy in sight (test-only: a pet marked as an invader) shows the siege and guards the orders
+        pet = lua_line("for _,u in ipairs(df.global.world.units.active) do if dfhack.units.isAlive(u) and "
+                       "dfhack.units.isVisible(u) and dfhack.units.isAnimal(u) then print(u.id) break end end").strip()
+        was = lua_line(f"local u=df.unit.find({pet}); print(tostring(u.flags1.active_invader)..','..tostring(u.flags1.tame)"
+                       "..','..u.civ_id); u.flags1.active_invader=true; u.flags1.tame=false; u.civ_id=-1").strip().split(",")
+        try:
+            siege = call("fort.attention")["data"]["siege"]
+            assert siege["total"] >= 1 and siege["bridges"][0]["bridges"][0]["id"] == bridge, siege
+            name = "safe" + uuid.uuid4().hex[:6]
+            call("burrow.create", {"name": name})
+            try:
+                call("burrow.add_rect", {"name": name, "x1": inside["x"], "y1": inside["y"], "z1": z,
+                                         "x2": inside["x"], "y2": inside["y"], "z2": z})
+                call("burrow.civalert", {"name": name, "active": True})
+                assert "enemies are in sight" in call("burrow.civalert", {"active": False}, expect_ok=False)["error"]
+                call("burrow.civalert", {"active": False, "confirm": True})
+            finally:
+                call("burrow.remove", {"name": name})
+            up = call("build.pull_lever", {"id": lever, "to": "raise", "confirm": True})["data"]
+            assert "enemies are in sight" in call("build.pull_lever", {"id": lever, "to": "lower"}, expect_ok=False)["error"]
+            call("jobs.cancel", {"id": up["job_id"]})
+            squad = call("military.squads")["data"]["squads"][0]
+            if not squad["members"]:
+                citizen = call("units.list", {"limit": 100})["data"]["units"][-1]["id"]
+                call("military.assign", {"unit_id": citizen, "squad_id": squad["id"]})
+            at = lua_line(f"local x,y,z=dfhack.units.getPosition(df.unit.find({pet})); print(x..','..y..','..z)").split(",")
+            post = {"squad_id": squad["id"], "x": int(at[0]), "y": int(at[1]), "z": int(at[2])}
+            bare = [u["id"] for u in call("fort.attention")["data"]["soldiers_missing_gear"] or []]
+            members = next(s for s in call("military.squads")["data"]["squads"] if s["id"] == squad["id"])["members"]
+            if any(m["unit_id"] in bare for m in members):
+                assert "ill-equipped" in call("military.station", post, expect_ok=False)["error"]
+            call("military.station", dict(post, confirm=True))
+            call("military.cancel_orders", {"squad_id": squad["id"]})
+        finally:
+            lua_line(f"local u=df.unit.find({pet}); u.flags1.active_invader={was[0]}; u.flags1.tame={was[1]}; "
+                     f"u.civ_id={was[2]}; print('ok')")
     finally:
         for i in (lever, bridge):
             if i is not None:

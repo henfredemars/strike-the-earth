@@ -96,7 +96,7 @@ WORK_PREFIXES = ("workshop.add_job", "workorder.add", "workorder.apply_set", "wo
 
 # If one of these fails or warns, the fort may be less safe than the plan assumed,
 # so no time passes until it has been looked at.
-GUARDED = ("military.", "burrow.", "build.pull_lever", "build.lock_door", "world.aquifer")
+GUARDED = ("fort.lockdown", "military.", "burrow.", "build.pull_lever", "build.lock_door", "world.aquifer")
 FURNITURE = (("BED", "beds"), ("DOOR", "doors"), ("TABLE", "tables"), ("CHAIR", "chairs"))
 
 
@@ -287,7 +287,12 @@ class Turn:
                 shown.append(f"NOT added={data['not_added']}")
         if data.get("not_in_season"):
             shown.append("not planted in " + ",".join(data["not_in_season"]))
+        if data.get("note") and op == "build.pull_lever":
+            shown.append(data["note"])
         print(f"  ok   {line}" + (f"   -> {' '.join(shown)}" if shown else ""))
+        if op == "fort.lockdown":
+            for x in data.get("waiting") or []:
+                print(f"       NOT YET: {x} Then repeat fort.lockdown")
         warnings = list(r.get("warnings") or [])
         if op == "designate.rect" and args.get("mode") != "clear" and data.get("changed") == 0 and data.get("skipped"):
             warnings.append("NOTHING was marked: the tiles are already dug, or no dug tile touches them "
@@ -680,6 +685,36 @@ class Turn:
                 raise Stop(f"{label} has fallen below {low} per dwarf")
 
 
+def siege_lines(now):
+    """The picture while enemies are on the map, and what to do about it."""
+    s = now.get("siege")
+    if not s:
+        return []
+    out = [f"{s['total']} enemies in sight; {s['reach_lever']} can walk to a bridge lever now"
+           + (f"; {s['fliers']} fly, which raised bridges don't stop" if s.get("fliers") else "")]
+    for e in s.get("nearest_rows") or []:
+        out.append(f"{e['name']} (id {e['id']}) at {e['x']},{e['y']},{e['z']}"
+                   + (", CAN REACH a lever" if e.get("reaches_lever") else "") + (", flies" if e.get("flies") else ""))
+    for lv in s.get("bridges") or []:
+        for b in lv.get("bridges") or []:
+            state = "UP" if b["raised_now"] else "DOWN (open)"
+            if b["will_be_raised"] != b["raised_now"]:
+                state += ", moving or queued to " + ("raise" if b["will_be_raised"] else "lower")
+            out.append(f"bridge {b['id']} (lever {lv['lever']}): {state}")
+    if not s.get("bridges"):
+        out.append("no lever-linked bridge")
+    alert = s.get("alert") or {}
+    out.append("civilian alert " + ("ON" if alert.get("active") else "OFF")
+               + ("" if alert.get("burrows") else " (no burrow set)"))
+    for q in s.get("squads") or []:
+        out.append(f"squad {q['id']}: {q['members']} members, order {q.get('order') or 'none'}")
+    bare = now.get("soldiers_missing_gear") or []
+    if bare:
+        out.append(f"{len(bare)} soldier(s) missing gear: keep them behind a raised bridge")
+    out.append("to seal and hold: fort.lockdown x=X y=Y z=Z (a post inside, behind the bridge); repeat until every bridge is UP")
+    return out
+
+
 def attention_lines(before, now):
     """What fort.attention found, as things to do; and a line naming the open alerts."""
     def some(rows, text):
@@ -1022,6 +1057,11 @@ def report(a, seen, b, notices, ticks, share=None, trade=None, attention=({}, {}
                     + ": see troubleshooting.md")
     if o["idle_citizens"] * 3 >= pop:
         todo.append(f"{o['idle_citizens']} dwarves are idle: queue more work")
+    under = siege_lines(attention[1])
+    if under:
+        print("UNDER ATTACK")
+        for x in under:
+            print(f"  - {x}")
     print("ATTENTION" + ("" if todo else "  nothing urgent: work on your curriculum stage"))
     for t in todo:
         print(f"  - {t}")
@@ -1212,6 +1252,8 @@ def main():
             print("CHECKPOINT DUE (new season): run fort.history and units.roster, then write it:\n"
                   "  python3 skills/df-self-improvement/scripts/notes.py checkpoint   (see SKILL.md, \"Every season\")")
             print("  Also run fort.thoughts: what lifts and lowers mood, and what could you add or fix for it?")
+            for x in (turn.op("fort.readiness").get("data") or {}).get("gaps") or []:
+                print(f"  DEFENCE GAP: {x}")
         gone = gone_since(before, after)
         lost = lesson_due(root, ns.profile, gone, time.time())
         if lost:

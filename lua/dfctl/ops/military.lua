@@ -805,12 +805,35 @@ local function give(s, order)
     return { squad_id = s.id, order = order_of(s) }
 end
 
+-- Sending soldiers without weapon or armour to where an enemy can walk wants a second yes.
+local function unready(s, pos, args)
+    local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
+    if confirm == nil then return ce end
+    if confirm or not require('dfctl.ops.secure')._enemy_reaches(pos) then return nil end
+    local missing = require('dfctl.ops.attention')._missing_gear
+    local names = {}
+    for _, u in ipairs(dfhack.units.getCitizens()) do
+        local gap = u.military.squad_id == s.id and missing(u)
+        if gap then
+            local list = table.concat(gap.missing, ', ')
+            if list:find('weapon') or list:find('armor') or list:find('armour') then
+                names[#names + 1] = gap.name .. ' (no ' .. list .. ')'
+            end
+        end
+    end
+    if #names > 0 then
+        return 'enemies can walk there and these would fight ill-equipped: ' .. table.concat(names, '; ')
+            .. '. Equip them, station behind a raised bridge, or confirm=true'
+    end
+end
+
 M["military.station"] = function(args, ctx)
     local s, e = commandable(args); if not s then return nil, e end
     local pos; pos, e = util.pos(args); if not pos then return nil, e end
     local flags = dfhack.maps.getTileFlags(pos.x, pos.y, pos.z)
     if not flags or flags.hidden then return nil, 'that tile is not revealed' end
     if dfhack.maps.getWalkableGroup(pos) == 0 then return nil, 'nobody can stand on that tile' end
+    local why = unready(s, pos, args); if why then return nil, why end
     local order = df.squad_order_movest:new()
     order.pos.x, order.pos.y, order.pos.z, order.point_id = pos.x, pos.y, pos.z, -1
     return give(s, order)
@@ -841,6 +864,12 @@ M["military.kill"] = function(args, ctx)
         end
         targets[#targets + 1] = u
     end
+    for _, u in ipairs(targets) do
+        if dfhack.units.isDanger(u) then
+            local why = unready(s, xyz2pos(dfhack.units.getPosition(u)), args)
+            if why then return nil, why end
+        end
+    end
     local order = df.squad_order_kill_listst:new()
     for _, u in ipairs(targets) do
         order.units:insert('#', u.id)
@@ -861,8 +890,8 @@ end
 
 M._meta = {
     ["military.set_ammo"] = { read = false, description = "Set the ammunition a squad carries, like its ammunition screen: replaces the list (add=true appends a line, clear=true empties it). Marksdwarves need this and a crossbow uniform", params = { "squad_id", "amount=100", "material=any|wood|bone|metal", "combat=true", "training=true", "add=false", "clear=false" } },
-    ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z" } },
-    ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "force=false (needed for non-hostiles)" } },
+    ["military.station"] = { read = false, description = "Order a squad to a tile and hold it there, until cancelled (replaces its order)", params = { "squad_id", "x", "y", "z", "confirm=false (ill-equipped soldiers where enemies can walk)" } },
+    ["military.kill"] = { read = false, description = "Order a squad to kill creatures you can see (replaces its order)", params = { "squad_id", "unit_id or unit_ids", "force=false (needed for non-hostiles)", "confirm=false (ill-equipped soldiers)" } },
     ["military.cancel_orders"] = { read = false, description = "Cancel a squad's station or kill order", params = { "squad_id" } },
     ["military.squads"] = { read = true, description = "List fort squads and members" },
     ["military.squad_create"] = { read = false, description = "Create a squad from an available militia assignment", params = { "name" } },

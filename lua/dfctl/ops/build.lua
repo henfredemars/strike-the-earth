@@ -942,8 +942,31 @@ M["build.pull_lever"] = function(args, ctx)
     if now == nil then return nil, 'now must be boolean' end
     local confirm, ce = util.bool_arg(args.confirm, 'confirm', false)
     if confirm == nil then return nil, ce end
-    local effect = require('dfctl.ops.secure')._pull(b)
-    if effect.raises and not confirm and (#effect.shut_out > 0 or #effect.on_or_beside > 0) then
+    local secure = require('dfctl.ops.secure')
+    local states = secure._bridge_states(b)
+    local want
+    if #states > 0 then
+        if args.to ~= 'raise' and args.to ~= 'lower' then return nil, 'this lever works a bridge: say to=raise or to=lower' end
+        want = args.to == 'raise'
+        local there = 0
+        for _, s in ipairs(states) do
+            if s.will_be_raised == want then there = there + 1 end
+        end
+        if there == #states then
+            local moving = false
+            for _, s in ipairs(states) do moving = moving or s.raised_now ~= want end
+            return { lever_id = id, bridges = states, queued = false,
+                note = moving and ('a pull already under way will ' .. args.to .. ' it') or ('already ' .. (want and 'raised' or 'lowered')) }
+        end
+        if there > 0 then return nil, 'the bridges on this lever are in different states: one pull cannot put them all ' .. args.to end
+        if not want and not confirm and #secure._hostiles() > 0 then
+            return nil, 'enemies are in sight: lowering opens the way to them. confirm=true if you mean it'
+        end
+    elseif args.to ~= nil then
+        return nil, 'this lever works no bridge: leave out to='
+    end
+    local effect = secure._pull(b)
+    if want ~= false and effect.raises and not confirm and (#effect.shut_out > 0 or #effect.on_or_beside > 0) then
         local why = {}
         if #effect.on_or_beside > 0 then why[#why + 1] = 'on or beside the bridge: ' .. table.concat(effect.on_or_beside, ', ') end
         if #effect.shut_out > 0 then why[#why + 1] = 'shut away from this lever: ' .. table.concat(effect.shut_out, ', ') end
@@ -961,6 +984,7 @@ M["build.pull_lever"] = function(args, ctx)
     dfhack.job.checkBuildingsNow()
     local out = {
         lever_id = id,
+        bridges = #states > 0 and secure._bridge_states(b) or nil,
         name = b.name ~= '' and util.utf8(tostring(b.name)) or nil,
         state = b.state,
         now = now,
@@ -1276,7 +1300,7 @@ M._meta = {
     ["build.rename"] = { read = false, description = "Rename a building (e.g. name levers and drawbridges clearly)", params = { "id", "name" } },
     ["build.bridge"] = { read = false, description = "Place a drawbridge (requires building material job); set width/height/direction (up/north, right/east, down/south, left/west, retracting)", params = { "x", "y", "z", "width=3", "height=1", "direction=up", "allow_unreachable" } },
     ["build.trap"] = { read = false, description = "Place a trap or lever (Lever, StoneFallTrap, PressurePlate, CageTrap); lever accepts name", params = { "type=StoneFallTrap|Lever|...", "x", "y", "z", "name", "allow_unreachable" } },
-    ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat. Refused if raising would catch or shut out a dwarf, unless confirm=true", params = { "id", "now=false", "confirm=false" } },
+    ["build.pull_lever"] = { read = false, description = "Queue a player Pull Lever job for a lever (now=true sets high priority do_now); no instant cheat. For a lever that works a bridge, say to=raise or to=lower: nothing is pulled if it is already so. Refused if raising would catch or shut out a dwarf, or lowering while enemies are in sight, unless confirm=true", params = { "id", "to=raise|lower", "now=false", "confirm=false" } },
     ["build.link_lever"] = { read = false, description = "Queue the job linking a built lever to a built target (Bridge/Door/Hatch/Floodgate/Grate/Cage); a dwarf carries 2 mechanisms over", params = { "lever_id", "target_id", "lever", "target" } },
     ["build.furniture"] = { read = false, description = "Place furniture/doors (needs a free item of that kind). item_id places that one; material=platinum places the most valuable free one of it. zone_id=N count=K fills free floor in that zone, e.g. beds in a dormitory", params = { "type", "x", "y", "z", "item_id", "material", "zone_id", "count", "allow_unreachable" } },
     ["build.construction"] = { read = false, description = "Place a construction (Wall, Floor, Ramp, stairs, Fortification); creates a player construction job", params = { "type", "x", "y", "z", "kind", "allow_unreachable" } },

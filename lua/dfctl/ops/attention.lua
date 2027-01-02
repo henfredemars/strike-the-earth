@@ -51,6 +51,8 @@ local function unarmed(u)
     end
 end
 
+M._missing_gear = unarmed
+
 local function loose_artifacts()
     local out = {}
     for _, it in ipairs(df.global.world.items.other.IN_PLAY) do
@@ -426,7 +428,7 @@ M["fort.attention"] = function(args, ctx)
     local pending = {}
     for _, id in ipairs(df.global.plotinfo.petitions) do pending[#pending + 1] = id end
     return {
-        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = hostiles(), stressed = stressed,
+        moods = util.strange_moods(), wounded = wounded, hospital = hospital, hospitals_without_doctor = no_doctor, hostiles = hostiles(), siege = require('dfctl.ops.secure')._siege(ctx), stressed = stressed,
         petitions_pending = #pending, petitions = require('dfctl.ops.petitions')._pending(),
         soldiers = soldiers, soldiers_missing_gear = unequipped, squad_orders = squad_orders(),
         unpastured_grazers = unpastured(), zones_off = zones_off(),

@@ -709,6 +709,11 @@ M["burrow.civalert"] = function(args, ctx)
         active, ee = util.bool_arg(args.active, 'active', true)
         if active == nil then return nil, ee end
     end
+    if active == false and civ.can_clear_alarm() and #require('dfctl.ops.secure')._hostiles() > 0 then
+        local confirm, cf = util.bool_arg(args.confirm, 'confirm', false)
+        if confirm == nil then return nil, cf end
+        if not confirm then return nil, 'enemies are in sight: ending the alert sends civilians back out. confirm=true if you mean it' end
+    end
     if name == nil and active == nil then
         return nil, 'specify name (add/remove a civilian-alert burrow) and/or active=true/false'
     end
@@ -1206,7 +1211,7 @@ M._meta = {
     ["burrow.assign_unit"] = { read = false, description = "Assign/unassign a citizen to a burrow", params = { "name", "unit_id", "enabled" } },
     ["burrow.list"] = { read = true, description = "List burrows with assigned citizens and block count" },
     ["burrow.remove"] = { read = false, description = "Remove a named burrow, clearing its unit assignments, tiles and civilian-alert registration", params = { "name" } },
-    ["burrow.civalert"] = { read = false, description = "Configure civilian alert: add/remove a burrow (name, enabled) and activate/clear alarm (active)", params = { "name", "enabled", "active" } },
+    ["burrow.civalert"] = { read = false, description = "Configure civilian alert: add/remove a burrow (name, enabled) and activate/clear alarm (active)", params = { "name", "enabled", "active", "confirm=false (end it with enemies in sight)" } },
 }
 
 return M
